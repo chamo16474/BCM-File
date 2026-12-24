@@ -4,11 +4,14 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_PINNED,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM,
 };
+
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 
 const TAG_MOUNT_POINT: u32 = 0xa000_0003;
 const TAG_SYMLINK: u32 = 0xa000_000c;
@@ -96,4 +99,28 @@ pub fn system_time(file_time: i64) -> Option<SystemTime> {
     } else {
         UNIX_EPOCH.checked_sub(distance)
     }
+}
+
+/// Year, month, day, hour and minute in the user's time zone.
+pub fn local_time(file_time: i64) -> Option<[u16; 5]> {
+    let time = FILETIME {
+        dwLowDateTime: file_time as u32,
+        dwHighDateTime: (file_time >> 32) as u32,
+    };
+    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    if file_time <= 0 {
+        return None;
+    }
+    // SAFETY: all pointers are valid for the duration of the calls.
+    unsafe {
+        FileTimeToSystemTime(&time, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
+    }
+    Some([
+        local.wYear,
+        local.wMonth,
+        local.wDay,
+        local.wHour,
+        local.wMinute,
+    ])
 }

@@ -2,7 +2,7 @@
 
 //! Decides whether Mica may be used. Reads settings only, never writes them.
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, HWND, LocalFree};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{
@@ -78,10 +78,8 @@ fn high_contrast_on() -> bool {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         )
     };
-    if !info.lpszDefaultScheme.is_null() {
-        // SAFETY: Windows allocated this name for us, and documents LocalFree for it.
-        unsafe { LocalFree(Some(HLOCAL(info.lpszDefaultScheme.0.cast()))) };
-    }
+    // Do not free `lpszDefaultScheme`. The documentation asks for LocalFree, but Windows 11
+    // returns the same buffer on every call, so freeing it damages the heap.
     result.is_ok() && info.dwFlags.contains(HCF_HIGHCONTRASTON)
 }
 
@@ -162,6 +160,15 @@ mod tests {
             },
         ] {
             assert!(!bad.allow_mica(), "{bad:?}");
+        }
+    }
+
+    // Windows ends the process if the heap was damaged.
+    #[test]
+    fn reading_repeatedly_leaves_the_heap_intact() {
+        for _ in 0..200 {
+            Conditions::read();
+            drop(vec![vec![1u8; 24]; 64]);
         }
     }
 

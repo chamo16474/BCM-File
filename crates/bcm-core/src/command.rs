@@ -47,6 +47,12 @@ commands! {
     SortByModified, "sort.modified", "Sort by date modified", [];
     SortByType, "sort.type", "Sort by type", [];
     SortBySize, "sort.size", "Sort by size", [];
+    ToggleGroups, "view.groups", "Group or ungroup by the sort order", ["ctrl-g"];
+    ColumnStatus, "column.status", "Show or hide the status column", [];
+    ColumnModified, "column.modified", "Show or hide the date modified column", [];
+    ColumnType, "column.type", "Show or hide the type column", [];
+    ColumnSize, "column.size", "Show or hide the size column", [];
+    ColumnCreated, "column.created", "Show or hide the date created column", [];
     ToggleHidden, "view.hidden", "Show or hide hidden files", ["ctrl-h"];
     ToggleExtensions, "view.extensions", "Show or hide file extensions", [];
     ToggleSidebar, "view.sidebar", "Show or hide the sidebar", ["ctrl-b"];

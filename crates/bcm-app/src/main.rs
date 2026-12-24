@@ -1,22 +1,135 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
+// Without this, Windows opens a console next to the window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod appearance;
+mod browser;
+mod format;
+mod group;
+mod launch;
+mod tab;
+mod ui;
+
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use bcm_core::provenance::AUTHOR;
+use bcm_core::settings::{Settings, SettingsFile};
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+    transparent_black,
+};
+use gpui_component::Root;
+
+use crate::browser::Browser;
+
+const USAGE: &str = "Usage: bcm-files [--about] [--settings <file>] [folder]";
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Arguments {
+    about: bool,
+    settings: Option<PathBuf>,
+    folder: Option<PathBuf>,
+}
+
+impl Arguments {
+    fn parse(mut values: impl Iterator<Item = std::ffi::OsString>) -> Option<Self> {
+        let mut arguments = Self::default();
+        while let Some(value) = values.next() {
+            if value == "--about" {
+                arguments.about = true;
+            } else if value == "--settings" {
+                arguments.settings = Some(values.next()?.into());
+            } else if value.to_string_lossy().starts_with("--") || arguments.folder.is_some() {
+                return None;
+            } else {
+                arguments.folder = Some(value.into());
+            }
+        }
+        Some(arguments)
+    }
+}
 
 fn main() -> ExitCode {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--about")
-    {
+    let Some(arguments) = Arguments::parse(std::env::args_os().skip(1)) else {
+        attach_console();
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    if arguments.about {
+        attach_console();
         println!("{}", about());
         return ExitCode::SUCCESS;
     }
-    eprintln!("BCM Files has no window yet (Phase 0). Available option: --about");
-    ExitCode::from(2)
+    // Set BCM_LOG=debug to see more.
+    let filter = tracing_subscriber::EnvFilter::try_from_env("BCM_LOG")
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+
+    let path = arguments.settings.or_else(default_settings_path);
+    let Some(path) = path else {
+        eprintln!("APPDATA is not set. Use --settings <file>.");
+        return ExitCode::FAILURE;
+    };
+    let mut file = SettingsFile::new(path);
+    let (settings, problem) = match file.load() {
+        Ok(settings) => (settings, None),
+        Err(error) => (
+            Settings::default(),
+            Some(format!("Settings not loaded, using defaults. {error}")),
+        ),
+    };
+    let folder = arguments.folder;
+
+    gpui_platform::application()
+        .with_quit_mode(gpui::QuitMode::LastWindowClosed)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            ui::bind_keys(&settings, cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1200.), px(760.)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(480.), px(320.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("BCM Files".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            cx.open_window(options, move |window, cx| {
+                let view = cx.new(|cx| Browser::new(settings, file, folder, problem, window, cx));
+                // Root paints an opaque background, which would hide Mica.
+                cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
+            })
+            .detach_and_log_err(cx);
+        });
+    ExitCode::SUCCESS
 }
 
-fn about() -> String {
+fn default_settings_path() -> Option<PathBuf> {
+    let folder = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(folder).join(r"BCM Files\settings.toml"))
+}
+
+/// Release builds have no console of their own, so use the one we were started from.
+fn attach_console() {
+    #[cfg(not(debug_assertions))]
+    {
+        use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        // SAFETY: takes no pointers. Fails harmlessly if there is no parent console, or if
+        // the output is already redirected.
+        let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    }
+}
+
+pub fn about() -> String {
     format!(
         "BCM Files {}\nCopyright (c) 2026 {AUTHOR}. All rights reserved.",
         env!("CARGO_PKG_VERSION")
@@ -25,10 +138,24 @@ fn about() -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn about_names_the_author_but_not_the_birthday() {
-        let text = super::about();
+        let text = about();
         assert!(text.contains("Buddhimal Chamod Madagedara"));
         assert!(!text.contains("2000"));
+    }
+
+    #[test]
+    fn arguments_are_checked() {
+        let parse = |values: &[&str]| Arguments::parse(values.iter().map(|v| (*v).into()));
+        assert_eq!(parse(&[]), Some(Arguments::default()));
+        let both = parse(&["--settings", "s.toml", r"C:\"]).unwrap();
+        assert_eq!(both.settings, Some("s.toml".into()));
+        assert_eq!(both.folder, Some(r"C:\".into()));
+        for bad in [&["--settings"][..], &["--nope"], &["a", "b"]] {
+            assert_eq!(parse(bad), None);
+        }
     }
 }

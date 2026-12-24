@@ -10,8 +10,28 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[[bin]]
+name = "bcm-files"
+path = "src/main.rs"
+
 [dependencies]
 bcm-core.workspace = true
+bcm-fs.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+gpui_platform.workspace = true
+raw-window-handle.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_System_Console",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_UI_Accessibility",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [build-dependencies]
 winresource.workspace = true

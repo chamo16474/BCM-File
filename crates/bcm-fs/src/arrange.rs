@@ -15,7 +15,7 @@ pub enum Key {
     Size,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Arrangement {
     pub key: Key,
     pub descending: bool,

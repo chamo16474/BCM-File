@@ -63,6 +63,8 @@ pub struct FolderView {
     pub mode: ViewMode,
     pub sort: SortKey,
     pub descending: bool,
+    /// Groups follow the sort order.
+    pub grouped: bool,
     pub columns: Vec<Column>,
 }
 
@@ -72,7 +74,30 @@ impl Default for FolderView {
             mode: ViewMode::default(),
             sort: SortKey::default(),
             descending: false,
+            grouped: false,
             columns: vec![Column::Status, Column::Modified, Column::Type, Column::Size],
+        }
+    }
+}
+
+impl FolderView {
+    /// Shows a column at its usual place, or hides it.
+    pub fn toggle_column(&mut self, column: Column) {
+        const PLACES: [Column; 5] = [
+            Column::Status,
+            Column::Modified,
+            Column::Created,
+            Column::Type,
+            Column::Size,
+        ];
+        if self.columns.contains(&column) {
+            self.columns.retain(|c| *c != column);
+        } else {
+            let place = |c: &Column| PLACES.iter().position(|p| p == c);
+            let before = |c: &Column| place(c) > place(&column);
+            let index = self.columns.iter().position(before);
+            self.columns
+                .insert(index.unwrap_or(self.columns.len()), column);
         }
     }
 }
@@ -246,6 +271,18 @@ impl SettingsFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn columns_return_to_their_place() {
+        let mut view = FolderView::default();
+        let before = view.columns.clone();
+        view.toggle_column(Column::Modified);
+        assert_eq!(view.columns, [Column::Status, Column::Type, Column::Size]);
+        view.toggle_column(Column::Modified);
+        assert_eq!(view.columns, before);
+        view.toggle_column(Column::Created);
+        assert_eq!(view.columns[2], Column::Created);
+    }
 
     #[test]
     fn settings_round_trip_and_replace_the_old_file() {

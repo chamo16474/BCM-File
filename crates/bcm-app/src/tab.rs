@@ -1,0 +1,264 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! The state of one tab: where it is, where it was, and what is listed.
+
+use std::cell::Cell;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use bcm_core::settings::{FolderView, Settings, SortKey};
+use bcm_fs::arrange::{Arrangement, Key};
+use bcm_fs::entry::Entry;
+use bcm_fs::listing::Cancel;
+use bcm_fs::watch::Watcher;
+use gpui::{ScrollStrategy, UniformListScrollHandle};
+
+use crate::group::{Order, Rows, Shown};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadState {
+    Loading,
+    /// No answer yet after the time limit. The rows appear if it answers later.
+    Slow,
+    Ready,
+    Failed(String),
+}
+
+pub struct Tab {
+    pub id: u64,
+    pub path: PathBuf,
+    back: Vec<PathBuf>,
+    forward: Vec<PathBuf>,
+    pub entries: Arc<Vec<Entry>>,
+    /// The filtered, sorted and grouped items.
+    pub shown: Shown,
+    /// The number of items side by side when last drawn.
+    pub row_length: Cell<usize>,
+    /// Position in the shown items.
+    pub selected: Option<usize>,
+    pub filter: String,
+    pub view: FolderView,
+    pub state: LoadState,
+    /// Changes with every load, so results of an older one are ignored.
+    pub generation: u64,
+    pub cancel: Cancel,
+    pub watcher: Option<Watcher>,
+    pub scroll: UniformListScrollHandle,
+    /// Selected again once listed: a folder we came up from, or the item before a refresh.
+    pub reselect: Option<OsString>,
+}
+
+impl Tab {
+    pub fn new(id: u64, path: PathBuf, settings: &Settings) -> Self {
+        Self {
+            id,
+            view: view_of(settings, &path),
+            path,
+            back: Vec::new(),
+            forward: Vec::new(),
+            entries: Arc::default(),
+            shown: Shown::default(),
+            row_length: Cell::new(1),
+            selected: None,
+            filter: String::new(),
+            state: LoadState::Loading,
+            generation: 0,
+            cancel: Cancel::default(),
+            watcher: None,
+            scroll: UniformListScrollHandle::new(),
+            reselect: None,
+        }
+    }
+
+    pub fn title(&self) -> String {
+        name_of(&self.path)
+    }
+
+    pub fn go(&mut self, path: PathBuf, settings: &Settings) {
+        if path != self.path {
+            let old = std::mem::replace(&mut self.path, path);
+            self.back.push(old);
+            self.forward.clear();
+            self.moved(settings);
+        }
+    }
+
+    /// Returns false if there is nowhere to go.
+    pub fn go_back(&mut self, settings: &Settings) -> bool {
+        let Some(path) = self.back.pop() else {
+            return false;
+        };
+        self.forward.push(std::mem::replace(&mut self.path, path));
+        self.moved(settings);
+        true
+    }
+
+    pub fn go_forward(&mut self, settings: &Settings) -> bool {
+        let Some(path) = self.forward.pop() else {
+            return false;
+        };
+        self.back.push(std::mem::replace(&mut self.path, path));
+        self.moved(settings);
+        true
+    }
+
+    pub fn go_up(&mut self, settings: &Settings) -> bool {
+        let Some(parent) = self.path.parent().map(Path::to_owned) else {
+            return false;
+        };
+        let child = self.path.file_name().map(|name| name.to_owned());
+        self.go(parent, settings);
+        self.reselect = child;
+        true
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    fn moved(&mut self, settings: &Settings) {
+        self.view = view_of(settings, &self.path);
+        self.entries = Arc::default();
+        self.shown = Shown::default();
+        self.selected = None;
+        self.reselect = None;
+        self.filter.clear();
+    }
+
+    pub fn entry(&self, position: usize) -> Option<&Entry> {
+        self.entries.get(*self.shown.order.get(position)? as usize)
+    }
+
+    /// Scrolls until the item is visible.
+    pub fn reveal(&self, position: usize) {
+        if position < self.shown.order.len() {
+            let row = Rows::new(&self.shown, self.row_length.get()).row_of(position);
+            self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+        }
+    }
+
+    pub fn selected_name(&self) -> Option<OsString> {
+        Some(self.entry(self.selected?)?.name.clone())
+    }
+
+    pub fn arrangement(&self, settings: &Settings) -> Order {
+        let arrangement = Arrangement {
+            key: match self.view.sort {
+                SortKey::Name => Key::Name,
+                SortKey::Modified => Key::Modified,
+                SortKey::Type => Key::Type,
+                SortKey::Size => Key::Size,
+            },
+            descending: self.view.descending,
+            show_hidden: settings.show_hidden,
+            filter: self.filter.clone(),
+        };
+        Order {
+            arrangement,
+            grouped: self.view.grouped,
+        }
+    }
+
+    /// Shows a new listing or order, and keeps the same item selected.
+    pub fn show(&mut self, entries: Arc<Vec<Entry>>, shown: Shown) {
+        let name = self.reselect.clone().or_else(|| self.selected_name());
+        self.entries = entries;
+        self.shown = shown;
+        self.selected = name.and_then(|name| {
+            (0..self.shown.order.len()).find(|&i| self.entry(i).is_some_and(|e| e.name == name))
+        });
+    }
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+fn view_of(settings: &Settings, path: &Path) -> FolderView {
+    let key = path.to_string_lossy();
+    let view = settings.folder_views.get(key.as_ref());
+    view.unwrap_or(&settings.default_view).clone()
+}
+
+pub fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy()
+        .trim_end_matches('\\')
+        .trim_start_matches(r"\\?\")
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str) -> Entry {
+        Entry {
+            name: name.into(),
+            attributes: 0,
+            reparse_tag: 0,
+            size: 0,
+            modified: 0,
+            created: 0,
+        }
+    }
+
+    fn order(order: &[u32]) -> Shown {
+        Shown {
+            order: order.to_vec(),
+            groups: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn history_works_like_a_browser() {
+        let settings = Settings::default();
+        let mut tab = Tab::new(1, r"C:\a\b".into(), &settings);
+        assert!(!tab.go_back(&settings));
+        assert!(tab.go_up(&settings));
+        assert_eq!(tab.path, Path::new(r"C:\a"));
+        assert_eq!(tab.reselect, Some("b".into()));
+        assert!(tab.go_up(&settings) && !tab.go_up(&settings));
+        assert_eq!(tab.title(), "C:");
+        assert!(tab.go_back(&settings) && tab.go_back(&settings));
+        assert_eq!(tab.path, Path::new(r"C:\a\b"));
+        assert!(tab.go_forward(&settings));
+        tab.go(r"D:\".into(), &settings);
+        assert!(!tab.can_go_forward() && tab.can_go_back());
+    }
+
+    #[test]
+    fn selection_follows_the_item_when_the_list_changes() {
+        let mut tab = Tab::new(1, r"C:\".into(), &Settings::default());
+        tab.show(Arc::new(vec![entry("a"), entry("b")]), order(&[0, 1]));
+        tab.selected = Some(1);
+        tab.show(
+            Arc::new(vec![entry("b"), entry("c"), entry("a")]),
+            order(&[2, 0, 1]),
+        );
+        assert_eq!(tab.selected_name(), Some("b".into()));
+        tab.show(Arc::new(vec![entry("c")]), order(&[0]));
+        assert_eq!(tab.selected, None);
+    }
+
+    #[test]
+    fn a_folder_keeps_its_own_view() {
+        let mut settings = Settings::default();
+        let special = FolderView {
+            sort: SortKey::Size,
+            ..Default::default()
+        };
+        settings.folder_views.insert(r"C:\x".into(), special);
+        let mut tab = Tab::new(1, r"C:\".into(), &settings);
+        assert_eq!(tab.view.sort, SortKey::Name);
+        tab.go(r"C:\x".into(), &settings);
+        assert_eq!(tab.view.sort, SortKey::Size);
+    }
+}
