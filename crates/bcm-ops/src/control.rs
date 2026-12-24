@@ -61,7 +61,7 @@ impl Control {
     }
 
     /// Counts copied bytes, then waits while paused or too fast. Returns false if cancelled.
-    pub(crate) fn advance(&self, bytes: u64) -> bool {
+    pub fn advance(&self, bytes: u64) -> bool {
         const STEP: Duration = Duration::from_millis(20);
         self.bytes.fetch_add(bytes, Ordering::Relaxed);
         let ready = self.reserve(bytes);

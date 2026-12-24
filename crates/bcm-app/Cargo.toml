@@ -15,6 +15,7 @@ name = "bcm-files"
 path = "src/main.rs"
 
 [dependencies]
+bcm-archive.workspace = true
 bcm-core.workspace = true
 bcm-fs.workspace = true
 bcm-ops.workspace = true

@@ -113,6 +113,16 @@ pub fn now_and_midnight() -> (i64, i64) {
     (now, now - now.rem_euclid(MINUTE) - today)
 }
 
+/// The Windows file time of a point in time. Zero for times before 1601.
+pub fn filetime(time: SystemTime) -> i64 {
+    const EPOCH: Duration = Duration::from_secs(11_644_473_600);
+    let ticks = match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => Some(after + EPOCH),
+        Err(before) => EPOCH.checked_sub(before.duration()),
+    };
+    ticks.map_or(0, |ticks| (ticks.as_nanos() / 100) as i64)
+}
+
 /// Year, month, day, hour and minute in the user's time zone.
 pub fn local_time(file_time: i64) -> Option<[u16; 5]> {
     let time = FILETIME {

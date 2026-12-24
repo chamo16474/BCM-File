@@ -501,3 +501,146 @@ fn profiles_are_exported_and_imported_after_a_question(cx: &mut TestAppContext) 
         assert_eq!(browser.settings.search_folders.len(), 1);
     });
 }
+
+impl Fixture<'_> {
+    /// Types into the first field of an open form and sends it.
+    fn fill(&mut self, texts: &[&str]) {
+        assert_eq!(self.read(|browser| browser.overlay), Overlay::Form);
+        let browser = self.browser.clone();
+        for (index, text) in texts.iter().enumerate() {
+            let text = (*text).to_owned();
+            self.update(|window, cx| {
+                let input = browser.read(cx).form.as_ref().unwrap().inputs().nth(index);
+                let input = input.unwrap().clone();
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+            });
+        }
+        self.update(|window, cx| browser.update(cx, |this, cx| this.send_form(window, cx)));
+    }
+
+    fn go(&mut self, path: PathBuf) {
+        let browser = self.browser.clone();
+        self.update(|window, cx| {
+            browser.update(cx, |browser, cx| browser.navigate(path, window, cx));
+        });
+    }
+
+    fn wait_for_tasks(&mut self) -> String {
+        self.wait("the end of the task", |browser| browser.tasks.is_empty());
+        self.read(|browser| browser.message.clone().unwrap_or_default().to_string())
+    }
+
+    fn names(&mut self) -> Vec<String> {
+        self.read(|browser| {
+            let tab = browser.tab();
+            (0..tab.shown.order.len())
+                .map(|at| tab.entry(at).unwrap().name.to_string_lossy().into_owned())
+                .collect()
+        })
+    }
+}
+
+#[gpui::test]
+fn archives_are_made_browsed_changed_and_extracted(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["box/deep/a.txt", "box/ශ්‍රී.txt", "extra.txt"]);
+    window.select("box");
+    window.run(Command::Compress);
+    // Different passwords are refused, and the form stays open.
+    window.fill(&["pack", "one", "two"]);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Form);
+    window.fill(&["pack", "", ""]);
+    let message = window.wait_for_tasks();
+    assert_eq!(message, "pack.zip: 2 files, checked.");
+    window.wait("the new archive", |browser| {
+        position(browser, "pack.zip").is_some()
+    });
+
+    // Opens like a folder, and so do the folders in it.
+    let archive = window.root.join("from/pack.zip");
+    window.go(archive.clone());
+    window.wait("the archive", |browser| position(browser, "box").is_some());
+    window.go(archive.join("box"));
+    window.wait("the folder in it", |browser| {
+        position(browser, "deep").is_some()
+    });
+    assert_eq!(window.names(), ["deep", "ශ්‍රී.txt"]);
+    window.run(Command::NewFolder);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+
+    // Copying out of it extracts.
+    window.select("deep");
+    window.run(Command::CopyToOtherPane);
+    let out = window.root.join("to/deep/a.txt");
+    window.wait_for_file(&out, true);
+    window.wait_for_tasks();
+    assert_eq!(fs::read_to_string(out).unwrap(), "text of box/deep/a.txt");
+
+    // Deleting asks, and changes only the archive.
+    window.select("ශ්‍රී.txt");
+    window.run(Command::Delete);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Confirm);
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| browser.reply(Reply::Yes, window, cx));
+    });
+    window.wait_for_tasks();
+    window.wait("the shorter list", |browser| {
+        position(browser, "ශ්‍රී.txt").is_none()
+    });
+    assert_eq!(window.names(), ["deep"]);
+    assert!(window.root.join("from/box/ශ්‍රී.txt").exists());
+
+    // The way back leads out of the archive.
+    window.go(window.root.join("from"));
+    window.wait("the folder", |browser| {
+        position(browser, "extra.txt").is_some()
+    });
+    window.select("pack.zip");
+    window.run(Command::ExtractHere);
+    let message = window.wait_for_tasks();
+    // The name "box" is taken, so nothing is mixed or replaced.
+    assert_eq!(message, "Extracted 1 file to \"box (2)\".");
+    assert!(window.root.join("from/box (2)/deep/a.txt").exists());
+}
+
+#[gpui::test]
+fn protected_archives_ask_for_the_password(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    window.select("a.txt");
+    window.run(Command::Compress);
+    let browser = window.browser.clone();
+    window.update(|_, cx| browser.update(cx, |this, cx| this.change_field(1, 1, cx)));
+    window.fill(&["safe", "secret", "secret"]);
+    assert_eq!(window.wait_for_tasks(), "safe.7z: 1 file, checked.");
+    window.go(window.root.join("from/safe.7z"));
+    window.wait("the question", |browser| browser.overlay == Overlay::Form);
+    window.fill(&["wrong"]);
+    window.wait("another question", |browser| {
+        browser.overlay == Overlay::Form
+    });
+    window.fill(&["secret"]);
+    window.wait("the contents", |browser| {
+        position(browser, "a.txt").is_some()
+    });
+}
+
+#[gpui::test]
+fn many_items_are_renamed_at_once_and_undone(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["IMG_1.txt", "IMG_2.txt", "other.md"]);
+    window.select("IMG_1.txt");
+    let second = window.bounds("IMG_2.txt").center();
+    window.simulate_click(second, Modifiers::control());
+    window.simulate_keystrokes("f2");
+    // Both would get the same name.
+    window.fill(&["Trip"]);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Form);
+    window.fill(&["{name} {n:07}", "img_", "Trip "]);
+    let renamed = window.root.join("from/Trip 2 08.txt");
+    window.wait_for_file(&renamed, true);
+    window.wait("the new names", |browser| {
+        position(browser, "Trip 1 07.txt").is_some() && position(browser, "other.md").is_some()
+    });
+    window.run(Command::Undo);
+    window.wait_for_file(&window.root.join("from/IMG_2.txt"), true);
+    window.wait_for_file(&renamed, false);
+}

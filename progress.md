@@ -7,6 +7,13 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+- **04:00, archives:** ZIP, 7z, TAR, RAR, ISO and CAB open like folders. Extract, test, passwords,
+  create, add to and delete from ZIP and 7z. Names from archives cannot leave the destination, and
+  nothing is replaced. RAR files with a password cannot be opened (Windows does not support them).
+- **Batch rename:** F2 with several items selected, with a live preview, numbers, dates, regular
+  expressions, and undo.
+- **Found on the way:** the `tar.exe` of Windows crashes on Sinhala file names, so RAR and ISO files
+  are read through the library behind it, in the separate host process.
 - **03:30, look and settings:** app icon, Windows 11 grays, sidebar with Desktop, Downloads and so on,
   drive names with a bar for the used space, toolbar with an editor (drag and drop), settings page
   (Ctrl+,), translucency slider, profiles, own buttons that ask before their first start.

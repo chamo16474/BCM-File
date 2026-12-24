@@ -24,14 +24,17 @@ use bcm_ops::journal::Recovered;
 use bcm_ops::{Kind, Operation, Queue};
 use bcm_shell_host::{NetworkAction, Request};
 use gpui::{
-    AppContext as _, AsyncApp, Context, Entity, FocusHandle, Pixels, RenderImage, ScrollHandle,
-    ScrollStrategy, SharedString, Subscription, WeakEntity, Window, WindowBackgroundAppearance, px,
+    AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Pixels, RenderImage,
+    ScrollHandle, ScrollStrategy, SharedString, Subscription, WeakEntity, Window,
+    WindowBackgroundAppearance, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use crate::appearance::{self, Conditions};
+use crate::archives::{self, Archives, Place};
 use crate::context::{self, ContextMenu};
+use crate::form::Form;
 use crate::group::{Order, Shown};
 use crate::history::{self, History, Shell};
 use crate::launch;
@@ -40,6 +43,7 @@ use crate::preview::{Preview, Thumbnails};
 use crate::search::Finder;
 use crate::settings_page::SettingsPage;
 use crate::tab::{LoadState, Pick, Tab};
+use crate::tasks::Task;
 
 /// How often to look for changed Windows settings and drives.
 const POLL_WINDOWS: Duration = Duration::from_secs(2);
@@ -77,6 +81,8 @@ pub enum Overlay {
     Settings,
     /// Asks what `confirmation` says.
     Confirm,
+    /// The questions of a tool.
+    Form,
 }
 
 /// One visible line of the folder tree.
@@ -127,6 +133,8 @@ pub struct Browser {
     pub menu_scroll: ScrollHandle,
     /// What the running command applies to, instead of the selection.
     pub acting_on: Option<Vec<PathBuf>>,
+    /// `acting_on` is not in the shown folder: a place in the sidebar, or a found file.
+    pub acting_elsewhere: bool,
     /// `acting_on` is one file, not a folder or the selection.
     pub acting_on_file: bool,
     /// What is being dragged inside the window.
@@ -159,6 +167,10 @@ pub struct Browser {
     pub resizing_preview: bool,
     pub page: SettingsPage,
     pub confirmation: Option<Confirmation>,
+    pub form: Option<Form>,
+    pub tasks: Vec<Task>,
+    pub archives: Archives,
+    window: AnyWindowHandle,
     /// For our own files that belong to this computer.
     pub data_folder: PathBuf,
     /// Desktop, Documents and so on.
@@ -171,6 +183,9 @@ pub struct Browser {
 struct Progress {
     entries: Vec<Entry>,
     watcher: Option<Watcher>,
+    archive: Option<Place>,
+    /// The archive cannot be read without a password, or not with this one.
+    locked: Option<bcm_archive::Error>,
     done: Option<Result<(), String>>,
 }
 
@@ -248,6 +263,7 @@ impl Browser {
             menu_focus: cx.focus_handle(),
             menu_scroll: ScrollHandle::new(),
             acting_on: None,
+            acting_elsewhere: false,
             acting_on_file: false,
             dragged: Vec::new(),
             history: History::default(),
@@ -270,6 +286,10 @@ impl Browser {
             resizing_preview: false,
             page,
             confirmation: None,
+            form: None,
+            tasks: Vec::new(),
+            archives: Archives::default(),
+            window: window.window_handle(),
             data_folder: journals.parent().map(Path::to_owned).unwrap_or_default(),
             known: Vec::new(),
             _subscriptions: subscriptions,
@@ -367,7 +387,12 @@ impl Browser {
     /// Removes unfinished copies and puts replaced files back, if the last run was ended.
     fn clean_up_after_crash(&self, journals: PathBuf, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let work = async move { bcm_ops::journal::recover(&journals) };
+            let work = async move {
+                if let Some(data) = journals.parent() {
+                    archives::clean_opened(data);
+                }
+                bcm_ops::journal::recover(&journals)
+            };
             let result = cx.background_executor().spawn(work).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
@@ -395,11 +420,14 @@ impl Browser {
         let generation = self.next_id;
         let settings = self.settings.clone();
         let workers = self.workers.clone();
+        let archives = self.archives.clone();
         let Some(tab) = self.tab_by_id(id) else {
             return;
         };
         tab.cancel.cancel();
         tab.cancel = Cancel::default();
+        tab.unpacking.cancel();
+        tab.unpacking = Arc::default();
         tab.watcher = None;
         tab.generation = generation;
         tab.state = LoadState::Loading;
@@ -417,8 +445,32 @@ impl Browser {
         let job = {
             let (path, cancel) = (tab.path.clone(), tab.cancel.clone());
             let (progress, changed) = (progress.clone(), changed.clone());
+            let (archives, unpacking) = (archives, tab.unpacking.clone());
             move || {
                 if cancel.is_cancelled() {
+                    return;
+                }
+                if let Some(place) = archives::locate(&path) {
+                    let result = archives.read(&place, &unpacking);
+                    let mut progress = lock(&progress);
+                    progress.archive = Some(place);
+                    progress.done = Some(match result {
+                        Ok(entries) => {
+                            progress.entries = entries;
+                            Ok(())
+                        }
+                        Err(bcm_archive::Error::Cancelled) => return,
+                        Err(error) => {
+                            let text = error.to_string();
+                            progress.locked = matches!(
+                                error,
+                                bcm_archive::Error::PasswordNeeded
+                                    | bcm_archive::Error::WrongPassword
+                            )
+                            .then_some(error);
+                            Err(text)
+                        }
+                    });
                     return;
                 }
                 // Watch first, so that a change during the listing is not missed.
@@ -469,7 +521,7 @@ impl Browser {
                 POLL_LOADING
             };
             cx.background_executor().timer(pause).await;
-            let (batch, watcher, done) = {
+            let (batch, watcher, done, archive, locked) = {
                 let mut progress = lock(progress);
                 let done = progress.done.take();
                 let batch = if done.is_some() {
@@ -479,7 +531,13 @@ impl Browser {
                 } else {
                     progress.entries.clone()
                 };
-                (batch, progress.watcher.take(), done)
+                (
+                    batch,
+                    progress.watcher.take(),
+                    done,
+                    progress.archive.take(),
+                    progress.locked.take(),
+                )
             };
             let finished = done.is_some();
             let entries = Arc::new(batch);
@@ -502,6 +560,13 @@ impl Browser {
                 if watcher.is_some() {
                     tab.watcher = watcher;
                 }
+                if done.is_some() {
+                    tab.archive = archive;
+                }
+                if let (Some(error), Some(place)) = (locked, tab.archive.clone()) {
+                    this.unlock(place, error, id, cx);
+                }
+                let tab = this.tab_by_id(id)?;
                 match done {
                     Some(Ok(())) => {
                         tab.show(entries, shown);
@@ -537,6 +602,23 @@ impl Browser {
                 return Some(());
             }
         }
+    }
+
+    /// Asks for the password of an archive that a tab wants to show.
+    fn unlock(&self, place: Place, error: bcm_archive::Error, id: u64, cx: &mut Context<Self>) {
+        let (window, browser) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                browser.update(cx, |this, cx| {
+                    // Never over another dialog. Refreshing the tab asks again.
+                    if this.overlay == Overlay::None && this.tab().id == id {
+                        this.ask_password(&place.file, &error, window, cx, move |this, _, cx| {
+                            this.load(id, cx);
+                        });
+                    }
+                })
+            });
+        });
     }
 
     async fn await_change(
@@ -836,6 +918,16 @@ impl Browser {
         if entry.is_dir() {
             self.navigate(path, window, cx);
         } else {
+            self.open_file(path, window, cx);
+        }
+    }
+
+    fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().archive.is_some() && !self.acting_elsewhere {
+            self.open_from_archive(path, window, cx);
+        } else if bcm_archive::Format::of(&path).is_some() {
+            self.navigate(path, window, cx);
+        } else {
             self.start("Cannot open the file", cx, move || launch::open(&path));
         }
     }
@@ -858,7 +950,7 @@ impl Browser {
         let single = targets.len() == 1 && !in_tabs;
         for path in targets {
             if self.acting_on_file || files.contains(&path) {
-                self.start("Cannot open the file", cx, move || launch::open(&path));
+                self.open_file(path, window, cx);
             } else if single {
                 self.navigate(path, window, cx);
             } else {
@@ -1003,6 +1095,7 @@ impl Browser {
             self.naming = None;
             self.pending = None;
             self.confirmation = None;
+            self.form = None;
             self.context = None;
             self.stop_search();
         } else if self.editing_path {
@@ -1039,6 +1132,8 @@ impl Browser {
             Theme::update(cx, |theme| {
                 theme.primary = accent;
                 theme.ring = accent;
+                theme.slider_bar = accent;
+                theme.slider_thumb = accent;
                 theme.list_active = accent.opacity(0.25);
             });
         }
@@ -1154,6 +1249,10 @@ impl Browser {
     // ---- Commands ----
 
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if !works_in_archives(command) && !self.acting_elsewhere && self.refuse_in_archive() {
+            cx.notify();
+            return;
+        }
         let settings = self.settings.clone();
         match command {
             Command::CommandPalette => {
@@ -1288,6 +1387,9 @@ impl Browser {
             Command::Paste => self.paste(window, cx),
             Command::CopyToOtherPane => self.transfer_to_other_pane(Kind::Copy, window, cx),
             Command::MoveToOtherPane => self.transfer_to_other_pane(Kind::Move, window, cx),
+            Command::Rename if !self.acting_elsewhere && self.tab().marked.len() > 1 => {
+                self.ask_batch_rename(window, cx);
+            }
             Command::Rename => {
                 let tab = self.tab();
                 let entry = tab.selected.and_then(|selected| tab.entry(selected));
@@ -1306,8 +1408,21 @@ impl Browser {
                 let folder = self.tab().path.clone();
                 self.ask_name(Naming::File(folder), window, cx);
             }
+            Command::ExtractHere => self.extract_to(None, window, cx),
+            Command::ExtractToOtherPane => match self.panes.get(1 - self.active_pane.min(1)) {
+                Some(other) => {
+                    let to = other.tabs[other.active].path.clone();
+                    self.extract_to(Some(to), window, cx);
+                }
+                None => self.message = Some("Open the second pane first.".into()),
+            },
+            Command::Compress => self.ask_to_compress(window, cx),
+            Command::TestArchive => self.test_archives(window, cx),
             Command::Undo => self.undo(false, window, cx),
             Command::Redo => self.undo(true, window, cx),
+            Command::Delete | Command::DeletePermanently if self.tab().archive.is_some() => {
+                self.remove_from_archive(window, cx);
+            }
             Command::Delete => self.recycle_selection(window, cx),
             Command::DeletePermanently => self.ask_to_delete(window, cx),
             Command::SelectAll => self.tab_mut().pick_all(),
@@ -1368,6 +1483,28 @@ impl Browser {
         self.apply_theme(window, cx);
         self.save(cx);
     }
+}
+
+/// Commands that make sense for a folder inside an archive.
+fn works_in_archives(command: Command) -> bool {
+    !matches!(
+        command,
+        Command::Cut
+            | Command::Copy
+            | Command::Rename
+            | Command::NewFolder
+            | Command::NewFile
+            | Command::MoveToOtherPane
+            | Command::Properties
+            | Command::OpenWith
+            | Command::OpenTerminal
+            | Command::SearchHere
+            | Command::Compress
+            | Command::ExportProfile
+            | Command::ImportProfile
+            | Command::KeepOnDevice
+            | Command::FreeUpSpace
+    )
 }
 
 fn describe(done: &Recovered) -> String {

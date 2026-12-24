@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use bcm_archive::Format;
 use bcm_core::command::Command;
 use bcm_fs::places::DriveKind;
 use bcm_shell_host::{MenuItem, Request, Response, ShellClient};
@@ -33,9 +34,21 @@ const ITEM: &[&[Command]] = &[
         Command::OpenTerminal,
     ],
     &[Command::Cut, Command::Copy, Command::CopyPath],
-    &[Command::Rename, Command::Delete],
+    &[
+        Command::ExtractHere,
+        Command::ExtractToOtherPane,
+        Command::TestArchive,
+    ],
+    &[Command::Rename, Command::Delete, Command::Compress],
     &[Command::KeepOnDevice, Command::FreeUpSpace],
     &[Command::Properties],
+];
+/// Inside an archive.
+const PACKED: &[&[Command]] = &[
+    &[Command::Open],
+    &[Command::ExtractHere, Command::ExtractToOtherPane],
+    &[Command::Delete],
+    &[Command::SelectAll, Command::CopyPath],
 ];
 const FOLDER: &[&[Command]] = &[
     &[Command::Paste, Command::NewFolder, Command::NewFile],
@@ -83,6 +96,7 @@ pub struct ContextMenu {
     position: Point<Pixels>,
     paths: Vec<PathBuf>,
     is_file: bool,
+    elsewhere: bool,
     commands: Vec<Vec<Command>>,
     pub windows: Windows,
     /// Submenus of Windows that are open, by position.
@@ -188,7 +202,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let packed = self.tab().archive.is_some() && matches!(about, About::Items | About::Folder);
         let (paths, groups) = match about {
+            About::Items if packed => (self.tab().marked_paths(), PACKED),
+            About::Folder if packed => (vec![self.tab().path.clone()], &PACKED[1..]),
             About::Items => (self.tab().marked_paths(), ITEM),
             About::Folder => (vec![self.tab().path.clone()], FOLDER),
             About::Place => (place.map(Path::to_owned).into_iter().collect(), PLACE),
@@ -202,11 +219,18 @@ impl Browser {
             About::Folder | About::Place => true,
             About::FoundFile => false,
         };
+        let archives = packed || paths.iter().all(|path| Format::of(path).is_some());
+        let two_panes = self.panes.len() > 1;
         let fits = |command: &Command| match command {
+            Command::ExtractHere => archives,
+            Command::ExtractToOtherPane => archives && two_panes,
+            Command::TestArchive => archives && paths.len() == 1,
+            Command::Delete => about != About::Folder,
             Command::OpenInNewTab => folders,
             Command::OpenTerminal => folders && paths.len() == 1,
             Command::OpenWith => !folders && paths.len() == 1,
-            Command::Rename => paths.len() == 1,
+            // Several selected items open the batch rename.
+            Command::Rename => paths.len() == 1 || about == About::Items,
             Command::KeepOnDevice | Command::FreeUpSpace => self.in_onedrive(&paths[0]),
             Command::ReconnectDrive | Command::DisconnectDrive => self
                 .drives
@@ -226,7 +250,9 @@ impl Browser {
             position,
             paths: paths.clone(),
             commands,
-            windows: if too_many {
+            windows: if packed {
+                Windows::Ready(Vec::new())
+            } else if too_many {
                 Windows::Failed("Too many items for the Windows menu".to_owned())
             } else {
                 Windows::Loading
@@ -234,12 +260,13 @@ impl Browser {
             open: HashSet::new(),
             chosen: None,
             is_file: about == About::FoundFile,
+            elsewhere: matches!(about, About::FoundFile | About::Place),
         });
         self.menu_scroll = ScrollHandle::new();
         self.overlay = Overlay::Menu;
         self.menu_focus.focus(window, cx);
         cx.notify();
-        if too_many {
+        if too_many || packed {
             return;
         }
         let shell = self.menu_shell.clone();
@@ -339,9 +366,11 @@ impl Browser {
             Line::Command(command) => {
                 self.acting_on = Some(menu.paths);
                 self.acting_on_file = menu.is_file;
+                self.acting_elsewhere = menu.elsewhere;
                 self.run(command, window, cx);
                 self.acting_on = None;
                 self.acting_on_file = false;
+                self.acting_elsewhere = false;
             }
             Line::Windows(index) => {
                 if let Some(item) = menu.item(index)

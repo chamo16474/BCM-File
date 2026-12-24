@@ -10,6 +10,7 @@ mod menu;
 mod network;
 mod recycle;
 mod thumbnail;
+mod unpack;
 
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{TryRecvError, channel};
@@ -27,6 +28,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 fn main() -> windows::core::Result<()> {
     if std::env::args_os().nth(1).is_some_and(|a| a == "--about") {
         println!("BCM Files shell host. (c) 2026 {}", provenance::AUTHOR);
+        return Ok(());
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == bcm_archive::host::ARGUMENT)
+    {
+        let path = std::env::args_os().nth(2).unwrap_or_default();
+        // If the app is gone, there is nobody to tell.
+        let _ = unpack::run(std::path::Path::new(&path));
         return Ok(());
     }
     // SAFETY: first COM call on this thread. It stays initialized until the process ends.

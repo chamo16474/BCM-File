@@ -95,6 +95,40 @@ pub fn rename(path: &Path, name: &OsStr) -> Result<PathBuf, ItemError> {
     Ok(target)
 }
 
+/// Moves an item into a folder of the same drive. If the name is taken, `name (2)` and so on is
+/// used, so that nothing is ever replaced.
+pub fn move_to_free_name(path: &Path, folder: &Path, name: &OsStr) -> Result<PathBuf, ItemError> {
+    check_name(name)?;
+    let whole = Path::new(name);
+    let extension = if path.is_dir() {
+        None
+    } else {
+        whole.extension()
+    };
+    let stem = if extension.is_some() {
+        whole.file_stem().unwrap_or(name)
+    } else {
+        name
+    };
+    for number in 1..10_000 {
+        let mut free = stem.to_owned();
+        if number > 1 {
+            free.push(format!(" ({number})"));
+        }
+        if let Some(extension) = extension {
+            free.push(".");
+            free.push(extension);
+        }
+        let target = folder.join(free);
+        match win::rename(path, &target).map_err(ItemError::from) {
+            Ok(()) => return Ok(target),
+            Err(ItemError::Taken) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(ItemError::Taken)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,11 +4,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appearance;
+mod archives;
 mod browser;
 mod clipboard;
 mod context;
 mod dialogs;
 mod drag;
+mod form;
 mod format;
 mod group;
 mod history;
@@ -19,7 +21,9 @@ mod preview;
 mod search;
 mod settings_page;
 mod tab;
+mod tasks;
 mod toolbar;
+mod tools;
 mod ui;
 #[cfg(test)]
 mod window_tests;

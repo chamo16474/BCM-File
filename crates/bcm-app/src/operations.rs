@@ -89,6 +89,41 @@ impl Browser {
         job
     }
 
+    /// Copies or moves, where one side may be a folder inside an archive.
+    pub fn send(
+        &mut self,
+        kind: Kind,
+        sources: Vec<PathBuf>,
+        destination: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Job>> {
+        let from = sources
+            .first()
+            .and_then(|source| source.parent())
+            .and_then(|folder| self.archive_at(folder));
+        let to = self.archive_at(&destination);
+        match (from, to) {
+            (None, None) => {
+                let operation = Operation::new(kind, sources, destination);
+                return Some(self.add_operation(operation, window, cx));
+            }
+            (None, Some(place)) if kind == Kind::Copy => {
+                self.change_archive(place, sources, Vec::new(), window, cx);
+            }
+            (None, Some(_)) => {
+                let text = "Files can only be copied into an archive. Hold Ctrl to copy.";
+                self.message = Some(text.into());
+            }
+            (Some(place), None) => self.extract_chosen(&place, &sources, destination, window, cx),
+            (Some(_), Some(_)) => {
+                self.message = Some("Extract the files to a folder first.".into());
+            }
+        }
+        cx.notify();
+        None
+    }
+
     /// Looks at the jobs until none is left that can still change.
     fn follow_jobs(&mut self, window: &Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.following, true) {
@@ -99,7 +134,8 @@ impl Browser {
                 cx.background_executor().timer(FOLLOW).await;
                 let more = this.update_in(cx, |this, window, cx| {
                     // Asked first, so that the end of the last job is still looked at.
-                    this.following = this.queue.is_busy();
+                    this.following =
+                        this.queue.is_busy() || (this.quitting && !this.tasks.is_empty());
                     this.look_at_jobs(window, cx);
                     if !this.following && this.quitting {
                         window.remove_window();
@@ -208,7 +244,12 @@ impl Browser {
         }
     }
 
-    pub fn transfer_to_other_pane(&mut self, kind: Kind, window: &Window, cx: &mut Context<Self>) {
+    pub fn transfer_to_other_pane(
+        &mut self,
+        kind: Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let sources = self.tab().marked_paths();
         let Some(other) = self.panes.get(1 - self.active_pane.min(1)) else {
             self.message = Some("Open the second pane first.".into());
@@ -219,8 +260,7 @@ impl Browser {
             return;
         }
         let destination = other.tabs[other.active].path.clone();
-        let operation = Operation::new(kind, sources, destination);
-        self.add_operation(operation, window, cx);
+        self.send(kind, sources, destination, window, cx);
     }
 
     // ---- OneDrive and network drives ----
@@ -327,9 +367,8 @@ impl Browser {
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(Some((files, number))) => {
                     let kind = if files.cut { Kind::Move } else { Kind::Copy };
-                    let operation = Operation::new(kind, files.paths, destination);
-                    let job = this.add_operation(operation, window, cx);
-                    if files.cut {
+                    let job = this.send(kind, files.paths, destination, window, cx);
+                    if let Some(job) = job.filter(|_| files.cut) {
                         this.cuts.insert(job.id, number);
                     }
                 }
@@ -458,7 +497,7 @@ impl Browser {
     }
 
     /// Runs `work` on the thread of the drive that `path` is on, then `then` in the window.
-    fn ask_disk<T: Send + 'static>(
+    pub fn ask_disk<T: Send + 'static>(
         &mut self,
         path: &Path,
         work: impl FnOnce() -> T + Send + 'static,
@@ -515,7 +554,7 @@ impl Browser {
 
     /// Closes the window, or asks first if operations are running.
     pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let busy = self.queue.is_busy() && !self.quitting;
+        let busy = (self.queue.is_busy() || !self.tasks.is_empty()) && !self.quitting;
         if busy {
             self.open_dialog(Overlay::Quit, window, cx);
         }
@@ -650,6 +689,9 @@ impl Browser {
                 for job in self.queue.jobs() {
                     job.control.cancel();
                 }
+                for task in &self.tasks {
+                    task.control.cancel();
+                }
                 // Closes the window once the jobs have cleaned up.
                 self.follow_jobs(window, cx);
             }
@@ -662,6 +704,10 @@ impl Browser {
 
     /// Moves the focus to the next or previous button of an open dialog.
     pub fn focus_in_dialog(&self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay == Overlay::Form {
+            self.focus_in_form(step, window, cx);
+            return;
+        }
         let Some(dialog) = self.dialog() else {
             return;
         };

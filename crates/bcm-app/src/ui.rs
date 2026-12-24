@@ -109,7 +109,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::Up => "\u{e74a}",
         Command::Refresh => "\u{e72c}",
         Command::ToggleDualPane => "\u{e89f}",
-        Command::CommandPalette => "\u{e756}",
+        Command::CommandPalette => "\u{e765}",
         Command::OpenSettings => "\u{e713}",
         Command::TogglePreview => "\u{e8a1}",
         Command::QuickPreview => "\u{e7b3}",
@@ -127,7 +127,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::NewTab => ADD,
         Command::Filter => "\u{e71c}",
         Command::ToggleFavorite => STAR,
-        Command::OpenTerminal => "\u{e7ef}",
+        Command::OpenTerminal => "\u{e756}",
         Command::ViewDetails => "\u{e8fd}",
         Command::ViewGrid => "\u{e80a}",
         Command::ViewList => "\u{ea37}",
@@ -147,6 +147,9 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::OpenWith => "\u{e7ac}",
         Command::Properties => "\u{e90f}",
         Command::CopyPath => "\u{e71b}",
+        Command::ExtractHere | Command::ExtractToOtherPane => "\u{e8b5}",
+        Command::Compress => "\u{f012}",
+        Command::TestArchive => "\u{e9d5}",
         _ => return None,
     })
 }
@@ -1275,6 +1278,7 @@ impl Browser {
             Overlay::Search => self.render_search(cx),
             Overlay::Settings => self.render_settings(cx),
             Overlay::Name => self.render_name(cx),
+            Overlay::Form => self.render_form(cx)?,
             Overlay::Delete | Overlay::Question(_) | Overlay::Quit | Overlay::Confirm => {
                 self.render_dialog(cx)?
             }
@@ -1303,7 +1307,9 @@ impl Browser {
                 )
                 .into_any_element(),
         };
-        let large = matches!(self.overlay, Overlay::Search | Overlay::Settings);
+        let wide_form =
+            self.overlay == Overlay::Form && self.form.as_ref().is_some_and(|form| form.is_wide());
+        let large = wide_form || matches!(self.overlay, Overlay::Search | Overlay::Settings);
         let top = if self.overlay == Overlay::Settings {
             40.
         } else {
@@ -1329,6 +1335,10 @@ impl Browser {
                         .aria_label(match self.overlay {
                             Overlay::About => "About BCM Files".to_owned(),
                             Overlay::Name => "Name".to_owned(),
+                            Overlay::Form => self
+                                .form
+                                .as_ref()
+                                .map_or(String::new(), |form| form.title.clone()),
                             Overlay::Search => "Search".to_owned(),
                             Overlay::Settings => "Settings".to_owned(),
                             _ => self
@@ -1340,6 +1350,7 @@ impl Browser {
                         .max_w(relative(0.94))
                         .max_h(match self.overlay {
                             Overlay::Settings => relative(0.92),
+                            Overlay::Form => relative(0.8),
                             _ => px(if large { 560. } else { 440. }).into(),
                         })
                         .flex()

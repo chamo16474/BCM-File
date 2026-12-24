@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bcm_ops::{Kind, Operation};
+use bcm_ops::Kind;
 use gpui::{App, Context, DragMoveEvent, Render, SharedString, Window, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 use windows::Win32::Foundation::{GlobalFree, HGLOBAL};
@@ -90,6 +90,10 @@ impl Browser {
         if event.bounds.contains(&event.event.position) || self.dragged.is_empty() {
             return;
         }
+        if self.tab().archive.is_some() {
+            // Other programs cannot read what is inside an archive.
+            return;
+        }
         cx.stop_active_drag(window);
         let paths = std::mem::take(&mut self.dragged);
         let source = self.tab().path.clone();
@@ -104,7 +108,7 @@ impl Browser {
         .detach();
     }
 
-    pub fn dropped_inside(&mut self, target: &Path, window: &Window, cx: &mut Context<Self>) {
+    pub fn dropped_inside(&mut self, target: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let keys = window.modifiers();
         let sources = std::mem::take(&mut self.dragged);
         self.drop_files(sources, target, (keys.control, keys.shift), window, cx);
@@ -114,7 +118,7 @@ impl Browser {
         &mut self,
         sources: &[PathBuf],
         target: &Path,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // GPUI does not pass on the keys of a drag from another program.
@@ -129,17 +133,19 @@ impl Browser {
         mut sources: Vec<PathBuf>,
         target: &Path,
         (control, shift): (bool, bool),
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let kind = kind_of_drop(&sources, target, control, shift);
+        let mut kind = kind_of_drop(&sources, target, control, shift);
+        if !shift && self.archive_at(target).is_some() {
+            kind = Kind::Copy;
+        }
         // Dropping a folder on itself, or a file where it already is, means nothing.
         sources.retain(|source| {
             source != target && (kind == Kind::Copy || source.parent() != Some(target))
         });
         if !sources.is_empty() {
-            let operation = Operation::new(kind, sources, target.to_owned());
-            self.add_operation(operation, window, cx);
+            self.send(kind, sources, target.to_owned(), window, cx);
         }
     }
 }

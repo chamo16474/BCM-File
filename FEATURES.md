@@ -162,17 +162,17 @@ P1-P5 = the phase in which the feature is built.
 
 \## Archives
 
-\- \[ ] P4 Browse ZIP, 7z, RAR, TAR and ISO like folders
+\- \[x] P4 Browse ZIP, 7z, RAR, TAR and ISO like folders
 
-\- \[ ] P4 Extract, test and use passwords
+\- \[x] P4 Extract, test and use passwords
 
-\- \[ ] P4 Create and edit ZIP and 7z
+\- \[x] P4 Create and edit ZIP and 7z
 
 
 
 \## Power tools
 
-\- \[ ] P4 Batch rename with live preview
+\- \[x] P4 Batch rename with live preview
 
 \- \[ ] P4 Duplicate finder
 

@@ -86,6 +86,10 @@ commands! {
     InvertSelection, "edit.invert-selection", "Invert selection", [];
     NewFolder, "new.folder", "New folder", ["ctrl-shift-n"];
     NewFile, "new.file", "New file", [];
+    ExtractHere, "archive.extract", "Extract here", ["ctrl-shift-x"];
+    ExtractToOtherPane, "archive.extract-to-pane", "Extract to the other pane", [];
+    Compress, "archive.create", "Compress to an archive...", [];
+    TestArchive, "archive.test", "Test this archive for damage", [];
     VerifyCopies, "edit.verify-copies", "Verify copies by checksum, on or off", [];
     KeepOnDevice, "cloud.keep", "Always keep on this device", [];
     FreeUpSpace, "cloud.free", "Free up space", [];
@@ -121,6 +125,8 @@ impl Command {
             Self::QuickPreview => "Look",
             Self::KeepOnDevice => "Keep",
             Self::FreeUpSpace => "Free up",
+            Self::ExtractHere => "Extract",
+            Self::Compress => "Compress",
             other => other.title(),
         }
     }

@@ -13,8 +13,10 @@ use bcm_fs::arrange::{Arrangement, Key};
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::Cancel;
 use bcm_fs::watch::Watcher;
+use bcm_ops::Control;
 use gpui::{ScrollStrategy, UniformListScrollHandle};
 
+use crate::archives::Place;
 use crate::group::{Order, Rows, Shown};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +64,10 @@ pub struct Tab {
     pub generation: u64,
     pub cancel: Cancel,
     pub watcher: Option<Watcher>,
+    /// Stops reading an archive.
+    pub unpacking: Arc<Control>,
+    /// Set if this folder is inside an archive.
+    pub archive: Option<Place>,
     pub scroll: UniformListScrollHandle,
     /// Selected again once listed: a folder we came up from, or the item before a refresh.
     pub reselect: Option<OsString>,
@@ -86,6 +92,8 @@ impl Tab {
             generation: 0,
             cancel: Cancel::default(),
             watcher: None,
+            unpacking: Arc::default(),
+            archive: None,
             scroll: UniformListScrollHandle::new(),
             reselect: None,
         }
@@ -144,6 +152,7 @@ impl Tab {
     fn moved(&mut self, settings: &Settings) {
         self.view = view_of(settings, &self.path);
         self.entries = Arc::default();
+        self.archive = None;
         self.shown = Shown::default();
         self.selected = None;
         self.marked.clear();
@@ -269,6 +278,7 @@ impl Tab {
 impl Drop for Tab {
     fn drop(&mut self) {
         self.cancel.cancel();
+        self.unpacking.cancel();
     }
 }
 

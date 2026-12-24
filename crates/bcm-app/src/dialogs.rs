@@ -13,6 +13,7 @@ use gpui_component::input::Input;
 use crate::browser::Browser;
 use crate::format;
 use crate::operations::{Naming, Reply, job_title, limit_text};
+use crate::tasks::Task;
 use crate::ui::button;
 
 const CLOSE: &str = "Close";
@@ -38,6 +39,7 @@ impl Browser {
         ]
         .into_iter()
         .chain(self.page.inputs())
+        .chain(self.form.iter().flat_map(|form| form.inputs()))
         .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
@@ -101,10 +103,11 @@ impl Browser {
     /// One line per operation, above the bottom edge. `None` if there is nothing to show.
     pub fn render_jobs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let jobs = self.queue.jobs();
-        if jobs.is_empty() {
+        if jobs.is_empty() && self.tasks.is_empty() {
             return None;
         }
-        let rows: Vec<_> = jobs.iter().map(|job| self.render_job(job, cx)).collect();
+        let mut rows: Vec<_> = jobs.iter().map(|job| self.render_job(job, cx)).collect();
+        rows.extend(self.tasks.iter().map(|task| render_task(task, cx)));
         Some(
             div()
                 .id("jobs")
@@ -224,20 +227,7 @@ impl Browser {
                     .children(buttons),
             )
             .when(!phase.is_over() && share > 0., |row| {
-                row.child(
-                    div()
-                        .h(px(4.))
-                        .w_full()
-                        .rounded(px(2.))
-                        .bg(cx.theme().border)
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(share))
-                                .rounded(px(2.))
-                                .bg(cx.theme().primary),
-                        ),
-                )
+                row.child(progress_bar(share, cx))
             })
             .children(
                 lines
@@ -246,4 +236,82 @@ impl Browser {
             )
             .into_any_element()
     }
+}
+
+fn progress_bar(share: f32, cx: &App) -> Div {
+    div()
+        .h(px(4.))
+        .w_full()
+        .rounded(px(2.))
+        .bg(cx.theme().border)
+        .child(
+            div()
+                .h_full()
+                .w(relative(share))
+                .rounded(px(2.))
+                .bg(cx.theme().primary),
+        )
+}
+
+fn render_task(task: &Task, cx: &mut Context<Browser>) -> AnyElement {
+    let bytes = task.control.bytes();
+    let paused = task.control.is_paused();
+    let share = task.total.filter(|total| *total > 0);
+    let share = share.map(|total| (bytes as f32 / total as f32).min(1.));
+    let status = match (paused, task.total) {
+        (true, _) => "Paused".to_owned(),
+        (_, Some(total)) if total > 0 => {
+            format!("{} of {}", format::bytes(bytes), format::bytes(total))
+        }
+        _ if bytes > 0 => format::bytes(bytes),
+        _ => "Working".to_owned(),
+    };
+    let id = task.id as usize;
+    let (first, second) = (task.control.clone(), task.control.clone());
+    let pause = if paused { "Resume" } else { "Pause" };
+    div()
+        .id(("task", id))
+        .role(Role::ListItem)
+        .aria_label(format!("{}. {status}", task.title))
+        .flex()
+        .flex_none()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(task.title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(status),
+                )
+                .child(
+                    text_button(("pause-task", id), pause.to_owned(), cx).on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            first.set_paused(!paused);
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    text_button(("stop-task", id), "Stop".to_owned(), cx).on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            second.cancel();
+                            cx.notify();
+                        },
+                    )),
+                ),
+        )
+        .children(share.map(|share| progress_bar(share, cx)))
+        .into_any_element()
 }

@@ -11,6 +11,20 @@ license-file = "LICENSE"
 publish = false
 
 [workspace.dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+sevenz-rust2 = { version = "0.30", default-features = false, features = [
+    "aes256",
+    "compress",
+    "deflate",
+    "ppmd",
+] }
+tar = { version = "0.4", default-features = false }
+zip = { version = "9", default-features = false, features = [
+    "aes-crypto",
+    "deflate",
+    "time",
+] }
+bcm-archive = { path = "crates/bcm-archive" }
 bcm-core = { path = "crates/bcm-core" }
 bcm-fs = { path = "crates/bcm-fs" }
 bcm-ops = { path = "crates/bcm-ops" }

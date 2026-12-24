@@ -153,7 +153,7 @@ fn may_read(entry: &Entry) -> bool {
 impl Browser {
     /// The picture of a file in the grid, if it is ready.
     pub fn thumbnail(&self, folder: &std::path::Path, entry: &Entry) -> Option<Arc<RenderImage>> {
-        if !self.settings.show_thumbnails || !may_read(entry) {
+        if !self.settings.show_thumbnails || !may_read(entry) || self.archive_at(folder).is_some() {
             return None;
         }
         let way = picture::way(entry);
@@ -225,6 +225,11 @@ impl Browser {
         let (Some(entry), Some(key)) = (entry, self.preview.key.clone()) else {
             return;
         };
+        if self.tab().archive.is_some() {
+            let note = "Open the file to see it. It is unpacked only then.";
+            self.set_preview(Content::Note(note.to_owned()));
+            return;
+        }
         if entry.is_online_only() {
             let note = "This file is only online. Open it to download it.";
             self.set_preview(Content::Note(note.to_owned()));
