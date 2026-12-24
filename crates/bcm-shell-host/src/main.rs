@@ -5,17 +5,22 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod menu;
+mod network;
 mod recycle;
+mod thumbnail;
 
 use std::io::{BufRead, Write};
-use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::Duration;
+use std::sync::mpsc::{TryRecvError, channel};
 
 use bcm_core::provenance;
 use bcm_shell_host::wire::{Request, Response};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
+    TranslateMessage, WM_NULL,
 };
 
 fn main() -> windows::core::Result<()> {
@@ -25,23 +30,44 @@ fn main() -> windows::core::Result<()> {
     }
     // SAFETY: first COM call on this thread. It stays initialized until the process ends.
     unsafe { OleInitialize(None)? };
+    // Creates the message queue, so that no wake-up is lost.
+    // SAFETY: `message` is a valid out pointer.
+    unsafe {
+        let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+    }
+    // SAFETY: takes no arguments.
+    let main_thread = unsafe { GetCurrentThreadId() };
     let (sender, requests) = channel();
     std::thread::spawn(move || {
+        // SAFETY: only posts a message without content, which wakes the main thread.
+        let wake = || unsafe {
+            let _ = PostThreadMessageW(main_thread, WM_NULL, WPARAM(0), LPARAM(0));
+        };
         // Ends at the first line that is not our protocol, and with it this process.
         let lines = std::io::stdin().lock().lines().map_while(Result::ok);
         for request in lines.map_while(|line| Request::decode(&line)) {
             if sender.send(request).is_err() {
                 break;
             }
+            wake();
         }
+        drop(sender);
+        wake();
     });
+    let mut message = MSG::default();
     loop {
-        // COM needs its messages handled on this thread.
-        pump_messages();
-        match requests.recv_timeout(Duration::from_millis(20)) {
+        match requests.try_recv() {
             Ok(request) => handle(request),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(TryRecvError::Disconnected) => return Ok(()),
+            // COM needs its messages handled on this thread. Sleeps until there is one.
+            // SAFETY: `message` is valid, and is dispatched on the thread that owns it.
+            Err(TryRecvError::Empty) => unsafe {
+                if GetMessageW(&mut message, None, 0, 0).0 <= 0 {
+                    return Ok(());
+                }
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            },
         }
     }
 }
@@ -63,6 +89,20 @@ fn handle(request: Request) {
                 recycle::restore(some).iter().for_each(send);
             }
         }
+        Request::Menu(paths) => match menu::items(&paths) {
+            Ok(items) => items.into_iter().map(Response::Item).for_each(|r| send(&r)),
+            Err(message) => send(&Response::Failed(message)),
+        },
+        Request::Invoke { paths, id, text } => menu::invoke(paths, id, text),
+        Request::Properties(paths) => menu::properties(paths),
+        Request::OpenWith(path) => menu::open_with(path),
+        Request::Thumbnail(path, size) => match thumbnail::read(&path, size) {
+            Ok(picture) => send(&Response::Picture(picture)),
+            Err(error) => send(&Response::Failed(error.message())),
+        },
+        Request::Network(action, drive) => {
+            menu::on_own_thread(move || network::run(action, &drive.to_string_lossy()))
+        }
     }
     send(&Response::Done);
 }
@@ -71,15 +111,4 @@ fn send(response: &Response) {
     let mut out = std::io::stdout().lock();
     // If the app is gone, the closed input ends this process.
     let _ = writeln!(out, "{}", response.encode()).and_then(|()| out.flush());
-}
-
-fn pump_messages() {
-    let mut message = MSG::default();
-    // SAFETY: `message` is a valid out pointer, and is dispatched on the thread that owns it.
-    unsafe {
-        while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
 }

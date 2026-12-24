@@ -14,6 +14,52 @@ pub enum Request {
     Recycle(Vec<PathBuf>),
     /// Moves items out of the Recycle Bin: where they are now, and where they were.
     Restore(Vec<(PathBuf, PathBuf)>),
+    /// Reads Explorer's context menu for these items.
+    Menu(Vec<PathBuf>),
+    /// Runs an item of that menu.
+    Invoke {
+        paths: Vec<PathBuf>,
+        id: u32,
+        text: String,
+    },
+    Properties(Vec<PathBuf>),
+    OpenWith(PathBuf),
+    /// With the drive, such as "Z:". Empty for `Map`.
+    Network(NetworkAction, PathBuf),
+    /// A picture of the content, at least this wide or high if there is one of that size.
+    Thumbnail(PathBuf, u32),
+}
+
+/// Rows from top to bottom, four bytes per pixel: blue, green, red and opacity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkAction {
+    /// Shows the dialog of Windows.
+    Map,
+    Reconnect,
+    Disconnect,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuItem {
+    /// `None` for a separator or a submenu.
+    pub id: Option<u32>,
+    pub depth: u32,
+    pub enabled: bool,
+    pub submenu: bool,
+    pub text: String,
+}
+
+impl MenuItem {
+    pub fn is_separator(&self) -> bool {
+        self.id.is_none() && !self.submenu
+    }
 }
 
 /// One answer per item, then `Done`.
@@ -26,6 +72,10 @@ pub enum Response {
     },
     Restored(PathBuf),
     Refused(Refusal),
+    Item(MenuItem),
+    Picture(Picture),
+    /// The whole request failed.
+    Failed(String),
     Done,
 }
 
@@ -40,14 +90,29 @@ pub struct Refusal {
 
 impl Request {
     pub fn encode(&self) -> String {
-        let (word, paths): (_, Vec<&PathBuf>) = match self {
-            Self::Recycle(paths) => ("recycle", paths.iter().collect()),
+        let (mut line, paths): (_, Vec<&PathBuf>) = match self {
+            Self::Recycle(paths) => ("recycle".to_owned(), paths.iter().collect()),
             Self::Restore(pairs) => (
-                "restore",
+                "restore".to_owned(),
                 pairs.iter().flat_map(|(bin, to)| [bin, to]).collect(),
             ),
+            Self::Menu(paths) => ("menu".to_owned(), paths.iter().collect()),
+            Self::Invoke { paths, id, text } => (
+                format!("invoke {id:04x} {}", word(OsStr::new(text))),
+                paths.iter().collect(),
+            ),
+            Self::Properties(paths) => ("properties".to_owned(), paths.iter().collect()),
+            Self::OpenWith(path) => ("open-with".to_owned(), vec![path]),
+            Self::Network(action, drive) => {
+                let word = match action {
+                    NetworkAction::Map => return "map-drive".to_owned(),
+                    NetworkAction::Reconnect => "reconnect",
+                    NetworkAction::Disconnect => "disconnect",
+                };
+                (word.to_owned(), vec![drive])
+            }
+            Self::Thumbnail(path, size) => (format!("thumbnail {size}"), vec![path]),
         };
-        let mut line = word.to_owned();
         for path in paths {
             line.push(' ');
             line += &hex(path.as_os_str());
@@ -58,9 +123,32 @@ impl Request {
     pub fn decode(line: &str) -> Option<Self> {
         let mut words = line.split_ascii_whitespace();
         let word = words.next()?;
-        let paths = words.map(path).collect::<Option<Vec<_>>>()?;
+        if word == "invoke" {
+            return Some(Self::Invoke {
+                id: u32::from_str_radix(words.next()?, 16).ok()?,
+                text: text(words.next()?)?,
+                paths: words.map(path).collect::<Option<_>>()?,
+            });
+        }
+        if word == "thumbnail" {
+            let size = words.next()?.parse().ok()?;
+            return Some(Self::Thumbnail(path(words.next()?)?, size));
+        }
+        let mut paths = words.map(path).collect::<Option<Vec<_>>>()?;
         match word {
             "recycle" => Some(Self::Recycle(paths)),
+            "menu" => Some(Self::Menu(paths)),
+            "properties" => Some(Self::Properties(paths)),
+            "map-drive" if paths.is_empty() => {
+                Some(Self::Network(NetworkAction::Map, PathBuf::new()))
+            }
+            "reconnect" if paths.len() == 1 => {
+                Some(Self::Network(NetworkAction::Reconnect, paths.pop()?))
+            }
+            "disconnect" if paths.len() == 1 => {
+                Some(Self::Network(NetworkAction::Disconnect, paths.pop()?))
+            }
+            "open-with" if paths.len() == 1 => paths.pop().map(Self::OpenWith),
             "restore" => {
                 let (pairs, rest) = paths.as_chunks::<2>();
                 rest.is_empty().then(|| {
@@ -84,8 +172,27 @@ impl Response {
                 "refused {} {} {}",
                 u8::from(refusal.no_bin),
                 hex(refusal.path.as_ref()),
-                hex(OsStr::new(&refusal.message))
+                word(OsStr::new(&refusal.message))
             ),
+            Self::Item(item) => format!(
+                "item {} {} {} {} {}",
+                item.id.map_or("-".to_owned(), |id| id.to_string()),
+                item.depth,
+                u8::from(item.enabled),
+                u8::from(item.submenu),
+                word(OsStr::new(&item.text))
+            ),
+            Self::Picture(picture) => {
+                const DIGITS: &[u8; 16] = b"0123456789abcdef";
+                let mut line = format!("picture {} {} ", picture.width, picture.height);
+                line.reserve(picture.bytes.len() * 2);
+                for byte in &picture.bytes {
+                    line.push(DIGITS[usize::from(byte >> 4)] as char);
+                    line.push(DIGITS[usize::from(byte & 15)] as char);
+                }
+                line
+            }
+            Self::Failed(message) => format!("failed {}", word(OsStr::new(message))),
             Self::Done => "done".to_owned(),
         }
     }
@@ -101,8 +208,36 @@ impl Response {
             ["refused", no_bin, item, message] => Self::Refused(Refusal {
                 path: path(item)?,
                 no_bin: no_bin == "1",
-                message: path(message)?.to_string_lossy().into_owned(),
+                message: text(message)?,
             }),
+            ["item", id, depth, enabled, submenu, label] => Self::Item(MenuItem {
+                id: match id {
+                    "-" => None,
+                    id => Some(id.parse().ok()?),
+                },
+                depth: depth.parse().ok()?,
+                enabled: enabled == "1",
+                submenu: submenu == "1",
+                text: text(label)?,
+            }),
+            ["picture", width, height, digits] => {
+                let digit = |c: u8| (c as char).to_digit(16);
+                let bytes = digits.as_bytes().as_chunks::<2>().0.iter();
+                let bytes: Vec<u8> = bytes
+                    .map(|pair| Some((digit(pair[0])? * 16 + digit(pair[1])?) as u8))
+                    .collect::<Option<_>>()?;
+                let (width, height): (u32, u32) = (width.parse().ok()?, height.parse().ok()?);
+                let needed = u64::from(width) * u64::from(height) * 4;
+                if needed == 0 || needed != bytes.len() as u64 {
+                    return None;
+                }
+                Self::Picture(Picture {
+                    width,
+                    height,
+                    bytes,
+                })
+            }
+            ["failed", message] => Self::Failed(text(message)?),
             ["done"] => Self::Done,
             _ => return None,
         })
@@ -116,6 +251,22 @@ fn hex(text: &OsStr) -> String {
         let _ = write!(out, "{unit:04x}");
     }
     out
+}
+
+/// Like `hex`, but an empty string is still a word.
+fn word(text: &OsStr) -> String {
+    if text.is_empty() {
+        "-".to_owned()
+    } else {
+        hex(text)
+    }
+}
+
+fn text(word: &str) -> Option<String> {
+    if word == "-" {
+        return Some(String::new());
+    }
+    Some(path(word)?.to_string_lossy().into_owned())
 }
 
 fn path(text: &str) -> Option<PathBuf> {
@@ -140,6 +291,18 @@ mod tests {
         for request in [
             Request::Recycle(vec![odd.clone(), r"C:\b c".into()]),
             Request::Restore(vec![(odd.clone(), r"C:\x".into())]),
+            Request::Menu(vec![odd.clone()]),
+            Request::Invoke {
+                paths: vec![odd.clone(), r"C:\x".into()],
+                id: 0x7fff,
+                text: "Zip & send".into(),
+            },
+            Request::Properties(vec![odd.clone()]),
+            Request::OpenWith(odd.clone()),
+            Request::Thumbnail(odd.clone(), 256),
+            Request::Network(NetworkAction::Map, PathBuf::new()),
+            Request::Network(NetworkAction::Reconnect, "Z:".into()),
+            Request::Network(NetworkAction::Disconnect, "Z:".into()),
         ] {
             assert_eq!(Request::decode(&request.encode()), Some(request));
         }
@@ -153,6 +316,26 @@ mod tests {
                 path: odd,
                 no_bin: true,
                 message: "In use".into(),
+            }),
+            Response::Item(MenuItem {
+                id: None,
+                depth: 1,
+                enabled: true,
+                submenu: false,
+                text: String::new(),
+            }),
+            Response::Item(MenuItem {
+                id: Some(7),
+                depth: 0,
+                enabled: false,
+                submenu: false,
+                text: "සිංහල".into(),
+            }),
+            Response::Failed("no".into()),
+            Response::Picture(Picture {
+                width: 2,
+                height: 1,
+                bytes: vec![0, 1, 0x7f, 0x80, 0xfe, 0xff, 9, 10],
             }),
             Response::Done,
         ] {

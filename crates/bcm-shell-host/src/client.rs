@@ -17,6 +17,7 @@ use windows::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectExtendedLimitInformation, SetInformationJobObject,
 };
+use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows::core::PCWSTR;
 
 use crate::wire::{Request, Response};
@@ -27,6 +28,8 @@ pub enum HostError {
     TimedOut,
     #[error("the Windows shell stopped unexpectedly")]
     Crashed,
+    #[error("{0}")]
+    Shell(String),
     #[error("the shell host cannot be started: {0}")]
     CannotStart(String),
 }
@@ -74,18 +77,23 @@ impl ShellClient {
             Some(host) => host,
             None => Host::start(&self.exe).map_err(|e| HostError::CannotStart(e.to_string()))?,
         };
+        // Dialogs of the host may then come to the front. Fails harmlessly otherwise.
+        // SAFETY: takes only the process ID.
+        let _ = unsafe { AllowSetForegroundWindow(host.child.id()) };
         // On any early return `host` is dropped, which ends the process.
         writeln!(host.stdin, "{}", request.encode()).map_err(|_| HostError::Crashed)?;
+        let mut failure = None;
         loop {
             match host.responses.recv_timeout(self.timeout) {
                 Ok(Response::Done) => break,
+                Ok(Response::Failed(message)) => failure = Some(HostError::Shell(message)),
                 Ok(response) => on_answer(response),
                 Err(RecvTimeoutError::Timeout) => return Err(HostError::TimedOut),
                 Err(RecvTimeoutError::Disconnected) => return Err(HostError::Crashed),
             }
         }
         self.host = Some(host);
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 }
 

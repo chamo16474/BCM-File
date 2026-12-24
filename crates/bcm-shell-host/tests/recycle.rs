@@ -20,7 +20,10 @@ fn call(client: &mut ShellClient, request: &Request) -> Vec<Response> {
 }
 
 fn recycle(client: &mut ShellClient, root: &Path, names: &[&str]) -> Vec<Response> {
-    assert!(root.starts_with(std::env::temp_dir()) && root != std::env::temp_dir());
+    // GitHub gives the temporary folder as a short name, such as RUNNER~1.
+    let temporary = fs::canonicalize(std::env::temp_dir()).unwrap();
+    let place = fs::canonicalize(root).unwrap();
+    assert!(place.starts_with(&temporary) && place != temporary);
     let paths = names.iter().map(|name| root.join(name)).collect();
     call(client, &Request::Recycle(paths))
 }
@@ -34,6 +37,7 @@ fn folder() -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
+#[ignore = "uses the real Recycle Bin, so it runs only in CI"]
 fn items_go_to_the_recycle_bin_and_come_back() {
     let (_guard, root) = folder();
     fs::write(root.join("සිංහල 😀.txt"), "text").unwrap();
@@ -99,6 +103,7 @@ fn items_go_to_the_recycle_bin_and_come_back() {
 }
 
 #[test]
+#[ignore = "uses the real Recycle Bin, so it runs only in CI"]
 fn a_name_that_the_shell_changes_never_hits_another_file() {
     let (_guard, root) = folder();
     fs::write(root.join("a"), "other file").unwrap();
