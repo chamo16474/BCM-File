@@ -3,6 +3,12 @@ targets = ["x86_64-pc-windows-msvc"]
 
 [advisories]
 yanked = "deny"
+# Both are about quick-xml 0.37 in little_exif 0.6.23, which has no newer version yet.
+# Remove them once it has one.
+ignore = [
+    { id = "RUSTSEC-2026-0194", reason = "Reached only for the XMP text of a PNG, and media.rs refuses it above 64 KB" },
+    { id = "RUSTSEC-2026-0195", reason = "Only NsReader is affected, and little_exif does not use it" },
+]
 
 [licenses]
 version = 2

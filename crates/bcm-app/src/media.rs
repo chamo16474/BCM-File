@@ -63,8 +63,18 @@ fn other(error: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::InvalidData, error.to_string())
 }
 
+/// A damaged file must not end the program, even if it surprises one of the libraries.
+fn contained<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err(other("the file is damaged")))
+}
+
 /// The fields in the order of `Media::labels`, and whether a photo says where it was taken.
 pub fn read(path: &Path, media: Media) -> Result<(Vec<String>, bool)> {
+    contained(|| read_fields(path, media))
+}
+
+fn read_fields(path: &Path, media: Media) -> Result<(Vec<String>, bool)> {
     match media {
         Media::Music => {
             let file = lofty::read_from_path(path).map_err(other)?;
@@ -180,10 +190,10 @@ pub fn write(path: &Path, media: Media, fields: &[Option<String>], no_place: boo
     }
     let before = win::Item::look(path)?.identity;
     let part = Part::new(path);
-    match media {
-        Media::Photo => write_photo(path, &part.0, fields, no_place)?,
-        Media::Music => write_music(path, &part.0, fields)?,
-    }
+    contained(|| match media {
+        Media::Photo => write_photo(path, &part.0, fields, no_place),
+        Media::Music => write_music(path, &part.0, fields),
+    })?;
     let (now, place) = read(&part.0, media)?;
     let wrong = fields.iter().zip(&now).any(|(wanted, now)| {
         // Years and numbers can come back in a shorter form.
@@ -200,8 +210,36 @@ pub fn write(path: &Path, media: Media, fields: &[Option<String>], no_place: boo
     Ok(win::replace(path, &part.0)?)
 }
 
+/// `little_exif` reads the XMP text of a PNG with a version of `quick-xml` that needs very long
+/// for a tag with very many attributes (RUSTSEC-2026-0194). A usual text is a few kilobytes.
+fn has_huge_xmp(png: &[u8]) -> bool {
+    const NAME: &[u8] = b"XML:com.adobe.xmp\0";
+    const MOST: usize = 64 * 1024;
+    let mut rest = png.get(8..).unwrap_or_default();
+    while let Some((head, after)) = rest.split_first_chunk::<8>() {
+        let [a, b, c, d, kind @ ..] = *head;
+        let length = u32::from_be_bytes([a, b, c, d]) as usize;
+        let data = &after[..length.min(after.len())];
+        if matches!(&kind, b"iTXt" | b"tEXt" | b"zTXt")
+            && let Some(text) = data.strip_prefix(NAME)
+        {
+            // A packed text could be of any size.
+            let packed = &kind == b"zTXt" || (&kind == b"iTXt" && text.first() != Some(&0));
+            if packed || length > MOST {
+                return true;
+            }
+        }
+        // The data is followed by a checksum.
+        rest = after.get(length.saturating_add(4)..).unwrap_or_default();
+    }
+    false
+}
+
 fn write_photo(from: &Path, to: &Path, fields: &[Option<String>], no_place: bool) -> Result<()> {
     let (mut bytes, kind) = photo(from)?;
+    if matches!(kind, FileExtension::PNG { .. }) && has_huge_xmp(&bytes) {
+        return Err(other("its XMP data is too large to be read safely"));
+    }
     let before = image::load_from_memory(&bytes).map_err(other)?;
     let mut details = Metadata::new_from_vec(&bytes, kind).unwrap_or_else(|_| Metadata::new());
     for (at, field) in fields.iter().enumerate() {
@@ -309,6 +347,51 @@ mod tests {
             assert!(write(&path, Media::Photo, &wrong, false).is_err());
         }
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_png_with_harmful_xmp_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.png");
+        image::RgbImage::new(8, 8).save(&path).unwrap();
+        let plain = fs::read(&path).unwrap();
+        // Puts a text chunk before the last one, which has 12 bytes.
+        let chunk = |kind: &[u8; 4], packed: u8, text: &str| {
+            let mut data = b"XML:com.adobe.xmp\0".to_vec();
+            data.extend([packed, 0, 0, 0]);
+            data.extend(text.bytes());
+            let mut body = kind.to_vec();
+            body.extend(&data);
+            let mut sum = flate2::Crc::new();
+            sum.update(&body);
+            let mut bytes = plain[..plain.len() - 12].to_vec();
+            bytes.extend((data.len() as u32).to_be_bytes());
+            bytes.extend(body);
+            bytes.extend(sum.sum().to_be_bytes());
+            bytes.extend(&plain[plain.len() - 12..]);
+            bytes
+        };
+        let with = |kind, packed, attributes: usize| {
+            let list = (0..attributes).map(|at| format!(" a{at}=\"\""));
+            chunk(kind, packed, &format!("<x{}/>", list.collect::<String>()))
+        };
+        let fields = some(&["Flower"]);
+        fs::write(&path, with(b"iTXt", 0, 20)).unwrap();
+        write(&path, Media::Photo, &fields, false).unwrap();
+        assert_eq!(read(&path, Media::Photo).unwrap().0[0], "Flower");
+        // The library panics when such an element is not closed.
+        fs::write(&path, chunk(b"iTXt", 0, "<exif:a>")).unwrap();
+        assert!(write(&path, Media::Photo, &fields, false).is_err());
+        for bad in [
+            with(b"iTXt", 0, 20_000),
+            with(b"iTXt", 1, 1),
+            with(b"zTXt", 0, 1),
+        ] {
+            fs::write(&path, &bad).unwrap();
+            let error = write(&path, Media::Photo, &fields, false).unwrap_err();
+            assert!(error.to_string().contains("XMP"), "{error}");
+            assert_eq!(fs::read(&path).unwrap(), bad);
+        }
     }
 
     #[test]

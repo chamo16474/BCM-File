@@ -558,6 +558,7 @@ dependencies = [
  "bcm-search",
  "bcm-shell-host",
  "bcm-vault",
+ "flate2",
  "gpui",
  "gpui-component",
  "gpui_platform",
