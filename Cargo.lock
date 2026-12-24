@@ -465,6 +465,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bcm-ops"
+version = "0.0.1"
+dependencies = [
+ "bcm-core",
+ "bcm-fs",
+ "tempfile",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "bcm-prototypes"
 version = "0.0.1"
 dependencies = [

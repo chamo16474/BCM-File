@@ -1,0 +1,532 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Everything here happens inside new temporary folders. `Sandbox` refuses other paths.
+
+use std::cell::Cell;
+use std::fs;
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use bcm_ops::journal::recover;
+use bcm_ops::{Change, Choice, Conflict, Control, Kind, Operation, Options, Report, Step, run};
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+
+struct Sandbox(tempfile::TempDir);
+
+impl Sandbox {
+    fn new() -> Self {
+        let sandbox = Self(tempfile::tempdir().unwrap());
+        for folder in ["from", "to"] {
+            fs::create_dir(sandbox.path(folder)).unwrap();
+        }
+        sandbox
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        check(self.0.path(), name)
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn read(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.path(name)).ok()
+    }
+
+    /// Relative paths of all files, sorted. Shows leftovers too.
+    fn files(&self, name: &str) -> Vec<String> {
+        fn walk(folder: &Path, base: &Path, out: &mut Vec<String>) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, base, out);
+                } else {
+                    let name = path.strip_prefix(base).unwrap().to_string_lossy();
+                    out.push(name.replace('\\', "/"));
+                }
+            }
+        }
+        let (base, mut out) = (self.path(name), Vec::new());
+        if base.exists() {
+            walk(&base, &base, &mut out);
+        }
+        out.sort();
+        out
+    }
+
+    fn run(&self, kind: Kind, source: &str, choice: Choice, options: &Options) -> Report {
+        let mut ask = |_: &Conflict| choice;
+        self.run_with(kind, source, &Control::default(), &mut ask, options)
+    }
+
+    fn run_with(
+        &self,
+        kind: Kind,
+        source: &str,
+        control: &Control,
+        ask: &mut dyn FnMut(&Conflict) -> Choice,
+        options: &Options,
+    ) -> Report {
+        let operation = Operation {
+            kind,
+            sources: vec![self.path(source)],
+            destination: self.path("to"),
+        };
+        run(&operation, &self.path("journal"), control, ask, options).unwrap()
+    }
+
+    fn assert_tidy(&self) {
+        assert_eq!(self.files("journal"), [""; 0]);
+        for file in self.files("to").iter().chain(&self.files("from")) {
+            assert!(!file.contains(".bcm-"), "left behind: {file}");
+        }
+    }
+}
+
+fn check(root: &Path, name: &str) -> PathBuf {
+    let temp = std::env::temp_dir();
+    assert!(root.starts_with(&temp) && root != temp, "not a test folder");
+    assert!(!name.contains("..") && !Path::new(name).is_absolute());
+    root.join(name.replace('/', "\\"))
+}
+
+/// Moves between drives cannot be tested here, because tests stay in one temporary folder.
+/// This takes the same path through the code.
+fn like_other_drive() -> Options<'static> {
+    Options {
+        never_rename: true,
+        ..Default::default()
+    }
+}
+
+fn clean(report: &Report) {
+    assert_eq!(report.failed, []);
+    assert_eq!(report.warnings, []);
+    assert!(!report.cancelled);
+}
+
+#[test]
+fn copies_a_tree_with_dates_attributes_and_streams() {
+    let sandbox = Sandbox::new();
+    sandbox.write("from/tree/a.txt", "a");
+    sandbox.write("from/tree/සිංහල/தமிழ் 😀.txt", "unicode");
+    let special = sandbox.write("from/tree/special.txt", "main");
+    fs::write(format!("{}:note", special.display()), "stream").unwrap();
+    fs::create_dir(sandbox.path("from/tree/empty")).unwrap();
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let file = fs::File::options().write(true).open(&special).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    let mut permissions = fs::metadata(&special).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&special, permissions).unwrap();
+
+    let report = sandbox.run(Kind::Copy, "from/tree", Choice::Cancel, &Options::default());
+    clean(&report);
+    assert_eq!(sandbox.files("to/tree"), sandbox.files("from/tree"));
+    assert!(sandbox.path("to/tree/empty").is_dir());
+    let copy = sandbox.path("to/tree/special.txt");
+    let (before, after) = (
+        fs::metadata(&special).unwrap(),
+        fs::metadata(&copy).unwrap(),
+    );
+    assert_eq!(after.modified().unwrap(), old);
+    assert_eq!(after.created().unwrap(), before.created().unwrap());
+    assert!(after.permissions().readonly());
+    let stream = fs::read_to_string(format!("{}:note", copy.display())).unwrap();
+    assert_eq!(stream, "stream");
+    sandbox.assert_tidy();
+    // The deletion must handle read-only files, also so that the sandbox can be removed.
+    for tree in ["from/tree", "to/tree"] {
+        clean(&sandbox.run(
+            Kind::DeletePermanently,
+            tree,
+            Choice::Cancel,
+            &Options::default(),
+        ));
+        assert!(!sandbox.path(tree).exists());
+    }
+}
+
+#[test]
+fn moves_by_renaming_and_by_copying() {
+    for options in [Options::default(), like_other_drive()] {
+        let sandbox = Sandbox::new();
+        sandbox.write("from/tree/a.txt", "a");
+        sandbox.write("from/tree/sub/b.txt", "b");
+        let report = sandbox.run(Kind::Move, "from/tree", Choice::Cancel, &options);
+        clean(&report);
+        assert_eq!(sandbox.files("to"), ["tree/a.txt", "tree/sub/b.txt"]);
+        assert!(!sandbox.path("from/tree").exists());
+        sandbox.assert_tidy();
+    }
+}
+
+#[test]
+fn conflicts_never_overwrite_without_the_choice() {
+    for kind in [Kind::Copy, Kind::Move] {
+        for options in [Options::default(), like_other_drive()] {
+            for choice in [
+                Choice::Skip,
+                Choice::KeepBoth,
+                Choice::Replace,
+                Choice::Cancel,
+            ] {
+                let sandbox = Sandbox::new();
+                sandbox.write("from/x.txt", "new");
+                sandbox.write("to/x.txt", "old");
+                let report = sandbox.run(kind, "from/x.txt", choice, &options);
+                assert_eq!(report.failed, []);
+                assert_eq!(report.cancelled, choice == Choice::Cancel);
+                let both = sandbox.read("to/x (2).txt");
+                let now = sandbox.read("to/x.txt").unwrap();
+                let done = match choice {
+                    Choice::Replace => {
+                        assert_eq!((now.as_str(), both), ("new", None));
+                        true
+                    }
+                    Choice::KeepBoth => {
+                        assert_eq!((now.as_str(), both.as_deref()), ("old", Some("new")));
+                        true
+                    }
+                    Choice::Skip | Choice::Cancel => {
+                        assert_eq!((now.as_str(), both), ("old", None));
+                        false
+                    }
+                };
+                let source_stays = kind == Kind::Copy || !done;
+                assert_eq!(sandbox.read("from/x.txt").is_some(), source_stays);
+                sandbox.assert_tidy();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_name_taken_during_the_copy_is_noticed() {
+    let sandbox = Sandbox::new();
+    sandbox.write("from/x.txt", "new");
+    let target = sandbox.path("to/x.txt");
+    let intrude = |step| {
+        if step == Step::Finished {
+            fs::write(&target, "someone else").unwrap();
+        }
+    };
+    let options = Options {
+        on_step: Some(&intrude),
+        ..Default::default()
+    };
+    let report = sandbox.run(Kind::Copy, "from/x.txt", Choice::Skip, &options);
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(sandbox.read("to/x.txt").unwrap(), "someone else");
+    sandbox.assert_tidy();
+}
+
+#[test]
+fn a_source_that_changes_is_never_deleted() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.write("from/x.txt", "first");
+    let change = |step| {
+        if step == Step::Placed {
+            fs::write(&source, "changed later").unwrap();
+        }
+    };
+    let options = Options {
+        never_rename: true,
+        on_step: Some(&change),
+    };
+    let report = sandbox.run(Kind::Move, "from/x.txt", Choice::Cancel, &options);
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(sandbox.read("from/x.txt").unwrap(), "changed later");
+    assert_eq!(sandbox.read("to/x.txt").unwrap(), "first");
+    sandbox.assert_tidy();
+}
+
+#[test]
+fn folders_merge_and_skipped_files_stay() {
+    for options in [Options::default(), like_other_drive()] {
+        let sandbox = Sandbox::new();
+        sandbox.write("from/tree/same.txt", "new");
+        sandbox.write("from/tree/only here.txt", "x");
+        sandbox.write("to/tree/same.txt", "old");
+        sandbox.write("to/tree/only there.txt", "y");
+        let report = sandbox.run(Kind::Move, "from/tree", Choice::Skip, &options);
+        clean(&report);
+        assert_eq!(sandbox.files("from"), ["tree/same.txt"]);
+        assert_eq!(
+            sandbox.files("to"),
+            ["tree/only here.txt", "tree/only there.txt", "tree/same.txt"]
+        );
+        assert_eq!(sandbox.read("to/tree/same.txt").unwrap(), "old");
+        sandbox.assert_tidy();
+    }
+}
+
+#[test]
+fn a_folder_is_not_put_into_itself() {
+    let sandbox = Sandbox::new();
+    sandbox.write("to/a.txt", "a");
+    for kind in [Kind::Copy, Kind::Move] {
+        // The destination is "to" itself.
+        let report = sandbox.run(kind, "to", Choice::Cancel, &like_other_drive());
+        assert_eq!(report.failed.len(), 1, "{report:?}");
+        assert_eq!(sandbox.files("to"), ["a.txt"]);
+    }
+}
+
+#[test]
+fn copying_beside_itself_makes_a_second_one_and_moving_does_nothing() {
+    let sandbox = Sandbox::new();
+    sandbox.write("to/x.txt", "x");
+    sandbox.write("to/tree/y.txt", "y");
+    for source in ["to/x.txt", "to/tree"] {
+        for options in [Options::default(), like_other_drive()] {
+            let report = sandbox.run(Kind::Move, source, Choice::Replace, &options);
+            clean(&report);
+            assert_eq!(report.skipped.len(), 1, "{report:?}");
+        }
+        clean(&sandbox.run(Kind::Copy, source, Choice::Replace, &Options::default()));
+    }
+    assert_eq!(
+        sandbox.files("to"),
+        ["tree (2)/y.txt", "tree/y.txt", "x (2).txt", "x.txt"]
+    );
+    sandbox.assert_tidy();
+}
+
+#[test]
+fn locked_files_stay_and_the_rest_continues() {
+    let sandbox = Sandbox::new();
+    let locked = sandbox.write("from/tree/locked.txt", "locked");
+    sandbox.write("from/tree/z free.txt", "free");
+    let guard = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&locked)
+        .unwrap();
+    let report = sandbox.run(Kind::Move, "from/tree", Choice::Cancel, &like_other_drive());
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    let report = sandbox.run(
+        Kind::DeletePermanently,
+        "from/tree",
+        Choice::Cancel,
+        &Options::default(),
+    );
+    assert_eq!(report.failed.len(), 2, "{report:?}");
+    drop(guard);
+    assert_eq!(sandbox.read("from/tree/locked.txt").unwrap(), "locked");
+    assert_eq!(sandbox.files("to"), ["tree/z free.txt"]);
+    sandbox.assert_tidy();
+}
+
+#[test]
+fn links_are_deleted_but_never_followed() {
+    let sandbox = Sandbox::new();
+    sandbox.write("precious/keep.txt", "keep");
+    sandbox.write("from/tree/a.txt", "a");
+    // A junction needs no special permission, unlike a symlink.
+    let made = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(sandbox.path("from/tree/link"))
+        .arg(sandbox.path("precious"))
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+
+    let report = sandbox.run(Kind::Copy, "from/tree", Choice::Cancel, &Options::default());
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    assert_eq!(sandbox.files("to"), ["tree/a.txt"]);
+
+    let report = sandbox.run(
+        Kind::DeletePermanently,
+        "from/tree",
+        Choice::Cancel,
+        &Options::default(),
+    );
+    clean(&report);
+    assert!(!sandbox.path("from/tree").exists());
+    assert_eq!(sandbox.read("precious/keep.txt").unwrap(), "keep");
+}
+
+#[test]
+fn long_paths_and_odd_names_work() {
+    let sandbox = Sandbox::new();
+    let deep = format!("from/tree/{}/{}", "d".repeat(200), "e".repeat(200));
+    // The plain path is too long for older calls, and a final dot would be removed by them.
+    let folder = PathBuf::from(format!(r"\\?\{}", sandbox.path(&deep).display()));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("ends with dot."), "dot").unwrap();
+    for options in [like_other_drive(), Options::default()] {
+        clean(&sandbox.run(Kind::Copy, "from/tree", Choice::KeepBoth, &options));
+    }
+    clean(&sandbox.run(
+        Kind::DeletePermanently,
+        "from/tree",
+        Choice::Cancel,
+        &Options::default(),
+    ));
+    let copy = sandbox.path(&deep.replace("from", "to"));
+    let copy = PathBuf::from(format!(r"\\?\{}", copy.display()));
+    assert_eq!(fs::read(copy.join("ends with dot.")).unwrap(), b"dot");
+}
+
+#[test]
+fn cancelling_leaves_no_partial_file() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.path("from/big.bin");
+    fs::write(&source, vec![7u8; 24 * 1024 * 1024]).unwrap();
+    let control = Control::default();
+    control.set_limit(8 * 1024 * 1024);
+    let report = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while control.bytes() == 0 {
+                std::thread::yield_now();
+            }
+            control.cancel();
+        });
+        let mut ask = |_: &Conflict| Choice::Cancel;
+        sandbox.run_with(
+            Kind::Move,
+            "from/big.bin",
+            &control,
+            &mut ask,
+            &like_other_drive(),
+        )
+    });
+    assert!(report.cancelled);
+    assert_eq!(sandbox.files("to"), [""; 0]);
+    assert_eq!(fs::metadata(&source).unwrap().len(), 24 * 1024 * 1024);
+    sandbox.assert_tidy();
+}
+
+#[test]
+fn drives_are_refused_and_changes_are_reported() {
+    let sandbox = Sandbox::new();
+    let operation = Operation {
+        kind: Kind::Copy,
+        sources: vec![r"C:\".into(), sandbox.write("from/x.txt", "x")],
+        destination: sandbox.path("to"),
+    };
+    let mut ask = |_: &Conflict| Choice::Cancel;
+    let report = run(
+        &operation,
+        &sandbox.path("journal"),
+        &Control::default(),
+        &mut ask,
+        &Options::default(),
+    )
+    .unwrap();
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.changes, [Change::Created(sandbox.path("to/x.txt"))]);
+}
+
+const CRASH_ROOT: &str = "BCM_TEST_CRASH_ROOT";
+const CRASH_AT: &str = "BCM_TEST_CRASH_AT";
+const CRASH_MODE: &str = "BCM_TEST_CRASH_MODE";
+
+/// Runs only as a child of the test below, and ends itself in the middle of a move.
+#[test]
+fn crash_child() {
+    let Some(root) = std::env::var_os(CRASH_ROOT).map(PathBuf::from) else {
+        return;
+    };
+    let number = |name| std::env::var(name).unwrap().parse::<u32>().unwrap();
+    let (crash_at, never_rename) = (number(CRASH_AT), number(CRASH_MODE) == 1);
+    let step = Cell::new(0);
+    let crash = |_| {
+        if step.replace(step.get() + 1) == crash_at {
+            // Like Task Manager: no cleanup of any kind runs.
+            // SAFETY: ends only this process.
+            unsafe { TerminateProcess(GetCurrentProcess(), 99) }.unwrap();
+        }
+    };
+    let operation = Operation {
+        kind: Kind::Move,
+        sources: vec![check(&root, "from/tree"), check(&root, "from/single.txt")],
+        destination: check(&root, "to"),
+    };
+    let mut ask = |_: &Conflict| Choice::Replace;
+    let options = Options {
+        never_rename,
+        on_step: Some(&crash),
+    };
+    let journal = check(&root, "journal");
+    run(
+        &operation,
+        &journal,
+        &Control::default(),
+        &mut ask,
+        &options,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_crash_during_a_move_on_one_drive_loses_nothing() {
+    crash_everywhere("0");
+}
+
+#[test]
+fn a_crash_during_a_move_between_drives_loses_nothing() {
+    crash_everywhere("1");
+}
+
+/// Ends the process at every step of a move in turn. Every file must still exist afterwards,
+/// complete, in its old or new place.
+fn crash_everywhere(mode: &str) {
+    let mut steps = 0;
+    loop {
+        let sandbox = Sandbox::new();
+        sandbox.write("from/tree/a.txt", "new a");
+        sandbox.write("from/tree/sub/b.txt", "new b");
+        sandbox.write("from/single.txt", "new single");
+        sandbox.write("to/tree/a.txt", "old a");
+        sandbox.write("to/single.txt", "old single");
+        sandbox.write("to/tree/untouched.txt", "untouched");
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "crash_child", "--test-threads=1"])
+            .env(CRASH_ROOT, sandbox.0.path())
+            .env(CRASH_AT, steps.to_string())
+            .env(CRASH_MODE, mode)
+            .output()
+            .unwrap()
+            .status;
+
+        let recovered = recover(&sandbox.path("journal")).unwrap();
+        assert!(recovered.failed.is_empty(), "{recovered:?}");
+        let context = format!("mode {mode}, step {steps}, {recovered:?}");
+        for (name, new, old) in [
+            ("tree/a.txt", "new a", Some("old a")),
+            ("tree/sub/b.txt", "new b", None),
+            ("single.txt", "new single", Some("old single")),
+        ] {
+            let from = sandbox.read(&format!("from/{name}"));
+            let to = sandbox.read(&format!("to/{name}"));
+            let arrived = to.as_deref() == Some(new);
+            assert!(
+                from.as_deref() == Some(new) || arrived,
+                "{name} is lost: {context}"
+            );
+            // The old file goes only once the new one is there.
+            assert!(arrived || to.as_deref() == old, "{name}: {context}");
+        }
+        assert_eq!(sandbox.read("to/tree/untouched.txt").unwrap(), "untouched");
+        let left: Vec<_> = sandbox.files("to");
+        let left = left.iter().filter(|name| name.contains(".bcm-")).count();
+        assert_eq!(left, recovered.kept.len(), "{context}");
+        assert_eq!(sandbox.files("journal"), [""; 0], "{context}");
+        if status.success() {
+            break;
+        }
+        assert_eq!(status.code(), Some(99), "{context}");
+        steps += 1;
+        assert!(steps < 100, "the child never finishes");
+    }
+    println!("mode {mode}: survived a crash at each of {steps} steps");
+    assert!(steps >= 8, "too few steps were tested: {steps}");
+}

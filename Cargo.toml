@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 bcm-core = { path = "crates/bcm-core" }
 bcm-fs = { path = "crates/bcm-fs" }
+bcm-ops = { path = "crates/bcm-ops" }
 gpui = "=0.3.0"
 gpui-component = "=1.1.0"
 gpui_platform = "=0.3.0"

@@ -1,0 +1,347 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! The few Windows calls that change files. Links are never followed here.
+
+use std::ffi::{OsString, c_void};
+use std::os::windows::ffi::OsStringExt;
+use std::path::Path;
+
+use bcm_fs::path::verbatim;
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_INVALID_FUNCTION,
+    ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND,
+    GENERIC_WRITE, HANDLE,
+};
+use windows::Win32::Storage::FileSystem::*;
+use windows::core::{Error, HSTRING, Result};
+
+use crate::control::Control;
+
+/// Attributes that a copy takes over. Others describe the storage, such as "compressed" or
+/// "online only".
+const COPIED_ATTRIBUTES: u32 = FILE_ATTRIBUTE_READONLY.0
+    | FILE_ATTRIBUTE_HIDDEN.0
+    | FILE_ATTRIBUTE_SYSTEM.0
+    | FILE_ATTRIBUTE_ARCHIVE.0
+    | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED.0;
+
+fn long(path: &Path) -> Result<HSTRING> {
+    verbatim(path).ok_or_else(|| Error::from_hresult(ERROR_INVALID_NAME.to_hresult()))
+}
+
+/// Tells whether an item is still the same one, with the same content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Identity {
+    /// Volume and file number. `None` where the file system has none.
+    id: Option<FILE_ID_INFO>,
+    pub size: u64,
+    modified: i64,
+}
+
+impl Identity {
+    pub fn volume(&self) -> Option<u64> {
+        self.id.map(|id| id.VolumeSerialNumber)
+    }
+
+    /// True for the same item, even through another name or a hard link.
+    pub fn is_same_item(&self, other: &Self) -> bool {
+        self.id.is_some() && self.id == other.id
+    }
+}
+
+/// An open file, folder or link. While it is open, nobody can delete, rename or replace it.
+pub struct Item {
+    handle: HANDLE,
+    pub attributes: u32,
+    /// A symlink, junction or mount point. OneDrive files are not links.
+    pub link: bool,
+    pub identity: Identity,
+    times: FILE_BASIC_INFO,
+}
+
+impl Drop for Item {
+    fn drop(&mut self) {
+        // SAFETY: the handle is open and closed only here.
+        let _ = unsafe { CloseHandle(self.handle) };
+    }
+}
+
+impl Item {
+    /// Opens the item itself, not what a link points to, with permission to delete it.
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with(path, DELETE.0 | FILE_READ_ATTRIBUTES.0, FILE_SHARE_READ)
+    }
+
+    /// Opens only to read its details. Other programs may do anything with it.
+    pub fn look(path: &Path) -> Result<Self> {
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        Self::open_with(path, FILE_READ_ATTRIBUTES.0, share)
+    }
+
+    fn open_with(path: &Path, access: u32, share: FILE_SHARE_MODE) -> Result<Self> {
+        let name = long(path)?;
+        // SAFETY: `name` is null-terminated and lives through the call.
+        let handle = unsafe {
+            CreateFileW(
+                &name,
+                access,
+                share,
+                None,
+                OPEN_EXISTING,
+                // Without the last flag, only looking at an online-only file could
+                // download it.
+                FILE_FLAG_OPEN_REPARSE_POINT
+                    | FILE_FLAG_BACKUP_SEMANTICS
+                    | FILE_FLAG_OPEN_NO_RECALL,
+                None,
+            )
+        }?;
+        // From here on, `item` closes the handle, also when a query below fails.
+        let mut item = Self {
+            handle,
+            attributes: 0,
+            link: false,
+            identity: Identity {
+                id: None,
+                size: 0,
+                modified: 0,
+            },
+            times: FILE_BASIC_INFO::default(),
+        };
+        item.times = item.query(FileBasicInfo)?;
+        item.attributes = item.times.FileAttributes;
+        let standard: FILE_STANDARD_INFO = item.query(FileStandardInfo)?;
+        if item.attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            const NAME_SURROGATE: u32 = 0x2000_0000;
+            let tag: FILE_ATTRIBUTE_TAG_INFO = item.query(FileAttributeTagInfo)?;
+            item.link = tag.ReparseTag & NAME_SURROGATE != 0;
+        }
+        item.identity = Identity {
+            id: item.query(FileIdInfo).ok(),
+            size: u64::try_from(standard.EndOfFile).unwrap_or(0),
+            modified: item.times.LastWriteTime,
+        };
+        Ok(item)
+    }
+
+    /// `T` must be the structure that belongs to `class`.
+    fn query<T: Default>(&self, class: FILE_INFO_BY_HANDLE_CLASS) -> Result<T> {
+        let mut info = T::default();
+        // SAFETY: the pointer and size describe `info`, which matches `class`. All these
+        // structures consist of integers, so any content is valid.
+        unsafe {
+            GetFileInformationByHandleEx(
+                self.handle,
+                class,
+                (&raw mut info).cast(),
+                size_of::<T>() as u32,
+            )
+        }?;
+        Ok(info)
+    }
+
+    pub fn is_dir(&self) -> bool {
+        self.attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0
+    }
+
+    /// Deletes exactly this item. A folder must be empty.
+    pub fn delete(self) -> Result<()> {
+        let info = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
+                FILE_DISPOSITION_FLAG_DELETE.0
+                    | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
+                    | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0,
+            ),
+        };
+        let result = set(self.handle, FileDispositionInfoEx, &info);
+        let unsupported = [
+            ERROR_INVALID_PARAMETER,
+            ERROR_NOT_SUPPORTED,
+            ERROR_INVALID_FUNCTION,
+        ];
+        match result {
+            Err(error) if unsupported.iter().any(|e| e.to_hresult() == error.code()) => {
+                // FAT and some network drives know only the older request.
+                let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+                set(self.handle, FileDispositionInfo, &info)
+            }
+            result => result,
+        }
+    }
+}
+
+fn set<T>(handle: HANDLE, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> Result<()> {
+    // SAFETY: the pointer and size describe `info`, which callers match to `class`.
+    unsafe {
+        SetFileInformationByHandle(
+            handle,
+            class,
+            std::ptr::from_ref(info).cast(),
+            size_of::<T>() as u32,
+        )
+    }
+}
+
+/// True also for a link that points nowhere, and if Windows cannot tell.
+pub fn exists(path: &Path) -> bool {
+    match Item::look(path) {
+        Ok(_) => true,
+        Err(error) => ![ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]
+            .iter()
+            .any(|e| e.to_hresult() == error.code()),
+    }
+}
+
+/// True only if the item is missing while its drive is there.
+pub fn is_gone(path: &Path) -> bool {
+    !exists(path)
+        && path
+            .ancestors()
+            .last()
+            .is_some_and(|root| Item::look(root).is_ok())
+}
+
+/// Renames or moves on the same drive. Fails if the target exists, or is on another drive.
+pub fn rename(from: &Path, to: &Path) -> Result<()> {
+    let (from, to) = (long(from)?, long(to)?);
+    // SAFETY: both names are null-terminated and live through the call.
+    unsafe { MoveFileExW(&from, &to, MOVEFILE_WRITE_THROUGH) }
+}
+
+pub fn create_folder(path: &Path) -> Result<()> {
+    let name = long(path)?;
+    // SAFETY: the name is null-terminated and lives through the call.
+    unsafe { CreateDirectoryW(&name, None) }
+}
+
+/// Copies one file with its streams. Fails if the target exists. A link is not followed.
+pub fn copy(from: &Path, to: &Path, control: &Control) -> Result<()> {
+    struct Context<'a> {
+        control: &'a Control,
+        seen: u64,
+    }
+
+    unsafe extern "system" fn progress(
+        message: *const COPYFILE2_MESSAGE,
+        context: *const c_void,
+    ) -> COPYFILE2_MESSAGE_ACTION {
+        // SAFETY: Windows passes a valid message, and the context given below. It is used by
+        // no one else during the copy, and Windows reports progress one call at a time.
+        let (message, context) = unsafe { (&*message, &mut *context.cast_mut().cast::<Context>()) };
+        let mut bytes = 0;
+        if message.Type == COPYFILE2_CALLBACK_CHUNK_FINISHED {
+            // SAFETY: this is the member that belongs to the message type.
+            let total = unsafe { message.Info.ChunkFinished.uliTotalBytesTransferred };
+            bytes = total.saturating_sub(context.seen);
+            context.seen = total;
+        }
+        if context.control.advance(bytes) {
+            COPYFILE2_PROGRESS_CONTINUE
+        } else {
+            COPYFILE2_PROGRESS_CANCEL
+        }
+    }
+
+    let (from, to) = (long(from)?, long(to)?);
+    let mut context = Context { control, seen: 0 };
+    let parameters = COPYFILE2_EXTENDED_PARAMETERS {
+        dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
+        dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_COPY_SYMLINK,
+        pfCancel: std::ptr::null_mut(),
+        pProgressRoutine: Some(progress),
+        pvCallbackContext: (&raw mut context).cast(),
+    };
+    // SAFETY: the names, parameters and context live through the call.
+    unsafe { CopyFile2(&from, &to, Some(&parameters)) }
+}
+
+/// Gives a new file or folder the times and attributes of `source`, and writes it to the disk.
+pub fn finish(path: &Path, source: &Item) -> Result<()> {
+    let name = long(path)?;
+    let folder = source.is_dir();
+    if !folder {
+        // A read-only file cannot be opened for writing. The attribute is set again below.
+        // SAFETY: the name is null-terminated and lives through the call.
+        unsafe { SetFileAttributesW(&name, FILE_ATTRIBUTE_NORMAL) }?;
+    }
+    let access = if folder {
+        FILE_WRITE_ATTRIBUTES.0
+    } else {
+        GENERIC_WRITE.0
+    };
+    // SAFETY: the name is null-terminated and lives through the call.
+    let handle = unsafe {
+        CreateFileW(
+            &name,
+            access,
+            FILE_SHARE_READ,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+    }?;
+    let attributes = source.attributes & COPIED_ATTRIBUTES;
+    let info = FILE_BASIC_INFO {
+        CreationTime: source.times.CreationTime,
+        LastAccessTime: source.times.LastAccessTime,
+        LastWriteTime: source.times.LastWriteTime,
+        ChangeTime: 0,
+        // Zero would mean "do not change".
+        FileAttributes: if attributes == 0 && !folder {
+            FILE_ATTRIBUTE_NORMAL.0
+        } else {
+            attributes
+        },
+    };
+    let mut result = set(handle, FileBasicInfo, &info);
+    if result.is_ok() && !folder {
+        // SAFETY: the handle is open for writing.
+        result = unsafe { FlushFileBuffers(handle) };
+    }
+    // SAFETY: opened above and closed once.
+    let _ = unsafe { CloseHandle(handle) };
+    result
+}
+
+/// The names and sizes of the extra data streams, sorted. Empty for most files.
+pub fn streams(path: &Path) -> Result<Vec<(OsString, i64)>> {
+    let name = long(path)?;
+    let mut data = WIN32_FIND_STREAM_DATA::default();
+    // SAFETY: `data` is the structure for this information level.
+    let found =
+        unsafe { FindFirstStreamW(&name, FindStreamInfoStandard, (&raw mut data).cast(), None) };
+    let search = match found {
+        Ok(search) => search,
+        // A folder without streams, or a drive that has none.
+        Err(error)
+            if [
+                ERROR_HANDLE_EOF,
+                ERROR_INVALID_PARAMETER,
+                ERROR_NOT_SUPPORTED,
+            ]
+            .iter()
+            .any(|e| e.to_hresult() == error.code()) =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut streams = Vec::new();
+    loop {
+        let units = &data.cStreamName;
+        let length = units.iter().position(|u| *u == 0).unwrap_or(units.len());
+        let name = OsString::from_wide(&units[..length]);
+        if name != "::$DATA" {
+            streams.push((name, data.StreamSize));
+        }
+        // SAFETY: the search is open, and `data` is valid.
+        if unsafe { FindNextStreamW(search, (&raw mut data).cast()) }.is_err() {
+            break;
+        }
+    }
+    // SAFETY: opened above and closed once.
+    let _ = unsafe { FindClose(search) };
+    streams.sort();
+    Ok(streams)
+}

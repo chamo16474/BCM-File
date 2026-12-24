@@ -1,0 +1,61 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Pause, cancel, speed limit and progress of a running operation, shared between threads.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Default)]
+pub struct Control {
+    cancelled: AtomicBool,
+    paused: AtomicBool,
+    /// Bytes per second. Zero means no limit.
+    limit: AtomicU64,
+    /// Bytes copied so far.
+    bytes: AtomicU64,
+}
+
+impl Control {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    pub fn set_limit(&self, bytes_per_second: u64) {
+        self.limit.store(bytes_per_second, Ordering::Relaxed);
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
+    /// Counts copied bytes, then waits while paused or too fast. Returns false if cancelled.
+    pub(crate) fn advance(&self, bytes: u64) -> bool {
+        const STEP: Duration = Duration::from_millis(20);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+        let start = Instant::now();
+        loop {
+            if self.is_cancelled() {
+                return false;
+            }
+            let limit = self.limit.load(Ordering::Relaxed);
+            let wanted = match limit {
+                0 => Duration::ZERO,
+                limit => Duration::from_secs_f64(bytes as f64 / limit as f64),
+            };
+            let paused = self.paused.load(Ordering::Relaxed);
+            let left = wanted.saturating_sub(start.elapsed());
+            if !paused && left.is_zero() {
+                return true;
+            }
+            std::thread::sleep(if paused { STEP } else { left.min(STEP) });
+        }
+    }
+}

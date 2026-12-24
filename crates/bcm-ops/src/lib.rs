@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Copies, moves and deletes files without ever losing data. See ADR 0004.
+
+pub mod control;
+pub mod engine;
+pub mod journal;
+mod win;
+
+pub use control::Control;
+pub use engine::{Change, Choice, Conflict, Kind, Operation, Options, Problem, Report, Step, run};
+pub use win::rename;
