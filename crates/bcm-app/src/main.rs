@@ -16,6 +16,7 @@ mod group;
 mod history;
 mod images;
 mod launch;
+mod marks;
 mod operations;
 mod pages;
 mod picture;

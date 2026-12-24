@@ -6,7 +6,11 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
+use std::time::Duration;
+
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_SHARING_VIOLATION,
+};
 
 use crate::win;
 
@@ -95,6 +99,25 @@ pub fn rename(path: &Path, name: &OsStr) -> Result<PathBuf, ItemError> {
     Ok(target)
 }
 
+/// Virus scanners and the search of Windows open new files for a moment, and then they, and
+/// the folders around them, cannot be renamed.
+fn rename_new(from: &Path, to: &Path) -> windows::core::Result<()> {
+    const TRIES: u32 = 20;
+    let mut tries = 0;
+    loop {
+        let result = win::rename(from, to);
+        let busy = result.as_ref().is_err_and(|error| {
+            let busy = [ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION];
+            busy.iter().any(|known| known.to_hresult() == error.code())
+        });
+        if !busy || tries == TRIES {
+            return result;
+        }
+        tries += 1;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Moves an item into a folder of the same drive. If the name is taken, `name (2)` and so on is
 /// used, so that nothing is ever replaced.
 pub fn move_to_free_name(path: &Path, folder: &Path, name: &OsStr) -> Result<PathBuf, ItemError> {
@@ -120,7 +143,7 @@ pub fn move_to_free_name(path: &Path, folder: &Path, name: &OsStr) -> Result<Pat
             free.push(extension);
         }
         let target = folder.join(free);
-        match win::rename(path, &target).map_err(ItemError::from) {
+        match rename_new(path, &target).map_err(ItemError::from) {
             Ok(()) => return Ok(target),
             Err(ItemError::Taken) => {}
             Err(error) => return Err(error),
@@ -132,6 +155,23 @@ pub fn move_to_free_name(path: &Path, folder: &Path, name: &OsStr) -> Result<Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_folder_with_a_busy_file_is_renamed_a_moment_later() {
+        let folder = tempfile::tempdir().unwrap();
+        let new = folder.path().join("new.part");
+        std::fs::create_dir(&new).unwrap();
+        std::fs::write(new.join("a.txt"), "x").unwrap();
+        let busy = std::fs::File::open(new.join("a.txt")).unwrap();
+        assert!(win::rename(&new, &folder.path().join("x")).is_err());
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(busy);
+        });
+        let target = move_to_free_name(&new, folder.path(), "ready".as_ref()).unwrap();
+        assert_eq!(target, folder.path().join("ready"));
+        scanner.join().unwrap();
+    }
 
     #[test]
     fn names_are_checked() {

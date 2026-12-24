@@ -7,6 +7,14 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+- **04:14, tags, colors, ratings and comments** (Ctrl+Shift+M). They show in the list, move with files that
+  are moved or renamed here, and are found again by file number when another program moved the file. They are kept in
+  our own file, so no file of yours is changed. "Show marked items" lists them by tag.
+- **Renaming** selects the name without its ending, like Explorer.
+- **Fixed, found by CI:** a search typed before the drives were read for the first time stayed empty for ever.
+  It now repeats itself when the index is ready.
+- **Fixed, found by a test that failed now and then:** a virus scanner can hold a new file for a moment, and
+  then the last rename failed with "Access is denied". It now tries again for two seconds.
 - **04:04, security:** folders and files can be locked with a password (`age`, post-quantum keys),
   with a recovery key that is shown once. The originals go only after the result was opened again and the user
   has agreed. Shredder with an honest note about SSD, USB, network and OneDrive. Tests change and cut the

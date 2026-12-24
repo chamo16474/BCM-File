@@ -234,6 +234,8 @@ impl Browser {
         self.finder.running = true;
         let folder = self.finder.folder.clone();
         let service = self.finder.service.clone();
+        // Without a complete index, a search everywhere has to be repeated later.
+        let too_early = folder.is_none() && !service.as_ref().is_some_and(|s| s.is_ready());
         let from_index = query.content.is_none()
             && service.as_ref().is_some_and(|service| match &folder {
                 Some(folder) => service.is_ready() && service.covers(folder),
@@ -285,7 +287,29 @@ impl Browser {
                     cx.notify();
                 });
                 first = false;
-                if done || shown.is_err() {
+                if shown.is_err() {
+                    return;
+                }
+                if done && !too_early {
+                    return;
+                }
+                if done {
+                    break;
+                }
+            }
+            loop {
+                cx.background_executor().timer(LOOK).await;
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let again = this.update(cx, |this, cx| {
+                    let ready = this.finder.service.as_ref().is_some_and(|s| s.is_ready());
+                    if ready {
+                        this.start_search(cx);
+                    }
+                    ready
+                });
+                if !matches!(again, Ok(false)) {
                     return;
                 }
             }

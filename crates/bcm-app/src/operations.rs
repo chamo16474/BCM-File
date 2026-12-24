@@ -214,12 +214,18 @@ impl Browser {
         }
         if job.operation.kind != Kind::Undo {
             let mut changes = report.changes.clone();
+            let is_deleted = |change: &&Change| matches!(change, Change::Deleted(_));
+            let deleted: Vec<Change> = changes.iter().filter(is_deleted).cloned().collect();
+            self.move_marks(&deleted, cx);
             // This cannot be taken back.
             changes.retain(|change| !matches!(change, Change::Deleted(_)));
-            self.remember(Action {
-                changes,
-                ..Default::default()
-            });
+            self.remember(
+                Action {
+                    changes,
+                    ..Default::default()
+                },
+                cx,
+            );
         }
         let mut folders: Vec<PathBuf> = job
             .operation
@@ -401,13 +407,27 @@ impl Browser {
                 name.to_owned()
             }
         };
+        // The ending of a file is rarely changed, so typing leaves it as it is.
+        let folder = match &naming {
+            Naming::Folder(_) => true,
+            Naming::File(_) => false,
+            Naming::Item(path) => {
+                let name = path.file_name();
+                let mut entries = self.tab().marked_entries();
+                entries.any(|entry| Some(entry.name.as_os_str()) == name && entry.is_dir())
+            }
+        };
+        let stem = match Path::new(&text).file_stem().and_then(|stem| stem.to_str()) {
+            Some(stem) if !folder => stem.len(),
+            _ => text.len(),
+        };
         self.naming = Some(naming);
         self.name_problem = None;
         self.overlay = Overlay::Name;
         self.name_input.update(cx, |input, cx| {
             input.set_value(text, window, cx);
             input.focus(window, cx);
-            input.select_all(window, cx);
+            input.set_selected_range(0..stem, cx);
         });
         cx.notify();
     }
@@ -483,10 +503,13 @@ impl Browser {
             Change::Moved { to, .. } => to.clone(),
             change => change.paths()[0].to_owned(),
         };
-        self.remember(Action {
-            changes: vec![change],
-            ..Default::default()
-        });
+        self.remember(
+            Action {
+                changes: vec![change],
+                ..Default::default()
+            },
+            cx,
+        );
         let Some(folder) = path.parent().map(Path::to_owned) else {
             return;
         };

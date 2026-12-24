@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bcm_core::command::Command;
+use bcm_core::marks::Marks;
 use bcm_core::settings::{
     Column, Density, PaneSession, Session, Settings, SettingsFile, SortKey, ThemeChoice, ViewMode,
 };
@@ -173,6 +174,10 @@ pub struct Browser {
     pub confirmation: Option<Confirmation>,
     pub form: Option<Form>,
     pub tasks: Vec<Task>,
+    pub marks: Marks,
+    pub latest_marks: Arc<Mutex<Marks>>,
+    /// The file is damaged, so it is not replaced.
+    pub marks_protected: bool,
     pub results: Option<Page>,
     pub results_scroll: UniformListScrollHandle,
     pub archives: Archives,
@@ -294,6 +299,9 @@ impl Browser {
             confirmation: None,
             form: None,
             tasks: Vec::new(),
+            marks: Marks::default(),
+            latest_marks: Arc::default(),
+            marks_protected: false,
             results: None,
             results_scroll: UniformListScrollHandle::new(),
             archives: Archives::default(),
@@ -305,6 +313,7 @@ impl Browser {
         this.restore_session(folder, cx);
         this.apply_theme(window, cx);
         this.find_places(cx);
+        this.load_marks(cx);
         this.follow_windows(window, cx);
         this.focus_list(window, cx);
         this.clean_up_after_crash(journals, cx);
@@ -1429,6 +1438,8 @@ impl Browser {
             },
             Command::Compress => self.ask_to_compress(window, cx),
             Command::TestArchive => self.test_archives(window, cx),
+            Command::EditMarks => self.ask_marks(window, cx),
+            Command::ShowMarked => self.show_marked(window, cx),
             Command::Lock => self.ask_lock(window, cx),
             Command::Unlock => self.unlock_selected(window, cx),
             Command::ChangeLockPassword => self.ask_new_password(window, cx),
@@ -1528,6 +1539,7 @@ fn works_in_archives(command: Command) -> bool {
             | Command::ImportProfile
             | Command::KeepOnDevice
             | Command::FreeUpSpace
+            | Command::EditMarks
             | Command::Lock
             | Command::Unlock
             | Command::ChangeLockPassword

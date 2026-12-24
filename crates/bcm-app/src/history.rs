@@ -109,7 +109,8 @@ fn problem_text(what: &str, refused: &[Refusal], error: Option<&String>) -> Opti
 }
 
 impl Browser {
-    pub fn remember(&mut self, action: Action) {
+    pub fn remember(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.move_marks(&action.changes, cx);
         if !action.is_empty() {
             self.history.redo.clear();
             self.history.undo.push(action);
@@ -160,7 +161,7 @@ impl Browser {
             ..Default::default()
         };
         self.refresh(&action.folders(), cx);
-        self.remember(action);
+        self.remember(action, cx);
         if !no_bin.is_empty() && self.overlay == Overlay::None {
             let sources = no_bin.into_iter().map(|item| item.path).collect();
             self.pending = Some(Operation::new(
@@ -222,6 +223,7 @@ impl Browser {
                     }
                 };
                 if let Some(report) = report {
+                    let _ = this.update(cx, |this, cx| this.move_marks(&report.changes, cx));
                     back.changes.clone_from(&report.changes);
                     unwanted.extend(report.unwanted.iter().cloned());
                 }

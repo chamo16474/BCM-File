@@ -42,7 +42,12 @@ const ITEM: &[&[Command]] = &[
         Command::ExtractToOtherPane,
         Command::TestArchive,
     ],
-    &[Command::Rename, Command::Delete, Command::Compress],
+    &[
+        Command::Rename,
+        Command::Delete,
+        Command::Compress,
+        Command::EditMarks,
+    ],
     &[
         Command::ConvertImages,
         Command::JoinParts,

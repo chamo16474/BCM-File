@@ -161,10 +161,13 @@ impl Browser {
                             format!("{} not renamed: {first}.", items_text(problems.len())).into()
                         }
                     });
-                    this.remember(Action {
-                        changes,
-                        ..Default::default()
-                    });
+                    this.remember(
+                        Action {
+                            changes,
+                            ..Default::default()
+                        },
+                        cx,
+                    );
                     this.refresh(&[after], cx);
                 });
                 Ok(())
@@ -557,10 +560,13 @@ impl Browser {
                             let text = format!("{}: {}", problem.path.display(), problem.message);
                             (text, Tone::Problem)
                         }));
-                        this.remember(Action {
-                            changes: report.changes,
-                            ..Default::default()
-                        });
+                        this.remember(
+                            Action {
+                                changes: report.changes,
+                                ..Default::default()
+                            },
+                            cx,
+                        );
                         if lines.len() > 1 {
                             let title = "Not everything could be copied".to_owned();
                             this.open_page(Page::Lines(Lines { title, lines }), window, cx);
@@ -723,10 +729,13 @@ impl Browser {
                             text += &format!(" Not possible for {count}: {first}.");
                         }
                         this.message = Some(text.into());
-                        this.remember(Action {
-                            changes: made.into_iter().map(Change::Created).collect(),
-                            ..Default::default()
-                        });
+                        this.remember(
+                            Action {
+                                changes: made.into_iter().map(Change::Created).collect(),
+                                ..Default::default()
+                            },
+                            cx,
+                        );
                         this.refresh(&[folder], cx);
                     },
                 );

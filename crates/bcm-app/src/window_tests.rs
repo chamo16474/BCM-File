@@ -299,7 +299,8 @@ fn the_menu_opens_at_once_and_adds_the_items_of_windows(cx: &mut TestAppContext)
     }
     window.simulate_keystrokes("enter");
     assert_eq!(window.read(|browser| browser.overlay), Overlay::Name);
-    window.simulate_input("c.txt");
+    // The ending is not selected, so it stays.
+    window.simulate_input("c");
     window.simulate_keystrokes("enter");
     let renamed = window.root.join("from/c.txt");
     window.wait_for_file(&renamed, true);
@@ -886,4 +887,80 @@ fn shredding_asks_first(cx: &mut TestAppContext) {
     window.wait_for_file(&old, false);
     assert_eq!(window.wait_for_tasks(), "Deleted 2 files.");
     assert!(window.root.join("from/stay.txt").exists());
+}
+
+#[gpui::test]
+fn marks_are_set_shown_and_follow_renamed_items(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["plan.txt", "photo.txt", "none.txt"]);
+    window.select("plan.txt");
+    window.select_too("photo.txt");
+    window.run(Command::EditMarks);
+    let browser = window.browser.clone();
+    window.update(|_, cx| browser.update(cx, |this, cx| this.change_field(1, 5, cx)));
+    window.fill(&["Work, urgent", "for Monday"]);
+    window.select("plan.txt");
+    window.run(Command::EditMarks);
+    window.update(|_, cx| browser.update(cx, |this, cx| this.change_field(2, 4, cx)));
+    window.fill(&["Work"]);
+    let from = window.root.join("from");
+    let mark = |window: &mut Fixture, name: &str| {
+        let path = from.join(name);
+        window.read(|browser| browser.marks.get(&path).cloned().unwrap_or_default())
+    };
+    let plan = mark(&mut window, "plan.txt");
+    assert_eq!((plan.tags.len(), plan.stars), (1, 4));
+    assert_eq!(plan.comment, "for Monday");
+    assert_eq!(mark(&mut window, "photo.txt").tags, ["Work", "urgent"]);
+
+    window.select("plan.txt");
+    window.run(Command::Rename);
+    window.wait("the name dialog", |browser| {
+        browser.overlay == Overlay::Name
+    });
+    window.simulate_input("done");
+    window.simulate_keystrokes("enter");
+    window.wait_for_file(&from.join("done.txt"), true);
+    window.wait("the moved mark", |browser| browser.overlay == Overlay::None);
+    assert_eq!(mark(&mut window, "done.txt").stars, 4);
+    assert!(mark(&mut window, "plan.txt").is_empty());
+
+    window.run(Command::ShowMarked);
+    window.wait_for_page();
+    window.click("button-urgent (1)");
+    window.click("marked-0");
+    window.wait("the selected photo", |browser| {
+        let tab = browser.tab();
+        tab.marked_entries().any(|entry| entry.name == "photo.txt")
+    });
+    // The file on the disk has the same.
+    let store = window.root.join("marks.toml");
+    let saved = bcm_core::marks::Marks::load(&store).unwrap();
+    let saved = saved.get(&from.join("done.txt")).cloned().unwrap();
+    assert_eq!(saved.stars, 4);
+
+    // Moved by another program: found again by its number.
+    let moved = from.join("elsewhere");
+    fs::create_dir(&moved).unwrap();
+    fs::rename(from.join("done.txt"), moved.join("new.txt")).unwrap();
+    window.run(Command::ShowMarked);
+    let moved = moved.join("new.txt");
+    window.wait("the new place", |browser| {
+        browser.marks.get(&moved).is_some()
+    });
+}
+
+#[gpui::test]
+fn a_search_before_the_index_is_ready_is_repeated(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["early bird.txt"]);
+    let browser = window.browser.clone();
+    window.wait("the service", |browser| browser.finder.service.is_some());
+    window.update(|_, cx| browser.update(cx, |this, _| this.finder.service = None));
+    window.simulate_keystrokes("ctrl-p");
+    window.simulate_input("early");
+    window.wait("the empty answer", |browser| !browser.finder.running);
+    assert!(window.read(|browser| browser.finder.results.is_empty()));
+    window.update(|_, cx| browser.update(cx, |this, cx| this.start_index(cx)));
+    window.wait("the late answer", |browser| {
+        browser.finder.results.len() == 1
+    });
 }

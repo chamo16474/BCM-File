@@ -23,6 +23,7 @@ const SHORTEST: usize = 10;
 
 /// Shown once after locking. The originals go only when the user says so here.
 pub struct Recovery {
+    source: PathBuf,
     file: PathBuf,
     key: SecretString,
     originals: Originals,
@@ -89,7 +90,7 @@ impl Browser {
              maker of this program. This feature is new (beta), so keep a backup."
                 .to_owned(),
         ];
-        if self.is_synced(&source) {
+        if self.in_onedrive(&source) {
             lines.push("OneDrive may keep earlier versions that are not encrypted.".into());
         }
         self.ask(
@@ -125,23 +126,25 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let from = source.clone();
         self.run_task(
             format!("Locking {}", name_of(&source)),
             None,
             window,
             cx,
             move |control| {
-                let medium = bcm_vault::medium(&source);
-                let result = bcm_vault::lock(&source, password.expose_secret(), control);
+                let medium = bcm_vault::medium(&from);
+                let result = bcm_vault::lock(&from, password.expose_secret(), control);
                 (result, medium)
             },
-            |this, (result, medium), window, cx| match result {
+            move |this, (result, medium), window, cx| match result {
                 Ok(locked) => {
                     this.refresh(
                         &[locked.path.parent().unwrap_or(&locked.path).to_owned()],
                         cx,
                     );
                     let page = Recovery {
+                        source,
                         file: locked.path,
                         key: locked.recovery,
                         originals: locked.originals,
@@ -274,6 +277,7 @@ impl Browser {
         };
         self.dismiss(window, cx);
         let folder = page.file.parent().unwrap_or(&page.file).to_owned();
+        let source = page.source.clone();
         self.run_task(
             "Deleting the unlocked originals",
             Some(page.originals.bytes()),
@@ -282,6 +286,7 @@ impl Browser {
             move |control| bcm_vault::remove(&page.originals, page.overwrite, control),
             move |this, done, window, cx| {
                 this.refresh(&[folder], cx);
+                this.forget_marks(&[source], cx);
                 this.show_shredded(done, window, cx);
             },
         );
@@ -433,7 +438,7 @@ impl Browser {
                 return;
             }
         }
-        let synced = targets.iter().any(|target| self.is_synced(target));
+        let synced = targets.iter().any(|target| self.in_onedrive(target));
         // Asking what kind of drive it is can wait for the drive.
         self.run_task(
             "Looking at the drive",
@@ -485,6 +490,7 @@ impl Browser {
                     window,
                     cx,
                     move |this, window, cx| {
+                        let shredded = targets.clone();
                         this.run_task(
                             "Shredding",
                             Some(bytes),
@@ -493,6 +499,7 @@ impl Browser {
                             move |control| bcm_vault::shred(&targets, control),
                             move |this, done, window, cx| {
                                 this.refresh(&folders, cx);
+                                this.forget_marks(&shredded, cx);
                                 this.show_shredded(done, window, cx);
                             },
                         );
@@ -500,13 +507,6 @@ impl Browser {
                 );
             },
         );
-    }
-
-    /// In a folder that OneDrive synchronizes.
-    fn is_synced(&self, path: &Path) -> bool {
-        self.accounts
-            .iter()
-            .any(|account| path.starts_with(&account.folder))
     }
 
     /// Passwords of archives that were typed since the start are forgotten.

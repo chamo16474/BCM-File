@@ -210,6 +210,56 @@ pub fn exists(path: &Path) -> bool {
     }
 }
 
+/// The drive and file number as text. They stay the same when an item is renamed or moved on
+/// its drive. `None` where the file system has no lasting numbers.
+pub fn id_text(path: &Path) -> Option<String> {
+    let id = Item::look(path).ok()?.identity.id?;
+    let file = u128::from_le_bytes(id.FileId.Identifier);
+    (file != 0).then(|| format!("{:x}:{file:x}", id.VolumeSerialNumber))
+}
+
+/// Finds where the item with this number is now. `old` is on the drive to look at.
+pub fn find_id(old: &Path, id: &str) -> Option<std::path::PathBuf> {
+    let (volume, file) = id.split_once(':')?;
+    let volume = u64::from_str_radix(volume, 16).ok()?;
+    let file = u128::from_str_radix(file, 16).ok()?;
+    let root = Item::look(old.ancestors().last()?).ok()?;
+    // The letter can belong to another drive now.
+    if root.identity.volume() != Some(volume) {
+        return None;
+    }
+    let wanted = FILE_ID_DESCRIPTOR {
+        dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
+        Type: ExtendedFileIdType,
+        Anonymous: FILE_ID_DESCRIPTOR_0 {
+            ExtendedFileId: FILE_ID_128 {
+                Identifier: file.to_le_bytes(),
+            },
+        },
+    };
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    let flags =
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL;
+    let mut name = vec![0; 32 * 1024];
+    // SAFETY: the drive's handle is open, and the descriptor and buffer are valid for the
+    // calls. The new handle is closed once.
+    let length = unsafe {
+        let access = FILE_READ_ATTRIBUTES.0;
+        let found = OpenFileById(root.handle, &wanted, access, share, None, flags).ok()?;
+        let length = GetFinalPathNameByHandleW(found, &mut name, FILE_NAME_NORMALIZED);
+        let _ = CloseHandle(found);
+        length as usize
+    };
+    let path = OsString::from_wide(name.get(..length).filter(|name| !name.is_empty())?);
+    let text = path.to_str()?;
+    let path = std::path::PathBuf::from(text.strip_prefix(r"\\?\")?);
+    // The Recycle Bin is not a place that the user moved it to.
+    let in_bin = path
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case("$Recycle.Bin"));
+    (!in_bin).then_some(path)
+}
+
 /// True only if the item is missing while its drive is there.
 pub fn is_gone(path: &Path) -> bool {
     !exists(path)

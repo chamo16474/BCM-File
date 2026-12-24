@@ -132,7 +132,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P4 Edit EXIF and ID3 data
 
-\- \[ ] P4 Tags, color labels, ratings and comments
+\- \[x] P4 Tags, color labels, ratings and comments
 
 
 

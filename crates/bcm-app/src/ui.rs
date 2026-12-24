@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use bcm_core::category::Category;
 use bcm_core::command::Command;
+use bcm_core::marks::Mark;
 use bcm_core::settings::{Column, Density, Place as ToolPlace, Settings, SortKey, ViewMode};
 use bcm_fs::entry::{CloudState, Entry};
 use bcm_fs::places::{DriveKind, Known};
@@ -26,6 +27,7 @@ use crate::context::About;
 use crate::drag::Dragged;
 use crate::format;
 use crate::group::{Row, Rows};
+use crate::marks::{dot, signs};
 use crate::tab::{LoadState, Pick, name_of};
 
 /// Runs a command from the registry.
@@ -149,6 +151,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::CopyPath => "\u{e71b}",
         Command::ExtractHere | Command::ExtractToOtherPane => "\u{e8b5}",
         Command::Compress => "\u{f012}",
+        Command::EditMarks | Command::ShowMarked => "\u{e8ec}",
         Command::Lock | Command::ChangeLockPassword => "\u{e72e}",
         Command::Unlock => "\u{e785}",
         Command::Shred => "\u{e75c}",
@@ -1164,7 +1167,18 @@ impl Browser {
                     }
                 }),
             );
-        let label = || div().flex_1().min_w_0().truncate().child(name.clone());
+        let mark = self.mark_of(&tab.path, entry);
+        let label = || {
+            let label = div().flex_1().min_w_0().truncate().child(name.clone());
+            let row = div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .child(label);
+            row.children(mark.map(|mark| signs(mark, cx)))
+        };
         match tab.view.mode {
             ViewMode::Grid => item
                 .flex_col()
@@ -1194,11 +1208,14 @@ impl Browser {
                 )
                 .child(
                     div()
+                        .flex()
                         .w_full()
-                        .truncate()
-                        .text_center()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
                         .text_sm()
-                        .child(name),
+                        .children(mark.and_then(|mark| mark.color).map(|color| dot(color, cx)))
+                        .child(div().min_w_0().truncate().text_center().child(name)),
                 ),
             ViewMode::List => item
                 .gap_2()
@@ -1230,6 +1247,13 @@ impl Browser {
                 })),
         }
         .into_any_element()
+    }
+
+    /// Tags and so on of one item. Folders without marks cost one look into a table.
+    fn mark_of(&self, folder: &Path, entry: &Entry) -> Option<&Mark> {
+        let marks = self.marks.in_folder(folder)?;
+        let name = entry.name.to_str()?.to_lowercase();
+        marks.get(&name).map(|(_, mark)| mark)
     }
 
     fn render_status(&self, pane: usize, cx: &mut Context<Self>) -> impl IntoElement {

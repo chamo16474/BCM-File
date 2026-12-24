@@ -5,5 +5,6 @@
 pub mod category;
 pub mod command;
 pub mod file_header;
+pub mod marks;
 pub mod provenance;
 pub mod settings;

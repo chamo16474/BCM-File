@@ -98,6 +98,8 @@ commands! {
     CompareFolders, "tools.compare-folders", "Compare and synchronize folders...", [];
     CompareFiles, "tools.compare-files", "Compare two files", [];
     ConvertImages, "tools.images", "Convert, resize or rotate pictures...", [];
+    EditMarks, "marks.edit", "Tags, color, rating and comment...", ["ctrl-shift-m"];
+    ShowMarked, "marks.show", "Show marked items", [];
     Lock, "security.lock", "Lock with a password (beta)...", [];
     Unlock, "security.unlock", "Unlock...", [];
     ChangeLockPassword, "security.password", "Change the password of a locked file...", [];
@@ -141,6 +143,8 @@ impl Command {
             Self::ExtractHere => "Extract",
             Self::Compress => "Compress",
             Self::Lock => "Lock",
+            Self::EditMarks => "Tags",
+            Self::ShowMarked => "Marked",
             Self::Shred => "Shred",
             Self::FindDuplicates => "Duplicates",
             Self::MeasureSpace => "Space",

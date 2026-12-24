@@ -22,6 +22,7 @@ use gpui_component::scroll::ScrollableElement;
 use crate::browser::{Browser, Overlay};
 use crate::form::Tone;
 use crate::format;
+use crate::marks::Marked;
 use crate::operations::items_text;
 use crate::tab::name_of;
 use crate::ui::{button, icon};
@@ -37,6 +38,7 @@ pub enum Page {
     Compare(Comparison),
     Diff(Diff),
     Space(Space),
+    Marked(Marked),
     /// The recovery key after locking.
     Recovery(Box<Recovery>),
 }
@@ -215,7 +217,11 @@ pub fn check(on: bool, cx: &App) -> Div {
         })
 }
 
-pub fn tool(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+pub fn tool(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
     let label = label.into();
     button(id, label.clone(), cx)
         .px_3()
@@ -225,7 +231,7 @@ pub fn tool(id: &'static str, label: impl Into<SharedString>, cx: &App) -> State
         .child(label)
 }
 
-fn row(id: (&'static str, usize), cx: &App) -> Stateful<Div> {
+pub fn row(id: (&'static str, usize), cx: &App) -> Stateful<Div> {
     let hover = cx.theme().list_hover;
     div()
         .id(id)
@@ -243,7 +249,7 @@ fn row(id: (&'static str, usize), cx: &App) -> Stateful<Div> {
         .hover(move |style| style.bg(hover))
 }
 
-fn cell(text: String, width: Pixels, cx: &App) -> Div {
+pub fn cell(text: String, width: Pixels, cx: &App) -> Div {
     div()
         .flex_none()
         .w(width)
@@ -268,6 +274,7 @@ impl Browser {
             Some(Page::Compare(_)) => "Compare folders".into(),
             Some(Page::Diff(_)) => "Compare files".into(),
             Some(Page::Space(page)) => format!("Space used by {}", name_of(&page.sizes.root)),
+            Some(Page::Marked(_)) => "Marked items".into(),
             Some(Page::Recovery(_)) => "Locked".into(),
             None => String::new(),
         }
@@ -281,6 +288,7 @@ impl Browser {
             Page::Compare(page) => self.render_comparison(page, cx),
             Page::Diff(page) => self.render_diff(page, cx),
             Page::Space(page) => self.render_space(page, cx),
+            Page::Marked(page) => self.render_marked(page, cx),
             Page::Recovery(page) => self.render_recovery(page, cx),
         };
         let head = div()
@@ -316,7 +324,7 @@ impl Browser {
     }
 
     /// A list that fills the page.
-    fn page_list(
+    pub fn page_list(
         &self,
         count: usize,
         cx: &mut Context<Self>,
@@ -340,7 +348,7 @@ impl Browser {
             .vertical_scrollbar(&self.results_scroll)
     }
 
-    fn bar(&self) -> Div {
+    pub fn bar(&self) -> Div {
         div()
             .flex()
             .flex_none()

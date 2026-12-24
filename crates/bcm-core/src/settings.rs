@@ -327,6 +327,19 @@ pub struct SettingsFile {
     protected: bool,
 }
 
+/// Writes a new file next to the old one, then swaps it in. The old one is never half written.
+pub(crate) fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut file = std::fs::File::create(&temporary)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&temporary, path)
+}
+
 impl SettingsFile {
     pub fn new(path: PathBuf) -> Self {
         Self {
@@ -364,20 +377,7 @@ impl SettingsFile {
             return Err(SettingsError::Protected(self.path.clone()));
         }
         let text = settings.to_text()?;
-        let temporary = self
-            .path
-            .with_extension(format!("{}.tmp", std::process::id()));
-        let write = || {
-            if let Some(folder) = self.path.parent() {
-                std::fs::create_dir_all(folder)?;
-            }
-            let mut file = std::fs::File::create(&temporary)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&temporary, &self.path)
-        };
-        write().map_err(|source| self.io(source))
+        write_whole(&self.path, &text).map_err(|source| self.io(source))
     }
 
     fn io(&self, source: std::io::Error) -> SettingsError {
