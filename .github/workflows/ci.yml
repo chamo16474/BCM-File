@@ -23,6 +23,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --test recycle -- --ignored
+      - run: cargo test -p bcm-ops --locked --lib -- --ignored
       - run: cargo xtask verify-signature
 
   licenses:

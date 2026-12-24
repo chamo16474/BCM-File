@@ -14,14 +14,30 @@ publish = false
 bcm-core = { path = "crates/bcm-core" }
 bcm-fs = { path = "crates/bcm-fs" }
 bcm-ops = { path = "crates/bcm-ops" }
+bcm-search = { path = "crates/bcm-search" }
 bcm-shell-host = { path = "crates/bcm-shell-host" }
+blake3 = "1.8.9"
 gpui = "=0.3.0"
 gpui-component = "=1.1.0"
 gpui_platform = "=0.3.0"
+regex = "1.13.2"
 rpassword = "7"
+# Without the largest decoders, which a preview does not need.
+image = { version = "0.25.10", default-features = false, features = [
+    "bmp",
+    "gif",
+    "ico",
+    "jpeg",
+    "png",
+    "tga",
+    "tiff",
+    "webp",
+] }
+memchr = "2.8"
 raw-window-handle = "0.6.2"
 serde = { version = "1.0.230", features = ["derive"] }
 sha2 = "0.11.3"
+smallvec = "1.15"
 tempfile = "3.27.0"
 thiserror = "2.0.18"
 toml = "1.1"
@@ -38,3 +54,10 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+# Smaller and faster development builds. Panics still show file and line.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

@@ -1,0 +1,22 @@
+# Progress
+
+What was done, how it was tested, and what is open. Newest entries first.
+Ground rules for the unattended work: nothing outside `C:\bcm\bcm-files` is written, changed or
+deleted. No service, driver or registry change is made. Features are ticked in `FEATURES.md`
+only when they work and were tested.
+
+## 2026-12-25
+
+- **02:05, power:** the laptop runs on battery (19 %, about 30 minutes left), and Windows has halved
+  the processor speed. If the work stops early in the night, this is why. All files are on disk.
+  Until power is back, checking and saving what is written comes before new features.
+- **02:30, checked:** power is back. 116 tests pass (5 more run only online or on request), and clippy
+  is clean. New since the last push: Explorer's right-click menu, drag and drop, Open With,
+  Properties, network drives, OneDrive keep/free up, parallel and verified copying, and search.
+  Five of the tests click, drag and type in a real window layout.
+- **Fixed on the way:** a search could wait behind the low-priority index thread; the reason why an
+  undo did not remove a file was covered by "Undone 0 items."
+- **Work area:** tools, temporary files and the package cache moved to `.work/` (ignored by Git).
+  Tests that need the real Recycle Bin run only online (CI), because the bin is outside this folder.
+- **Phase 2, done earlier:** safe copy, move, rename, delete, new file and folder; conflicts;
+  queue with pause, speed limit and stop; crash recovery; Recycle Bin; undo and redo.
