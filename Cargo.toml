@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/bcm-core", "crates/bcm-app", "xtask"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.101"
+authors = ["Buddhimal Chamod Madagedara"]
+license-file = "LICENSE"
+publish = false
+
+[workspace.dependencies]
+bcm-core = { path = "crates/bcm-core" }
+rpassword = "7"
+sha2 = "0.11.3"
+winresource = "0.1.34"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
