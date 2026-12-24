@@ -60,6 +60,17 @@ commands! {
     ThemeLight, "theme.light", "Light theme", [];
     ThemeDark, "theme.dark", "Dark theme", [];
     ThemeSystem, "theme.system", "Follow the Windows theme", [];
+    Cut, "edit.cut", "Cut", ["ctrl-x"];
+    Copy, "edit.copy", "Copy", ["ctrl-c"];
+    Paste, "edit.paste", "Paste", ["ctrl-v"];
+    CopyToOtherPane, "edit.copy-to-pane", "Copy to the other pane", [];
+    MoveToOtherPane, "edit.move-to-pane", "Move to the other pane", [];
+    Rename, "edit.rename", "Rename", ["f2"];
+    DeletePermanently, "edit.delete-permanently", "Delete permanently", ["shift-delete"];
+    SelectAll, "edit.select-all", "Select all", ["ctrl-a"];
+    InvertSelection, "edit.invert-selection", "Invert selection", [];
+    NewFolder, "new.folder", "New folder", ["ctrl-shift-n"];
+    NewFile, "new.file", "New file", [];
     ToggleFavorite, "favorite.toggle", "Add or remove this folder in favorites", ["ctrl-d"];
     OpenTerminal, "tools.terminal", "Open terminal here", ["ctrl-shift-t"];
     About, "app.about", "About BCM Files", ["f1"];

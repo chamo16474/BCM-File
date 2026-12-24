@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 bcm-core.workspace = true
 bcm-fs.workspace = true
+thiserror.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",

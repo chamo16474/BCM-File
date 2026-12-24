@@ -46,17 +46,17 @@ P1-P5 = the phase in which the feature is built.
 
 \## File operations
 
-\- \[ ] P2 Copy, move, rename, delete, new file and folder
+\- \[x] P2 Copy, move, rename, delete, new file and folder
 
 \- \[ ] P2 Recycle Bin and permanent delete
 
 \- \[ ] P2 Undo and redo
 
-\- \[ ] P2 Queue with pause, resume, cancel and speed limit
+\- \[x] P2 Queue with pause, resume, cancel and speed limit
 
-\- \[ ] P2 Conflict handling: replace, skip, keep both
+\- \[x] P2 Conflict handling: replace, skip, keep both
 
-\- \[ ] P2 Crash recovery
+\- \[x] P2 Crash recovery
 
 \- \[ ] P2 Optional checksum verification
 

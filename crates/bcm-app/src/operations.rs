@@ -1,0 +1,629 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Copying, moving, deleting, creating and renaming from the window. The work itself runs in
+//! `bcm_ops`; this follows it and shows questions.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use bcm_fs::places;
+use bcm_ops::engine::Details;
+use bcm_ops::items::{self, ItemError};
+use bcm_ops::{Choice, Job, Kind, Operation, Phase, Report};
+use gpui::{Context, Entity, Window};
+use gpui_component::input::{InputEvent, InputState};
+
+use crate::browser::{Browser, Overlay, POLL_LOADING, lock};
+use crate::clipboard::{self, Files};
+use crate::format;
+use crate::tab::name_of;
+
+const FOLLOW: Duration = Duration::from_millis(100);
+const LIMITS: [u64; 4] = [0, 50 << 20, 10 << 20, 1 << 20];
+
+/// What the name dialog is for.
+#[derive(Clone, Debug)]
+pub enum Naming {
+    /// Create a folder in this one.
+    Folder(PathBuf),
+    File(PathBuf),
+    /// Rename this item.
+    Item(PathBuf),
+}
+
+/// What a button in a dialog does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Answer(Choice),
+    /// Switches "do this for all" on or off.
+    ForAll,
+    Delete,
+    StopAndClose,
+    Close,
+}
+
+pub struct Dialog {
+    pub title: String,
+    pub lines: Vec<String>,
+    /// The first one has the focus, so it must be harmless.
+    pub buttons: Vec<(&'static str, Reply)>,
+}
+
+/// Measures the speed of a job between two looks at it.
+pub struct Rate {
+    at: Instant,
+    bytes: u64,
+    pub per_second: f64,
+}
+
+impl Browser {
+    fn add_operation(
+        &mut self,
+        operation: Operation,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Arc<Job> {
+        self.message = None;
+        let job = self.queue.add(operation);
+        self.follow_jobs(window, cx);
+        cx.notify();
+        job
+    }
+
+    /// Looks at the jobs until none is left that can still change.
+    fn follow_jobs(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.following, true) {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(FOLLOW).await;
+                let more = this.update_in(cx, |this, window, cx| {
+                    // Asked first, so that the end of the last job is still looked at.
+                    this.following = this.queue.is_busy();
+                    this.look_at_jobs(window, cx);
+                    if !this.following && this.quitting {
+                        window.remove_window();
+                    }
+                    this.following
+                });
+                if !more.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn look_at_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.overlay, Overlay::Question(_)) && self.dialog().is_none() {
+            self.overlay = Overlay::None;
+            self.focus_list(window, cx);
+        }
+        for job in self.queue.jobs() {
+            match job.phase() {
+                Phase::Done(report) => {
+                    self.rates.remove(&job.id);
+                    if self.reported.insert(job.id) {
+                        self.finished(&job, &report, cx);
+                    }
+                }
+                Phase::Asking(_) if self.overlay == Overlay::None && !self.quitting => {
+                    self.for_all = false;
+                    self.open_dialog(Overlay::Question(job.id), window, cx);
+                }
+                Phase::Waiting | Phase::Running | Phase::Asking(_) => {
+                    let (now, bytes) = (Instant::now(), job.control.bytes());
+                    let rate = self.rates.entry(job.id).or_insert(Rate {
+                        at: now,
+                        bytes,
+                        per_second: 0.,
+                    });
+                    let seconds = now.duration_since(rate.at).as_secs_f64();
+                    if seconds >= 0.5 {
+                        let speed = (bytes - rate.bytes) as f64 / seconds;
+                        // Smoothed, so that the number can be read.
+                        rate.per_second = if rate.per_second == 0. {
+                            speed
+                        } else {
+                            rate.per_second * 0.7 + speed * 0.3
+                        };
+                        (rate.at, rate.bytes) = (now, bytes);
+                    }
+                }
+                Phase::Failed(_) => {}
+            }
+        }
+        cx.notify();
+    }
+
+    fn finished(&mut self, job: &Job, report: &Report, cx: &mut Context<Self>) {
+        if let Some(number) = self.cuts.remove(&job.id)
+            && !report.changes.is_empty()
+        {
+            // The cut files are no longer where the clipboard says.
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = clipboard::clear(number) {
+                        tracing::warn!("clipboard: {error}");
+                    }
+                })
+                .detach();
+        }
+        if report.failed.is_empty() && report.warnings.is_empty() {
+            self.message = Some(summary(&job.operation, report).into());
+            self.queue.forget(job.id);
+        }
+        let mut folders: Vec<PathBuf> = job
+            .operation
+            .sources
+            .iter()
+            .filter_map(|source| source.parent().map(Path::to_owned))
+            .collect();
+        folders.push(job.operation.destination.clone());
+        folders.dedup();
+        self.refresh(&folders, cx);
+    }
+
+    /// Lists shown folders again. Needed where Windows does not report changes.
+    fn refresh(&mut self, folders: &[PathBuf], cx: &mut Context<Self>) {
+        let shown = self.panes.iter().map(|pane| &pane.tabs[pane.active]);
+        let ids: Vec<u64> = shown
+            .filter(|tab| folders.contains(&tab.path))
+            .map(|tab| tab.id)
+            .collect();
+        for id in ids {
+            self.load(id, cx);
+        }
+    }
+
+    pub fn transfer_to_other_pane(&mut self, kind: Kind, window: &Window, cx: &mut Context<Self>) {
+        let sources = self.tab().marked_paths();
+        let Some(other) = self.panes.get(1 - self.active_pane.min(1)) else {
+            self.message = Some("Open the second pane first.".into());
+            return;
+        };
+        if sources.is_empty() {
+            self.message = Some("Select something first.".into());
+            return;
+        }
+        let destination = other.tabs[other.active].path.clone();
+        let operation = Operation {
+            kind,
+            sources,
+            destination,
+        };
+        self.add_operation(operation, window, cx);
+    }
+
+    // ---- Clipboard ----
+
+    pub fn put_on_clipboard(&mut self, cut: bool, cx: &mut Context<Self>) {
+        let paths = self.tab().marked_paths();
+        if paths.is_empty() {
+            self.message = Some("Select something first.".into());
+            return;
+        }
+        let verb = if cut { "Cut" } else { "Copied" };
+        let text = format!("{verb}: {}", items_text(paths.len()));
+        let files = Files { paths, cut };
+        cx.spawn(async move |this, cx| {
+            let work = async move { clipboard::put(&files) };
+            let result = cx.background_executor().spawn(work).await;
+            let _ = this.update(cx, |this, cx| {
+                this.message = Some(match result {
+                    Ok(()) => text.into(),
+                    Err(error) => format!("Clipboard not available: {error}").into(),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn paste(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let destination = self.tab().path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { clipboard::get() })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(Some((files, number))) => {
+                    let operation = Operation {
+                        kind: if files.cut { Kind::Move } else { Kind::Copy },
+                        sources: files.paths,
+                        destination,
+                    };
+                    let job = this.add_operation(operation, window, cx);
+                    if files.cut {
+                        this.cuts.insert(job.id, number);
+                    }
+                }
+                Ok(None) => {
+                    this.message = Some("There are no files on the clipboard.".into());
+                    cx.notify();
+                }
+                Err(error) => {
+                    this.message = Some(format!("Clipboard not available: {error}").into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    // ---- Names ----
+
+    pub fn ask_name(&mut self, naming: Naming, window: &mut Window, cx: &mut Context<Self>) {
+        let text = match &naming {
+            Naming::Folder(_) => "New folder".to_owned(),
+            Naming::File(_) => "New file.txt".to_owned(),
+            Naming::Item(path) => {
+                let name = path.file_name().unwrap_or_default();
+                let Some(name) = name.to_str() else {
+                    // Editing would replace the characters that cannot be shown.
+                    self.message = Some("This name cannot be edited as text.".into());
+                    return;
+                };
+                name.to_owned()
+            }
+        };
+        self.naming = Some(naming);
+        self.name_problem = None;
+        self.overlay = Overlay::Name;
+        self.name_input.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn on_name_input(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                self.name_problem = None;
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => {
+                let name = OsString::from(input.read(cx).value().to_string());
+                self.apply_name(name, window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_name(&mut self, name: OsString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(naming) = self.naming.clone() else {
+            return;
+        };
+        cx.notify();
+        if let Err(error) = items::check_name(&name) {
+            self.name_problem = Some(error.to_string());
+            return;
+        }
+        if matches!(&naming, Naming::Item(path) if path.file_name() == Some(&name)) {
+            self.dismiss(window, cx);
+            return;
+        }
+        let place = match &naming {
+            Naming::Folder(path) | Naming::File(path) | Naming::Item(path) => path.clone(),
+        };
+        let work = move || match naming {
+            Naming::Folder(parent) => items::create_folder(&parent, &name),
+            Naming::File(parent) => items::create_file(&parent, &name),
+            Naming::Item(path) => items::rename(&path, &name),
+        };
+        self.ask_disk(&place, work, window, cx, Self::named);
+    }
+
+    fn named(
+        &mut self,
+        result: Result<PathBuf, ItemError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = match result {
+            Ok(path) => path,
+            // The dialog stays open, so that the name can be corrected.
+            Err(error) if self.overlay == Overlay::Name => {
+                self.name_problem = Some(error.to_string());
+                return;
+            }
+            Err(error) => {
+                self.message = Some(error.to_string().into());
+                return;
+            }
+        };
+        if self.overlay == Overlay::Name {
+            self.dismiss(window, cx);
+        }
+        let Some(folder) = path.parent().map(Path::to_owned) else {
+            return;
+        };
+        if self.tab().path == folder {
+            self.tab_mut().reselect = path.file_name().map(OsString::from);
+        }
+        self.refresh(&[folder], cx);
+    }
+
+    /// Runs `work` on the thread of the drive that `path` is on, then `then` in the window.
+    fn ask_disk<T: Send + 'static>(
+        &mut self,
+        path: &Path,
+        work: impl FnOnce() -> T + Send + 'static,
+        window: &Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let result = Arc::new(Mutex::new(None));
+        let place = result.clone();
+        let submitted = self.workers.submit(path, move || {
+            let value = work();
+            *lock(&place) = Some(value);
+        });
+        if let Err(error) = submitted {
+            self.message = Some(error.to_string().into());
+            cx.notify();
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let value = loop {
+                cx.background_executor().timer(POLL_LOADING).await;
+                if let Some(value) = lock(&result).take() {
+                    break value;
+                }
+                // The worker is gone without a result, for example after a panic.
+                if Arc::strong_count(&result) == 1 {
+                    return;
+                }
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                then(this, value, window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---- Dialogs ----
+
+    pub fn ask_to_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sources = self.tab().marked_paths();
+        if sources.is_empty() {
+            self.message = Some("Select something first.".into());
+            return;
+        }
+        self.pending = Some(Operation {
+            kind: Kind::DeletePermanently,
+            sources,
+            destination: PathBuf::new(),
+        });
+        self.open_dialog(Overlay::Delete, window, cx);
+    }
+
+    /// Closes the window, or asks first if operations are running.
+    pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let busy = self.queue.is_busy() && !self.quitting;
+        if busy {
+            self.open_dialog(Overlay::Quit, window, cx);
+        }
+        !busy
+    }
+
+    fn open_dialog(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay = overlay;
+        self.dialog_focus[0].focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn dialog(&self) -> Option<Dialog> {
+        let close = ("Cancel", Reply::Close);
+        Some(match self.overlay {
+            Overlay::Delete => {
+                let sources = &self.pending.as_ref()?.sources;
+                let mut lines: Vec<String> = sources.iter().take(5).map(|p| name_of(p)).collect();
+                if sources.len() > lines.len() {
+                    lines.push(format!("and {} more", sources.len() - lines.len()));
+                }
+                lines.push("This cannot be undone.".to_owned());
+                if places::is_network(sources.first()?, &self.drives) {
+                    let text = "This is a network location: everybody who uses it loses them.";
+                    lines.push(text.to_owned());
+                }
+                Dialog {
+                    title: format!("Permanently delete {}?", items_text(sources.len())),
+                    lines,
+                    buttons: vec![close, ("Delete permanently", Reply::Delete)],
+                }
+            }
+            Overlay::Question(id) => {
+                let job = self.queue.jobs().into_iter().find(|job| job.id == id)?;
+                let Phase::Asking(question) = job.phase() else {
+                    return None;
+                };
+                let details = |text: &str, path: &Path, details: &Details| {
+                    let folder = path.parent().unwrap_or(path).display().to_string();
+                    let (date, size) = (format::date(details.modified), details.size);
+                    format!("{text}: {date}, {}, in {folder}", format::bytes(size))
+                };
+                let mut buttons = vec![
+                    ("Keep both", Reply::Answer(Choice::KeepBoth)),
+                    ("Skip", Reply::Answer(Choice::Skip)),
+                ];
+                if question.can_replace {
+                    buttons.push(("Replace", Reply::Answer(Choice::Replace)));
+                }
+                buttons.push(("Stop", Reply::Answer(Choice::Cancel)));
+                buttons.push(("Do this for all", Reply::ForAll));
+                Dialog {
+                    title: format!("\"{}\" already exists", name_of(&question.existing)),
+                    lines: vec![
+                        details("New", &question.source, &question.source_details),
+                        details("Existing", &question.existing, &question.existing_details),
+                    ],
+                    buttons,
+                }
+            }
+            Overlay::Quit => Dialog {
+                title: "Operations are still running".to_owned(),
+                lines: vec!["Stopping them leaves no incomplete files behind.".to_owned()],
+                buttons: vec![
+                    ("Keep running", Reply::Close),
+                    ("Stop and close", Reply::StopAndClose),
+                ],
+            },
+            _ => return None,
+        })
+    }
+
+    pub fn reply(&mut self, reply: Reply, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if reply == Reply::ForAll {
+            self.for_all = !self.for_all;
+            return;
+        }
+        let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
+        self.focus_list(window, cx);
+        match reply {
+            Reply::Answer(choice) => {
+                if let Overlay::Question(id) = overlay
+                    && let Some(job) = self.queue.jobs().iter().find(|job| job.id == id)
+                {
+                    job.answer(choice, self.for_all);
+                }
+            }
+            Reply::Delete => {
+                if let Some(operation) = self.pending.take() {
+                    self.add_operation(operation, window, cx);
+                }
+            }
+            Reply::StopAndClose => {
+                self.quitting = true;
+                for job in self.queue.jobs() {
+                    job.control.cancel();
+                }
+                // Closes the window once the jobs have cleaned up.
+                self.follow_jobs(window, cx);
+            }
+            Reply::Close | Reply::ForAll => self.pending = None,
+        }
+    }
+
+    /// Moves the focus to the next or previous button of an open dialog.
+    pub fn focus_in_dialog(&self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.dialog() else {
+            return;
+        };
+        let handles = &self.dialog_focus[..dialog.buttons.len()];
+        let current = handles.iter().position(|focus| focus.is_focused(window));
+        let next = current.map_or(0, |current| {
+            (current as isize + step).rem_euclid(handles.len() as isize) as usize
+        });
+        handles[next].focus(window, cx);
+    }
+
+    pub fn next_limit(&mut self, job: &Job, cx: &mut Context<Self>) {
+        let current = LIMITS
+            .iter()
+            .position(|limit| *limit == job.control.limit());
+        let next = current.map_or(0, |index| (index + 1) % LIMITS.len());
+        job.control.set_limit(LIMITS[next]);
+        cx.notify();
+    }
+}
+
+pub fn limit_text(limit: u64) -> String {
+    match limit {
+        0 => "No speed limit".to_owned(),
+        limit => format!("At most {}/s", format::bytes(limit)),
+    }
+}
+
+fn items_text(count: usize) -> String {
+    match count {
+        1 => "1 item".to_owned(),
+        count => format!("{count} items"),
+    }
+}
+
+/// "Copying 3 items to Documents"
+pub fn job_title(operation: &Operation) -> String {
+    let items = match &operation.sources[..] {
+        [one] => name_of(one),
+        many => items_text(many.len()),
+    };
+    let to = name_of(&operation.destination);
+    match operation.kind {
+        Kind::Copy => format!("Copying {items} to {to}"),
+        Kind::Move => format!("Moving {items} to {to}"),
+        Kind::DeletePermanently => format!("Deleting {items}"),
+    }
+}
+
+fn summary(operation: &Operation, report: &Report) -> String {
+    let verb = match operation.kind {
+        Kind::Copy => "Copied",
+        Kind::Move => "Moved",
+        Kind::DeletePermanently => "Deleted",
+    };
+    if report.cancelled {
+        return match report.changes.is_empty() {
+            true => "Stopped. Nothing was changed.".to_owned(),
+            false => format!(
+                "Stopped. What was already {} stays so.",
+                verb.to_lowercase()
+            ),
+        };
+    }
+    let done = operation
+        .sources
+        .iter()
+        .filter(|source| !report.skipped.contains(source))
+        .count();
+    let mut text = if report.changes.is_empty() {
+        "Nothing was changed.".to_owned()
+    } else {
+        format!("{verb} {}.", items_text(done))
+    };
+    if !report.skipped.is_empty() {
+        text += &format!(" Skipped {}.", items_text(report.skipped.len()));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use bcm_ops::Change;
+
+    use super::*;
+
+    #[test]
+    fn operations_are_described_honestly() {
+        let mut operation = Operation {
+            kind: Kind::Move,
+            sources: vec![r"C:\a.txt".into()],
+            destination: r"C:\to".into(),
+        };
+        assert_eq!(job_title(&operation), "Moving a.txt to to");
+        let mut report = Report::default();
+        assert_eq!(summary(&operation, &report), "Nothing was changed.");
+        report.changes.push(Change::Deleted(r"C:\a.txt".into()));
+        assert_eq!(summary(&operation, &report), "Moved 1 item.");
+        report.skipped.push(r"C:\b.txt".into());
+        operation.sources.push(r"C:\b.txt".into());
+        let text = summary(&operation, &report);
+        assert_eq!(text, "Moved 1 item. Skipped 1 item.");
+        report.cancelled = true;
+        assert!(summary(&operation, &report).starts_with("Stopped."));
+    }
+}

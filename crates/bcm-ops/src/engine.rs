@@ -33,11 +33,30 @@ pub struct Operation {
     pub destination: PathBuf,
 }
 
+/// Helps to choose between two files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Details {
+    pub size: u64,
+    /// In 100-nanosecond steps since 1601.
+    pub modified: i64,
+}
+
+impl Details {
+    fn of(item: &Item) -> Self {
+        Self {
+            size: item.identity.size,
+            modified: item.identity.modified,
+        }
+    }
+}
+
 /// A file is in the way. Folders with the same name are merged without asking.
 #[derive(Debug)]
 pub struct Conflict<'a> {
     pub source: &'a Path,
     pub existing: &'a Path,
+    pub source_details: Details,
+    pub existing_details: Details,
     /// False if only one of them is a folder.
     pub can_replace: bool,
 }
@@ -294,6 +313,8 @@ impl Run<'_> {
                 (self.ask)(&Conflict {
                     source,
                     existing: &target,
+                    source_details: Details::of(item),
+                    existing_details: Details::of(&existing),
                     can_replace: false,
                 })
             };
@@ -435,10 +456,13 @@ impl Run<'_> {
             return Ok(Some(false));
         }
         let can_replace = !existing.is_dir() && !existing.link;
+        let existing_details = Details::of(&existing);
         drop(existing);
         let choice = (self.ask)(&Conflict {
             source,
             existing: target,
+            source_details: Details::of(item),
+            existing_details,
             can_replace,
         });
         match choice {

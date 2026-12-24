@@ -5,9 +5,12 @@
 
 mod appearance;
 mod browser;
+mod clipboard;
+mod dialogs;
 mod format;
 mod group;
 mod launch;
+mod operations;
 mod tab;
 mod ui;
 
@@ -70,9 +73,15 @@ fn main() -> ExitCode {
         .with_writer(std::io::stderr)
         .init();
 
-    let path = arguments.settings.or_else(default_settings_path);
-    let Some(path) = path else {
-        eprintln!("APPDATA is not set. Use --settings <file>.");
+    let paths = match arguments.settings {
+        Some(path) => {
+            let journals = path.with_file_name("Journal");
+            Some((path, journals))
+        }
+        None => default_paths(),
+    };
+    let Some((path, journals)) = paths else {
+        eprintln!("APPDATA or LOCALAPPDATA is not set. Use --settings <file>.");
         return ExitCode::FAILURE;
     };
     let mut file = SettingsFile::new(path);
@@ -104,7 +113,8 @@ fn main() -> ExitCode {
                 ..Default::default()
             };
             cx.open_window(options, move |window, cx| {
-                let view = cx.new(|cx| Browser::new(settings, file, folder, problem, window, cx));
+                let view = cx
+                    .new(|cx| Browser::new(settings, file, folder, problem, journals, window, cx));
                 // Root paints an opaque background, which would hide Mica.
                 cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
             })
@@ -132,9 +142,14 @@ fn init_components(cx: &mut App) {
     });
 }
 
-fn default_settings_path() -> Option<PathBuf> {
-    let folder = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(folder).join(r"BCM Files\settings.toml"))
+/// The settings file, and the folder for journals. Settings may follow the user to other
+/// computers. Journals describe files on this one, so they stay here.
+fn default_paths() -> Option<(PathBuf, PathBuf)> {
+    let folder = |name| std::env::var_os(name).map(PathBuf::from);
+    Some((
+        folder("APPDATA")?.join(r"BCM Files\settings.toml"),
+        folder("LOCALAPPDATA")?.join(r"BCM Files\Journal"),
+    ))
 }
 
 /// Release builds have no console of their own, so use the one we were started from.

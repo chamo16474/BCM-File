@@ -35,7 +35,7 @@ pub struct Identity {
     /// Volume and file number. `None` where the file system has none.
     id: Option<FILE_ID_INFO>,
     pub size: u64,
-    modified: i64,
+    pub modified: i64,
 }
 
 impl Identity {
@@ -212,6 +212,25 @@ pub fn create_folder(path: &Path) -> Result<()> {
     let name = long(path)?;
     // SAFETY: the name is null-terminated and lives through the call.
     unsafe { CreateDirectoryW(&name, None) }
+}
+
+/// Creates an empty file. Fails if the name exists.
+pub fn create_file(path: &Path) -> Result<()> {
+    let name = long(path)?;
+    // SAFETY: the name is null-terminated and lives through the call.
+    let handle = unsafe {
+        CreateFileW(
+            &name,
+            GENERIC_WRITE.0,
+            FILE_SHARE_READ,
+            None,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+    }?;
+    // SAFETY: opened above and closed once.
+    unsafe { CloseHandle(handle) }
 }
 
 /// Copies one file with its streams. Fails if the target exists. A link is not followed.

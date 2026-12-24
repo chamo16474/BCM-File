@@ -32,6 +32,14 @@ impl Control {
         self.limit.store(bytes_per_second, Ordering::Relaxed);
     }
 
+    pub fn limit(&self) -> u64 {
+        self.limit.load(Ordering::Relaxed)
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
     pub fn bytes(&self) -> u64 {
         self.bytes.load(Ordering::Relaxed)
     }
@@ -45,12 +53,12 @@ impl Control {
             if self.is_cancelled() {
                 return false;
             }
-            let limit = self.limit.load(Ordering::Relaxed);
+            let limit = self.limit();
             let wanted = match limit {
                 0 => Duration::ZERO,
                 limit => Duration::from_secs_f64(bytes as f64 / limit as f64),
             };
-            let paused = self.paused.load(Ordering::Relaxed);
+            let paused = self.is_paused();
             let left = wanted.saturating_sub(start.elapsed());
             if !paused && left.is_zero() {
                 return true;

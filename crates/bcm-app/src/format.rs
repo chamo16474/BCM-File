@@ -13,7 +13,7 @@ pub fn size(entry: &Entry) -> String {
     bytes(entry.size)
 }
 
-fn bytes(size: u64) -> String {
+pub fn bytes(size: u64) -> String {
     const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
     if size < 1024 {
         return format!("{size} B");

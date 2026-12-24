@@ -11,8 +11,8 @@ use bcm_fs::entry::{CloudState, Entry};
 use bcm_fs::places::DriveKind;
 use gpui::{
     Action, AnyElement, App, Context, Div, Hsla, KeyBinding, KeyDownEvent, MouseButton,
-    MouseMoveEvent, NavigationDirection, Pixels, Role, SharedString, Stateful, Window, actions,
-    div, prelude::*, px, transparent_black, uniform_list,
+    MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, Role, SharedString, Stateful,
+    Window, actions, div, prelude::*, px, transparent_black, uniform_list,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
@@ -22,7 +22,7 @@ use gpui_component::tooltip::Tooltip;
 use crate::browser::{Browser, Overlay};
 use crate::format;
 use crate::group::{Row, Rows};
-use crate::tab::{LoadState, name_of};
+use crate::tab::{LoadState, Pick, name_of};
 
 /// Runs a command from the registry.
 #[derive(Clone, PartialEq, Action)]
@@ -79,7 +79,7 @@ pub fn bind_keys(settings: &Settings, cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-fn icon(glyph: &'static str) -> Div {
+pub fn icon(glyph: &'static str) -> Div {
     div().font_family(ICON_FONT).flex_none().child(glyph)
 }
 
@@ -99,12 +99,20 @@ fn command_icon(command: Command) -> Option<&'static str> {
         Command::ViewGrid => "\u{e80a}",
         Command::ViewList => "\u{ea37}",
         Command::About => "\u{e946}",
+        Command::Cut => "\u{e8c6}",
+        Command::Copy => "\u{e8c8}",
+        Command::Paste => "\u{e77f}",
+        Command::Rename => "\u{e8ac}",
+        Command::DeletePermanently => "\u{e74d}",
+        Command::SelectAll => "\u{e8b3}",
+        Command::NewFolder => "\u{e8f4}",
+        Command::NewFile => "\u{e8a5}",
         _ => return None,
     })
 }
 
 /// A flat button with hover color, label for screen readers, and tooltip.
-fn button(
+pub fn button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
     cx: &App,
@@ -235,15 +243,21 @@ impl Browser {
     fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         const PAGE: usize = 15;
         let modifiers = event.keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform {
+        if modifiers.alt || modifiers.platform {
             return;
         }
+        let pick = match (modifiers.control, modifiers.shift) {
+            (_, true) => Pick::Range,
+            (true, false) => Pick::Keep,
+            (false, false) => Pick::Only,
+        };
         let length = self.row_length(self.active_pane, window);
         let rows = Rows::new(&self.tab().shown, length);
         let (current, count) = (self.tab().selected, self.tab().shown.order.len());
         let at = current.unwrap_or(0);
         // The first arrow key selects the first item instead of skipping it.
         let forward = |step: usize| if current.is_some() { at + step } else { 0 };
+        let mut pick = pick;
         let target = match event.keystroke.key.as_str() {
             "down" | "up" => match current {
                 Some(at) => rows.neighbor(at, event.keystroke.key == "down"),
@@ -255,6 +269,12 @@ impl Browser {
             "pageup" => at.saturating_sub(PAGE * length),
             "home" => 0,
             "end" => count.saturating_sub(1),
+            "space" if modifiers.control => {
+                self.select(at, Pick::Toggle, cx);
+                cx.stop_propagation();
+                return;
+            }
+            _ if modifiers.control => return,
             "enter" => {
                 if let Some(selected) = current {
                     self.open_item(selected, window, cx);
@@ -268,12 +288,16 @@ impl Browser {
             _ => {
                 let typed = event.keystroke.key_char.as_deref().unwrap_or_default();
                 match self.find_typed(typed) {
-                    Some(position) => position,
+                    // Shift only makes the letter a capital.
+                    Some(position) => {
+                        pick = Pick::Only;
+                        position
+                    }
                     None => return,
                 }
             }
         };
-        self.select_and_show(target, cx);
+        self.select_and_show(target, pick, cx);
         cx.stop_propagation();
     }
 
@@ -904,7 +928,11 @@ impl Browser {
         } else {
             (DOCUMENT, muted)
         };
-        let selected = tab.selected == Some(position);
+        let selected = tab.marked.contains(&position);
+        // Shows where the keyboard is, if that is not obvious.
+        let current = tab.selected == Some(position);
+        let outlined = current && (!selected || tab.marked.len() > 1);
+        let ring = theme.ring;
         let item = div()
             .id(position)
             .role(Role::ListBoxOption)
@@ -912,26 +940,41 @@ impl Browser {
             .aria_selected(selected)
             .aria_position_in_set(position + 1)
             .aria_size_of_set(tab.shown.order.len())
-            .when(selected, |item| item.aria_active_descendant())
+            .when(current, |item| item.aria_active_descendant())
             .flex()
             .items_center()
             .px_1()
             .rounded(px(6.))
+            .border_1()
+            .border_color(if outlined { ring } else { transparent_black() })
             .when(entry.is_hidden(), |item| item.opacity(0.6))
             .when(selected, |item| item.bg(active))
             .when(!selected, |item| item.hover(move |style| style.bg(hover)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.activate_pane(pane, window, cx);
                     this.focus_list(window, cx);
-                    this.select(position, cx);
+                    let pick = if event.modifiers.shift {
+                        Pick::Range
+                    } else if event.modifiers.control {
+                        Pick::Toggle
+                    } else if this.tab().marked.contains(&position) {
+                        // The other selected items stay until the button is released.
+                        Pick::Keep
+                    } else {
+                        Pick::Only
+                    };
+                    this.select(position, pick, cx);
                 }),
             )
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    let modifiers = event.modifiers();
                     if event.click_count() == 2 {
                         this.open_item(position, window, cx);
+                    } else if !modifiers.shift && !modifiers.control {
+                        this.select(position, Pick::Only, cx);
                     }
                 }),
             );
@@ -993,7 +1036,15 @@ impl Browser {
             LoadState::Ready if count == 1 => "1 item".to_owned(),
             LoadState::Ready => format!("{count} items"),
         };
-        if let Some(entry) = tab.selected.and_then(|selected| tab.entry(selected)) {
+        if tab.marked.len() > 1 {
+            let bytes = tab.marked_entries().map(|entry| entry.size).sum();
+            let folders = tab.marked_entries().any(Entry::is_dir);
+            text += &format!("  |  {} selected", tab.marked.len());
+            // Folder sizes are not known, so a sum would be wrong.
+            if !folders {
+                text += &format!("  {}", format::bytes(bytes));
+            }
+        } else if let Some(entry) = tab.marked_entries().next() {
             text += &format!(
                 "  |  {}  {}",
                 entry.name.to_string_lossy(),
@@ -1027,6 +1078,8 @@ impl Browser {
         let content = match self.overlay {
             Overlay::None => return None,
             Overlay::Palette => self.render_palette(cx),
+            Overlay::Name => self.render_name(cx),
+            Overlay::Delete | Overlay::Question(_) | Overlay::Quit => self.render_dialog(cx)?,
             Overlay::About => div()
                 .p_6()
                 .flex()
@@ -1070,8 +1123,11 @@ impl Browser {
                         .id("dialog")
                         .role(Role::Dialog)
                         .aria_label(match self.overlay {
-                            Overlay::About => "About BCM Files",
-                            _ => "Command palette",
+                            Overlay::About => "About BCM Files".to_owned(),
+                            Overlay::Name => "Name".to_owned(),
+                            _ => self
+                                .dialog()
+                                .map_or("Command palette".to_owned(), |dialog| dialog.title),
                         })
                         .key_context("Palette")
                         .w(px(560.))
@@ -1162,6 +1218,19 @@ impl Browser {
     }
 }
 
+/// These act on the selected files, not on the text that is being typed.
+fn changes_files(command: Command) -> bool {
+    matches!(
+        command,
+        Command::Cut
+            | Command::Copy
+            | Command::Paste
+            | Command::Rename
+            | Command::DeletePermanently
+            | Command::SelectAll
+    )
+}
+
 fn heading(title: &'static str, cx: &App) -> AnyElement {
     div()
         .pt_2()
@@ -1210,17 +1279,28 @@ impl Render for Browser {
             .flex_col()
             .text_color(cx.theme().foreground)
             .when(!self.mica, |root| root.bg(cx.theme().secondary))
-            .on_action(cx.listener(|this, run: &Run, window, cx| this.run(run.0, window, cx)))
+            .on_action(cx.listener(|this, run: &Run, window, cx| {
+                // A dialog has to be closed first.
+                if this.overlay == Overlay::None
+                    && !(changes_files(run.0) && this.is_typing(window, cx))
+                {
+                    this.run(run.0, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
                 // An open dialog keeps the focus.
                 if this.overlay == Overlay::None {
                     window.focus_next(cx);
+                } else {
+                    this.focus_in_dialog(1, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &FocusPrevious, window, cx| {
                 if this.overlay == Overlay::None {
                     window.focus_prev(cx);
+                } else {
+                    this.focus_in_dialog(-1, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &PaletteUp, _, cx| this.move_palette(-1, cx)))
@@ -1274,6 +1354,7 @@ impl Render for Browser {
                             .children(panes),
                     ),
             )
+            .children(self.render_jobs(cx))
             .children(self.render_overlay(cx))
     }
 }

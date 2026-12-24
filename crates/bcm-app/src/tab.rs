@@ -3,6 +3,7 @@
 //! The state of one tab: where it is, where it was, and what is listed.
 
 use std::cell::Cell;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +26,19 @@ pub enum LoadState {
     Failed(String),
 }
 
+/// What happens to the selection when the keyboard or mouse goes to an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// Selects only this item.
+    Only,
+    /// Selects everything from the last picked item to this one.
+    Range,
+    /// Adds or removes this item.
+    Toggle,
+    /// Leaves the selection as it is.
+    Keep,
+}
+
 pub struct Tab {
     pub id: u64,
     pub path: PathBuf,
@@ -35,8 +49,12 @@ pub struct Tab {
     pub shown: Shown,
     /// The number of items side by side when last drawn.
     pub row_length: Cell<usize>,
-    /// Position in the shown items.
+    /// The item the keyboard is on, as a position in the shown items.
     pub selected: Option<usize>,
+    /// All selected items, as positions in the shown items.
+    pub marked: BTreeSet<usize>,
+    /// Where a range of selected items begins.
+    anchor: usize,
     pub filter: String,
     pub view: FolderView,
     pub state: LoadState,
@@ -61,6 +79,8 @@ impl Tab {
             shown: Shown::default(),
             row_length: Cell::new(1),
             selected: None,
+            marked: BTreeSet::new(),
+            anchor: 0,
             filter: String::new(),
             state: LoadState::Loading,
             generation: 0,
@@ -126,12 +146,59 @@ impl Tab {
         self.entries = Arc::default();
         self.shown = Shown::default();
         self.selected = None;
+        self.marked.clear();
         self.reselect = None;
         self.filter.clear();
     }
 
     pub fn entry(&self, position: usize) -> Option<&Entry> {
         self.entries.get(*self.shown.order.get(position)? as usize)
+    }
+
+    pub fn pick(&mut self, position: usize, pick: Pick) {
+        let Some(last) = self.shown.order.len().checked_sub(1) else {
+            return;
+        };
+        let position = position.min(last);
+        self.selected = Some(position);
+        match pick {
+            Pick::Only => self.marked = [position].into(),
+            Pick::Range => {
+                let anchor = self.anchor.min(last);
+                self.marked = (anchor.min(position)..=anchor.max(position)).collect();
+            }
+            Pick::Toggle => {
+                if !self.marked.remove(&position) {
+                    self.marked.insert(position);
+                }
+            }
+            Pick::Keep => {}
+        }
+        if matches!(pick, Pick::Only | Pick::Toggle) {
+            self.anchor = position;
+        }
+    }
+
+    pub fn pick_all(&mut self) {
+        self.marked = (0..self.shown.order.len()).collect();
+    }
+
+    pub fn invert(&mut self) {
+        self.marked = (0..self.shown.order.len())
+            .filter(|position| !self.marked.contains(position))
+            .collect();
+    }
+
+    pub fn marked_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.marked
+            .iter()
+            .filter_map(|&position| self.entry(position))
+    }
+
+    pub fn marked_paths(&self) -> Vec<PathBuf> {
+        self.marked_entries()
+            .map(|entry| self.path.join(&entry.name))
+            .collect()
     }
 
     /// Scrolls until the item is visible.
@@ -164,14 +231,38 @@ impl Tab {
         }
     }
 
-    /// Shows a new listing or order, and keeps the same item selected.
+    /// Shows a new listing or order, and keeps the same items selected.
     pub fn show(&mut self, entries: Arc<Vec<Entry>>, shown: Shown) {
-        let name = self.reselect.clone().or_else(|| self.selected_name());
+        let (current, marked) = match self.reselect.clone() {
+            Some(name) => (Some(name.clone()), HashSet::from([name])),
+            None => {
+                let marked = self.marked_entries().map(|entry| entry.name.clone());
+                (self.selected_name(), marked.collect())
+            }
+        };
         self.entries = entries;
         self.shown = shown;
-        self.selected = name.and_then(|name| {
-            (0..self.shown.order.len()).find(|&i| self.entry(i).is_some_and(|e| e.name == name))
-        });
+        self.selected = None;
+        self.marked.clear();
+        if current.is_none() && marked.is_empty() {
+            return;
+        }
+        for position in 0..self.shown.order.len() {
+            let Some(entry) = self.entry(position) else {
+                continue;
+            };
+            let (is_current, is_marked) = (
+                current.as_ref() == Some(&entry.name),
+                marked.contains(&entry.name),
+            );
+            if is_current {
+                self.selected = Some(position);
+                self.anchor = position;
+            }
+            if is_marked {
+                self.marked.insert(position);
+            }
+        }
     }
 }
 
@@ -238,14 +329,39 @@ mod tests {
     fn selection_follows_the_item_when_the_list_changes() {
         let mut tab = Tab::new(1, r"C:\".into(), &Settings::default());
         tab.show(Arc::new(vec![entry("a"), entry("b")]), order(&[0, 1]));
-        tab.selected = Some(1);
+        tab.pick(1, Pick::Only);
         tab.show(
             Arc::new(vec![entry("b"), entry("c"), entry("a")]),
             order(&[2, 0, 1]),
         );
         assert_eq!(tab.selected_name(), Some("b".into()));
+        assert_eq!(tab.marked_paths(), [Path::new(r"C:\b")]);
         tab.show(Arc::new(vec![entry("c")]), order(&[0]));
+        assert_eq!((tab.selected, tab.marked.len()), (None, 0));
+    }
+
+    #[test]
+    fn several_items_can_be_selected() {
+        let mut tab = Tab::new(1, r"C:\".into(), &Settings::default());
+        tab.pick(0, Pick::Only);
         assert_eq!(tab.selected, None);
+        let entries = ["a", "b", "c", "d"].map(entry).to_vec();
+        tab.show(Arc::new(entries), order(&[0, 1, 2, 3]));
+        let marked = |tab: &Tab| tab.marked.iter().copied().collect::<Vec<_>>();
+        tab.pick(2, Pick::Only);
+        tab.pick(0, Pick::Range);
+        assert_eq!(marked(&tab), [0, 1, 2]);
+        // The range still begins at the first item.
+        tab.pick(9, Pick::Range);
+        assert_eq!((marked(&tab), tab.selected), (vec![2, 3], Some(3)));
+        tab.pick(0, Pick::Toggle);
+        tab.pick(3, Pick::Toggle);
+        tab.pick(1, Pick::Keep);
+        assert_eq!((marked(&tab), tab.selected), (vec![0, 2], Some(1)));
+        tab.invert();
+        assert_eq!(marked(&tab), [1, 3]);
+        tab.pick_all();
+        assert_eq!(tab.marked_paths().len(), 4);
     }
 
     #[test]

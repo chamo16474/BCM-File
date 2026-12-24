@@ -18,6 +18,8 @@ use bcm_fs::listing::{Cancel, ListError, list};
 use bcm_fs::places::{self, CloudAccount, Drive};
 use bcm_fs::watch::Watcher;
 use bcm_fs::worker::Workers;
+use bcm_ops::journal::Recovered;
+use bcm_ops::{Kind, Operation, Queue};
 use gpui::{
     AppContext as _, AsyncApp, Context, Entity, FocusHandle, Pixels, ScrollHandle, ScrollStrategy,
     SharedString, Subscription, WeakEntity, Window, WindowBackgroundAppearance, px,
@@ -28,14 +30,15 @@ use gpui_component::{Theme, ThemeMode};
 use crate::appearance::{self, Conditions};
 use crate::group::{Order, Shown};
 use crate::launch;
-use crate::tab::{LoadState, Tab};
+use crate::operations::{Naming, Rate};
+use crate::tab::{LoadState, Pick, Tab};
 
 /// How often to look for changed Windows settings and drives.
 const POLL_WINDOWS: Duration = Duration::from_secs(2);
 
 /// After this time a silent location is shown as not responding.
 const SLOW: Duration = Duration::from_secs(5);
-const POLL_LOADING: Duration = Duration::from_millis(8);
+pub const POLL_LOADING: Duration = Duration::from_millis(8);
 const POLL_CHANGES: Duration = Duration::from_millis(500);
 /// Servers may not report changes, so network folders are also listed again regularly.
 const NETWORK_REFRESH: Duration = Duration::from_secs(30);
@@ -51,6 +54,13 @@ pub enum Overlay {
     None,
     Palette,
     About,
+    Name,
+    /// Asks before deleting permanently.
+    Delete,
+    /// A question of the job with this ID.
+    Question(u64),
+    /// Asks before stopping running operations.
+    Quit,
 }
 
 /// One visible line of the folder tree.
@@ -66,7 +76,7 @@ pub struct Browser {
     file: Arc<Mutex<SettingsFile>>,
     /// The newest settings. A save always writes these, so saves cannot go backwards.
     latest: Arc<Mutex<Settings>>,
-    workers: Arc<Workers>,
+    pub workers: Arc<Workers>,
     pub panes: Vec<Pane>,
     pub active_pane: usize,
     next_id: u64,
@@ -92,6 +102,24 @@ pub struct Browser {
     pub about_focus: FocusHandle,
     pub palette_input: Entity<InputState>,
     pub palette_scroll: ScrollHandle,
+    pub queue: Queue,
+    /// True while a task looks at the queue.
+    pub following: bool,
+    /// The window closes once all operations have stopped.
+    pub quitting: bool,
+    /// Finished jobs that were already dealt with.
+    pub reported: HashSet<u64>,
+    pub rates: HashMap<u64, Rate>,
+    /// Jobs that move cut files, with the number of the clipboard content.
+    pub cuts: HashMap<u64, u32>,
+    pub naming: Option<Naming>,
+    pub name_problem: Option<String>,
+    pub name_input: Entity<InputState>,
+    /// Waits for a confirmation.
+    pub pending: Option<Operation>,
+    /// The next answer counts for all later questions of the same operation.
+    pub for_all: bool,
+    pub dialog_focus: [FocusHandle; 5],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -103,7 +131,7 @@ struct Progress {
     done: Option<Result<(), String>>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every value here stays valid if a thread panics while holding the lock.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -114,6 +142,7 @@ impl Browser {
         file: SettingsFile,
         folder: Option<PathBuf>,
         problem: Option<String>,
+        journals: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -124,10 +153,12 @@ impl Browser {
         let filter_input = input("Filter this folder");
         let sidebar_input = input("Filter places");
         let palette_input = input("Type a command");
+        let name_input = input("Name");
         let subscriptions = vec![
             cx.subscribe_in(&path_input, window, Self::on_path_input),
             cx.subscribe_in(&filter_input, window, Self::on_filter_input),
             cx.subscribe_in(&palette_input, window, Self::on_palette_input),
+            cx.subscribe_in(&name_input, window, Self::on_name_input),
             cx.subscribe_in(&sidebar_input, window, |_, _, _: &InputEvent, _, cx| {
                 cx.notify();
             }),
@@ -164,6 +195,18 @@ impl Browser {
             about_focus: cx.focus_handle().tab_stop(true),
             palette_input,
             palette_scroll: ScrollHandle::new(),
+            queue: Queue::new(journals.clone()),
+            following: false,
+            quitting: false,
+            reported: HashSet::new(),
+            rates: HashMap::new(),
+            cuts: HashMap::new(),
+            naming: None,
+            name_problem: None,
+            name_input,
+            pending: None,
+            for_all: false,
+            dialog_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             _subscriptions: subscriptions,
         };
         this.restore_session(folder, cx);
@@ -171,6 +214,12 @@ impl Browser {
         this.find_places(cx);
         this.follow_windows(window, cx);
         this.focus_list(window, cx);
+        this.clean_up_after_crash(journals, cx);
+        let browser = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let closes = browser.update(cx, |this, cx| this.quit(window, cx));
+            closes.unwrap_or(true)
+        });
         this
     }
 
@@ -220,7 +269,7 @@ impl Browser {
         &pane.tabs[pane.active]
     }
 
-    fn tab_mut(&mut self) -> &mut Tab {
+    pub fn tab_mut(&mut self) -> &mut Tab {
         let pane = &mut self.panes[self.active_pane];
         &mut pane.tabs[pane.active]
     }
@@ -234,6 +283,28 @@ impl Browser {
 
     pub fn focus_list(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.panes[self.active_pane].focus.focus(window, cx);
+    }
+
+    /// Removes unfinished copies and puts replaced files back, if the last run was ended.
+    fn clean_up_after_crash(&self, journals: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let work = async move { bcm_ops::journal::recover(&journals) };
+            let result = cx.background_executor().spawn(work).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(done) if done == Default::default() => return,
+                    Ok(done) => {
+                        tracing::warn!("cleaned up after an interrupted operation: {done:?}");
+                        this.message = Some(describe(&done).into());
+                    }
+                    Err(error) => {
+                        this.message = Some(format!("Clean-up failed: {error}").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ---- Loading ----
@@ -604,7 +675,9 @@ impl Browser {
     ) {
         if self.panes[pane].tabs.len() == 1 {
             if self.panes.len() == 1 {
-                window.remove_window();
+                if self.quit(window, cx) {
+                    window.remove_window();
+                }
                 return;
             }
             self.panes.remove(pane);
@@ -655,17 +728,13 @@ impl Browser {
         }
     }
 
-    pub fn select(&mut self, position: usize, cx: &mut Context<Self>) {
-        let tab = self.tab_mut();
-        if tab.shown.order.is_empty() {
-            return;
-        }
-        tab.selected = Some(position.min(tab.shown.order.len() - 1));
+    pub fn select(&mut self, position: usize, pick: Pick, cx: &mut Context<Self>) {
+        self.tab_mut().pick(position, pick);
         cx.notify();
     }
 
-    pub fn select_and_show(&mut self, position: usize, cx: &mut Context<Self>) {
-        self.select(position, cx);
+    pub fn select_and_show(&mut self, position: usize, pick: Pick, cx: &mut Context<Self>) {
+        self.select(position, pick, cx);
         let tab = self.tab();
         if let Some(selected) = tab.selected {
             tab.reveal(selected);
@@ -744,7 +813,7 @@ impl Browser {
                 }
             }
             InputEvent::PressEnter { .. } => {
-                self.select(0, cx);
+                self.select(0, Pick::Only, cx);
                 self.focus_list(window, cx);
             }
             _ => {}
@@ -802,8 +871,14 @@ impl Browser {
 
     /// Closes whatever is open on top: overlay, path editor, then filter.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.overlay, Overlay::Question(_)) {
+            // Only an answer lets the operation continue.
+            return;
+        }
         if self.overlay != Overlay::None {
             self.overlay = Overlay::None;
+            self.naming = None;
+            self.pending = None;
         } else if self.editing_path {
             self.editing_path = false;
         } else {
@@ -1058,6 +1133,30 @@ impl Browser {
             Command::ThemeLight => self.set_theme(ThemeChoice::Light, window, cx),
             Command::ThemeDark => self.set_theme(ThemeChoice::Dark, window, cx),
             Command::ThemeSystem => self.set_theme(ThemeChoice::System, window, cx),
+            Command::Cut => self.put_on_clipboard(true, cx),
+            Command::Copy => self.put_on_clipboard(false, cx),
+            Command::Paste => self.paste(window, cx),
+            Command::CopyToOtherPane => self.transfer_to_other_pane(Kind::Copy, window, cx),
+            Command::MoveToOtherPane => self.transfer_to_other_pane(Kind::Move, window, cx),
+            Command::Rename => {
+                let tab = self.tab();
+                let entry = tab.selected.and_then(|selected| tab.entry(selected));
+                match entry.map(|entry| tab.path.join(&entry.name)) {
+                    Some(path) => self.ask_name(Naming::Item(path), window, cx),
+                    None => self.message = Some("Select something first.".into()),
+                }
+            }
+            Command::NewFolder => {
+                let folder = self.tab().path.clone();
+                self.ask_name(Naming::Folder(folder), window, cx);
+            }
+            Command::NewFile => {
+                let folder = self.tab().path.clone();
+                self.ask_name(Naming::File(folder), window, cx);
+            }
+            Command::DeletePermanently => self.ask_to_delete(window, cx),
+            Command::SelectAll => self.tab_mut().pick_all(),
+            Command::InvertSelection => self.tab_mut().invert(),
             Command::ToggleFavorite => {
                 let path = self.tab().path.clone();
                 let before = self.settings.favorites.len();
@@ -1082,6 +1181,27 @@ impl Browser {
         self.apply_theme(window, cx);
         self.save(cx);
     }
+}
+
+fn describe(done: &Recovered) -> String {
+    let mut text = "An operation was interrupted last time.".to_owned();
+    if done.removed > 0 {
+        text += &format!(" Unfinished copies removed: {}.", done.removed);
+    }
+    for (what, paths) in [
+        ("Put back", &done.restored),
+        ("Old versions kept", &done.kept),
+        ("Not cleaned up yet", &done.failed),
+    ] {
+        if let Some(first) = paths.first() {
+            let more = match paths.len() {
+                1 => String::new(),
+                count => format!(" and {} more", count - 1),
+            };
+            text += &format!(" {what}: {}{more}.", first.display());
+        }
+    }
+    text
 }
 
 /// Commands whose title contains every typed word, in any order.
