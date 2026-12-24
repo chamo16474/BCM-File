@@ -21,6 +21,7 @@ use gpui_component::ActiveTheme;
 
 use crate::browser::{Browser, Overlay, lock};
 use crate::history;
+use crate::media::Media;
 use crate::ui::{command_icon, icon};
 use crate::vault::is_locked;
 
@@ -55,6 +56,8 @@ const ITEM: &[&[Command]] = &[
         Command::CompareFolders,
         Command::MeasureSpace,
         Command::Checksums,
+        Command::EditDetails,
+        Command::ShowHiddenData,
     ],
     &[
         Command::Lock,
@@ -253,6 +256,8 @@ impl Browser {
             Command::CompareFolders => folders && paths.len() == 2,
             Command::CompareFiles => !folders && paths.len() == 2,
             Command::Checksums => !folders,
+            Command::EditDetails => paths.iter().all(|path| Media::of(path).is_some()),
+            Command::ShowHiddenData => paths.len() == 1,
             Command::Lock => paths.len() == 1 && !is_locked(&paths[0]),
             Command::Unlock | Command::ChangeLockPassword => {
                 paths.len() == 1 && is_locked(&paths[0])

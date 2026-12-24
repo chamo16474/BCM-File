@@ -28,6 +28,7 @@ use crate::drag::Dragged;
 use crate::format;
 use crate::group::{Row, Rows};
 use crate::marks::{dot, signs};
+use crate::repository::letter_color;
 use crate::tab::{LoadState, Pick, name_of};
 
 /// Runs a command from the registry.
@@ -151,6 +152,8 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::CopyPath => "\u{e71b}",
         Command::ExtractHere | Command::ExtractToOtherPane => "\u{e8b5}",
         Command::Compress => "\u{f012}",
+        Command::EditDetails => "\u{e946}",
+        Command::ShowHiddenData => "\u{e8d7}",
         Command::EditMarks | Command::ShowMarked => "\u{e8ec}",
         Command::Lock | Command::ChangeLockPassword => "\u{e72e}",
         Command::Unlock => "\u{e785}",
@@ -1177,7 +1180,16 @@ impl Browser {
                 .items_center()
                 .gap_2()
                 .child(label);
+            let letter = self.git_letter(&tab.path, &entry.name.to_string_lossy());
             row.children(mark.map(|mark| signs(mark, cx)))
+                .children(letter.map(|letter| {
+                    div()
+                        .flex_none()
+                        .w(px(14.))
+                        .text_sm()
+                        .text_color(letter_color(letter, cx))
+                        .child(letter.to_string())
+                }))
         };
         match tab.view.mode {
             ViewMode::Grid => item
@@ -1291,6 +1303,7 @@ impl Browser {
             .text_xs()
             .text_color(cx.theme().muted_foreground)
             .child(div().flex_none().child(text))
+            .children(self.render_branch(&tab.path, cx))
             .children(message.map(|message| {
                 div()
                     .id("message")

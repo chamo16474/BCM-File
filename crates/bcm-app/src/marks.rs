@@ -310,15 +310,26 @@ impl Browser {
         }
     }
 
-    /// Names of locked and shredded items must not stay behind in our own file.
-    pub fn forget_marks(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+    /// Names of locked and shredded items must not stay behind in our own files.
+    pub fn forget_places(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         let mut changed = false;
         for path in paths {
             changed |= self.marks.forget(path);
+            let settings = &mut self.settings;
+            settings.recent.retain(|recent| !recent.starts_with(path));
+            settings
+                .favorites
+                .retain(|favorite| !favorite.starts_with(path));
+            settings
+                .git_folders
+                .retain(|folder| !folder.starts_with(path));
+            let stays = |folder: &String| !Path::new(folder).starts_with(path);
+            settings.folder_views.retain(|folder, _| stays(folder));
         }
         if changed {
             self.save_marks(cx);
         }
+        self.save(cx);
     }
 
     pub fn show_marked(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -7,6 +7,12 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+- **04:48, rest of phase 4:** details of photos (EXIF, including removing the location) and music (ID3 and
+  others), extra data streams and permissions, and Git: letters in the list, branch in the status bar, choosing files
+  and committing (Ctrl+Shift+G). Git runs only in repositories that you have said you trust, because the settings
+  of a repository can start programs.
+- **Limits:** WebP photos are left out, because the library damages them. The check before replacing caught that.
+  Permissions are shown here and changed in the Windows dialog.
 - **04:14, tags, colors, ratings and comments** (Ctrl+Shift+M). They show in the list, move with files that
   are moved or renamed here, and are found again by file number when another program moved the file. They are kept in
   our own file, so no file of yours is changed. "Show marked items" lists them by tag.

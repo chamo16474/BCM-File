@@ -9,6 +9,7 @@ pub mod control;
 pub mod diff;
 pub mod duplicates;
 pub mod engine;
+pub mod git;
 pub mod hash;
 pub mod items;
 pub mod journal;

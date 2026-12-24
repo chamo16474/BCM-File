@@ -63,6 +63,8 @@ pub fn open_with<'a>(
     let root = PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));
     fs::create_dir_all(root.join("to")).unwrap();
     fs::create_dir_all(root.join("from")).unwrap();
+    // The temporary folder can be inside a real repository, which tests must never reach.
+    fs::create_dir_all(root.join(".git")).unwrap();
     for name in files {
         let path = root.join("from").join(name);
         if name.ends_with('/') {
@@ -963,4 +965,88 @@ fn a_search_before_the_index_is_ready_is_repeated(cx: &mut TestAppContext) {
     window.wait("the late answer", |browser| {
         browser.finder.results.len() == 1
     });
+}
+
+fn say_yes(window: &mut Fixture) {
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| browser.reply(Reply::Yes, window, cx));
+    });
+}
+
+#[gpui::test]
+fn git_runs_only_after_a_question_and_commits(cx: &mut TestAppContext) {
+    if !bcm_ops::git::is_installed() {
+        eprintln!("Git is not installed, so nothing was tested");
+        return;
+    }
+    let mut window = open(cx, &["code/a.txt", "code/b.txt"]);
+    let root = window.root.join("from/code");
+    assert!(window.read(|browser| browser.git.is_empty()));
+    for line in [
+        "init --quiet --initial-branch=work",
+        "config user.name Test",
+        "config user.email test@example.invalid",
+        "config commit.gpgsign false",
+    ] {
+        let mut git = std::process::Command::new("git");
+        let done = git.args(line.split(' ')).current_dir(&root).status();
+        assert!(done.unwrap().success());
+    }
+    window.wait("the drives", |browser| !browser.drives.is_empty());
+    window.go(root.clone());
+    window.wait("the branch", |browser| browser.git.contains_key(&root));
+    assert_eq!(
+        window.read(|browser| browser.git_letter(&root, "a.txt")),
+        None
+    );
+    window.run(Command::ShowChanges);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Confirm);
+    say_yes(&mut window);
+    window.wait_for_page();
+    window.wait("the letters", |browser| {
+        browser.git_letter(&root, "A.txt") == Some('?')
+    });
+    window.click("change-0");
+    window.wait_for_tasks();
+    window.click("button-Commit 1 item...");
+    window.fill(&["Adds a"]);
+    window.wait("one letter less", |browser| {
+        browser.git_letter(&root, "a.txt").is_none()
+            && browser.git_letter(&root, "b.txt") == Some('?')
+    });
+}
+
+#[gpui::test]
+fn hidden_data_is_shown_and_removed(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["loaded.txt"]);
+    let file = window.root.join("from/loaded.txt");
+    let stream = window.root.join("from/loaded.txt:Zone.Identifier");
+    fs::write(&stream, "[ZoneTransfer]").unwrap();
+    window.select("loaded.txt");
+    window.run(Command::ShowHiddenData);
+    window.wait_for_page();
+    window.click("button-Remove Zone.Identifier");
+    say_yes(&mut window);
+    window.wait_for_page();
+    assert!(!stream.exists() && file.exists());
+    assert!(window.debug_bounds("rule-0").is_some());
+}
+
+#[gpui::test]
+fn photo_details_are_edited(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["sun.jpg"]);
+    let file = window.root.join("from/sun.jpg");
+    image::RgbImage::new(8, 8).save(&file).unwrap();
+    window.select("sun.jpg");
+    window.run(Command::EditDetails);
+    window.wait("the form", |browser| browser.overlay == Overlay::Form);
+    window.fill(&["Sunset", "", "", "yesterday"]);
+    assert!(window.wait_for_tasks().contains("another form"));
+    window.run(Command::EditDetails);
+    window.wait("the form", |browser| browser.overlay == Overlay::Form);
+    window.fill(&["Sunset", "", "", "2026-12-25 18:30:00"]);
+    assert_eq!(window.wait_for_tasks(), "Changed 1 item.");
+    let media = crate::media::Media::Photo;
+    assert_eq!(crate::media::read(&file, media).unwrap().0[0], "Sunset");
 }

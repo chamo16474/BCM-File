@@ -20,10 +20,12 @@ use gpui_component::ActiveTheme;
 use gpui_component::scroll::ScrollableElement;
 
 use crate::browser::{Browser, Overlay};
+use crate::details::Hidden;
 use crate::form::Tone;
 use crate::format;
 use crate::marks::Marked;
 use crate::operations::items_text;
+use crate::repository::Changes;
 use crate::tab::name_of;
 use crate::ui::{button, icon};
 use crate::vault::Recovery;
@@ -39,6 +41,10 @@ pub enum Page {
     Diff(Diff),
     Space(Space),
     Marked(Marked),
+    /// Changed files of a Git repository.
+    Changes(Changes),
+    /// Extra streams and permissions.
+    Hidden(Hidden),
     /// The recovery key after locking.
     Recovery(Box<Recovery>),
 }
@@ -275,6 +281,8 @@ impl Browser {
             Some(Page::Diff(_)) => "Compare files".into(),
             Some(Page::Space(page)) => format!("Space used by {}", name_of(&page.sizes.root)),
             Some(Page::Marked(_)) => "Marked items".into(),
+            Some(Page::Changes(_)) => "Git".into(),
+            Some(Page::Hidden(page)) => Self::hidden_title(page),
             Some(Page::Recovery(_)) => "Locked".into(),
             None => String::new(),
         }
@@ -289,6 +297,8 @@ impl Browser {
             Page::Diff(page) => self.render_diff(page, cx),
             Page::Space(page) => self.render_space(page, cx),
             Page::Marked(page) => self.render_marked(page, cx),
+            Page::Changes(page) => self.render_changes(page, cx),
+            Page::Hidden(page) => self.render_hidden(page, cx),
             Page::Recovery(page) => self.render_recovery(page, cx),
         };
         let head = div()

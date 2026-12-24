@@ -98,6 +98,9 @@ commands! {
     CompareFolders, "tools.compare-folders", "Compare and synchronize folders...", [];
     CompareFiles, "tools.compare-files", "Compare two files", [];
     ConvertImages, "tools.images", "Convert, resize or rotate pictures...", [];
+    EditDetails, "tools.details", "Details of photos and music...", [];
+    ShowHiddenData, "tools.hidden", "Hidden data and permissions", [];
+    ShowChanges, "git.changes", "Git: changes and commits", ["ctrl-shift-g"];
     EditMarks, "marks.edit", "Tags, color, rating and comment...", ["ctrl-shift-m"];
     ShowMarked, "marks.show", "Show marked items", [];
     Lock, "security.lock", "Lock with a password (beta)...", [];
@@ -144,6 +147,8 @@ impl Command {
             Self::Compress => "Compress",
             Self::Lock => "Lock",
             Self::EditMarks => "Tags",
+            Self::EditDetails => "Details",
+            Self::ShowChanges => "Git",
             Self::ShowMarked => "Marked",
             Self::Shred => "Shred",
             Self::FindDuplicates => "Duplicates",

@@ -196,6 +196,8 @@ pub struct Settings {
     pub buttons: Vec<CustomButton>,
     pub favorites: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
+    /// Repositories in which Git may run.
+    pub git_folders: Vec<PathBuf>,
     /// Command ID to key list. Replaces the default keys of that command.
     pub shortcuts: BTreeMap<String, Vec<String>>,
     pub default_view: FolderView,
@@ -252,6 +254,7 @@ impl Default for Settings {
             buttons: Vec::new(),
             favorites: Vec::new(),
             recent: Vec::new(),
+            git_folders: Vec::new(),
             shortcuts: BTreeMap::new(),
             default_view: FolderView::default(),
             folder_views: BTreeMap::new(),

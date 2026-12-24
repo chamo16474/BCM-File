@@ -78,7 +78,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P3 Win+E and default file manager option
 
-\- \[ ] P4 NTFS permissions and alternate data streams
+\- \[x] P4 NTFS permissions and alternate data streams
 
 
 
@@ -130,7 +130,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P3 Images, video, audio, PDF, Office, code, Markdown, fonts
 
-\- \[ ] P4 Edit EXIF and ID3 data
+\- \[x] P4 Edit EXIF and ID3 data
 
 \- \[x] P4 Tags, color labels, ratings and comments
 
@@ -208,7 +208,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P3 Command line options
 
-\- \[ ] P4 Git status and basic actions
+\- \[x] P4 Git status and basic actions
 
 \- \[ ] P5 WSL locations
 

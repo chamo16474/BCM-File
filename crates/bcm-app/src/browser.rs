@@ -42,6 +42,7 @@ use crate::launch;
 use crate::operations::{Confirmation, Naming, Rate};
 use crate::pages::Page;
 use crate::preview::{Preview, Thumbnails};
+use crate::repository::Repository;
 use crate::search::Finder;
 use crate::settings_page::SettingsPage;
 use crate::tab::{LoadState, Pick, Tab};
@@ -175,6 +176,8 @@ pub struct Browser {
     pub form: Option<Form>,
     pub tasks: Vec<Task>,
     pub marks: Marks,
+    /// By the folder that is shown.
+    pub git: HashMap<PathBuf, Repository>,
     pub latest_marks: Arc<Mutex<Marks>>,
     /// The file is damaged, so it is not replaced.
     pub marks_protected: bool,
@@ -300,6 +303,7 @@ impl Browser {
             form: None,
             tasks: Vec::new(),
             marks: Marks::default(),
+            git: HashMap::new(),
             latest_marks: Arc::default(),
             marks_protected: false,
             results: None,
@@ -592,6 +596,8 @@ impl Browser {
                         if let Some(selected) = tab.selected {
                             tab.reveal(selected);
                         }
+                        let folder = tab.path.clone();
+                        this.look_at_git(folder, cx);
                         // The sort order or filter may have changed during the listing.
                         if changed {
                             this.rearrange(id, cx);
@@ -1438,6 +1444,9 @@ impl Browser {
             },
             Command::Compress => self.ask_to_compress(window, cx),
             Command::TestArchive => self.test_archives(window, cx),
+            Command::ShowChanges => self.show_changes(window, cx),
+            Command::ShowHiddenData => self.show_hidden_data(window, cx),
+            Command::EditDetails => self.ask_details(window, cx),
             Command::EditMarks => self.ask_marks(window, cx),
             Command::ShowMarked => self.show_marked(window, cx),
             Command::Lock => self.ask_lock(window, cx),
@@ -1540,6 +1549,9 @@ fn works_in_archives(command: Command) -> bool {
             | Command::KeepOnDevice
             | Command::FreeUpSpace
             | Command::EditMarks
+            | Command::ShowChanges
+            | Command::ShowHiddenData
+            | Command::EditDetails
             | Command::Lock
             | Command::Unlock
             | Command::ChangeLockPassword

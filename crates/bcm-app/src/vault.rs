@@ -286,7 +286,7 @@ impl Browser {
             move |control| bcm_vault::remove(&page.originals, page.overwrite, control),
             move |this, done, window, cx| {
                 this.refresh(&[folder], cx);
-                this.forget_marks(&[source], cx);
+                this.forget_places(&[source], cx);
                 this.show_shredded(done, window, cx);
             },
         );
@@ -499,7 +499,7 @@ impl Browser {
                             move |control| bcm_vault::shred(&targets, control),
                             move |this, done, window, cx| {
                                 this.refresh(&folders, cx);
-                                this.forget_marks(&shredded, cx);
+                                this.forget_places(&shredded, cx);
                                 this.show_shredded(done, window, cx);
                             },
                         );
