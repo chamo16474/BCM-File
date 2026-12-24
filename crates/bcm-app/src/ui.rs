@@ -103,7 +103,9 @@ fn command_icon(command: Command) -> Option<&'static str> {
         Command::Copy => "\u{e8c8}",
         Command::Paste => "\u{e77f}",
         Command::Rename => "\u{e8ac}",
-        Command::DeletePermanently => "\u{e74d}",
+        Command::Undo => "\u{e7a7}",
+        Command::Redo => "\u{e7a6}",
+        Command::Delete => "\u{e74d}",
         Command::SelectAll => "\u{e8b3}",
         Command::NewFolder => "\u{e8f4}",
         Command::NewFile => "\u{e8a5}",
@@ -1226,6 +1228,9 @@ fn changes_files(command: Command) -> bool {
             | Command::Copy
             | Command::Paste
             | Command::Rename
+            | Command::Undo
+            | Command::Redo
+            | Command::Delete
             | Command::DeletePermanently
             | Command::SelectAll
     )

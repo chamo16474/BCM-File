@@ -29,6 +29,7 @@ use gpui_component::{Theme, ThemeMode};
 
 use crate::appearance::{self, Conditions};
 use crate::group::{Order, Shown};
+use crate::history::{self, History, Shell};
 use crate::launch;
 use crate::operations::{Naming, Rate};
 use crate::tab::{LoadState, Pick, Tab};
@@ -103,6 +104,10 @@ pub struct Browser {
     pub palette_input: Entity<InputState>,
     pub palette_scroll: ScrollHandle,
     pub queue: Queue,
+    pub shell: Shell,
+    pub history: History,
+    /// The items to be deleted cannot go to the Recycle Bin.
+    pub no_bin: bool,
     /// True while a task looks at the queue.
     pub following: bool,
     /// The window closes once all operations have stopped.
@@ -196,6 +201,9 @@ impl Browser {
             palette_input,
             palette_scroll: ScrollHandle::new(),
             queue: Queue::new(journals.clone()),
+            shell: Arc::new(Mutex::new(history::shell_client())),
+            history: History::default(),
+            no_bin: false,
             following: false,
             quitting: false,
             reported: HashSet::new(),
@@ -1154,6 +1162,9 @@ impl Browser {
                 let folder = self.tab().path.clone();
                 self.ask_name(Naming::File(folder), window, cx);
             }
+            Command::Undo => self.undo(false, window, cx),
+            Command::Redo => self.undo(true, window, cx),
+            Command::Delete => self.recycle_selection(window, cx),
             Command::DeletePermanently => self.ask_to_delete(window, cx),
             Command::SelectAll => self.tab_mut().pick_all(),
             Command::InvertSelection => self.tab_mut().invert(),

@@ -7,6 +7,7 @@ pub mod engine;
 pub mod items;
 pub mod journal;
 pub mod queue;
+mod undo;
 mod win;
 
 pub use control::Control;

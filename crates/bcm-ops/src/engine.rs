@@ -23,14 +23,38 @@ pub enum Kind {
     Move,
     /// Not undoable. The Recycle Bin is not part of this crate.
     DeletePermanently,
+    /// Takes back the changes in `Operation::undo`.
+    Undo,
 }
 
 #[derive(Clone, Debug)]
 pub struct Operation {
     pub kind: Kind,
     pub sources: Vec<PathBuf>,
-    /// The folder that receives the items. Ignored when deleting.
+    /// The folder that receives the items. Not used when deleting or undoing.
     pub destination: PathBuf,
+    /// Only for `Kind::Undo`.
+    pub undo: Vec<Change>,
+}
+
+impl Operation {
+    pub fn new(kind: Kind, sources: Vec<PathBuf>, destination: PathBuf) -> Self {
+        Self {
+            kind,
+            sources,
+            destination,
+            undo: Vec::new(),
+        }
+    }
+
+    pub fn undoing(changes: Vec<Change>) -> Self {
+        Self {
+            kind: Kind::Undo,
+            sources: Vec::new(),
+            destination: PathBuf::new(),
+            undo: changes,
+        }
+    }
 }
 
 /// Helps to choose between two files.
@@ -74,8 +98,30 @@ pub enum Choice {
 pub enum Change {
     Created(PathBuf),
     CreatedFolder(PathBuf),
-    Moved { from: PathBuf, to: PathBuf },
+    Moved {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    /// The empty source folder after a move, and the folder that has its content now.
+    RemovedFolder {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    /// An older file at this path was deleted to make room.
+    Replaced(PathBuf),
     Deleted(PathBuf),
+}
+
+impl Change {
+    pub fn paths(&self) -> Vec<&Path> {
+        match self {
+            Self::Created(path)
+            | Self::CreatedFolder(path)
+            | Self::Replaced(path)
+            | Self::Deleted(path) => vec![path],
+            Self::Moved { from, to } | Self::RemovedFolder { from, to } => vec![from, to],
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +138,8 @@ pub struct Report {
     pub failed: Vec<Problem>,
     /// Items that are complete, except for the detail described.
     pub warnings: Vec<Problem>,
+    /// After an undo: new files that should go to the Recycle Bin.
+    pub unwanted: Vec<PathBuf>,
     pub cancelled: bool,
 }
 
@@ -115,7 +163,7 @@ pub struct Options<'a> {
     pub on_step: Option<&'a dyn Fn(Step)>,
 }
 
-enum Failure {
+pub(crate) enum Failure {
     /// Stops the whole operation.
     Cancelled,
     /// Stops this item only.
@@ -144,13 +192,13 @@ impl From<ListError> for Failure {
     }
 }
 
-type Outcome<T> = Result<T, Failure>;
+pub(crate) type Outcome<T> = Result<T, Failure>;
 
 fn is(error: &windows::core::Error, code: WIN32_ERROR) -> bool {
     error.code() == code.to_hresult()
 }
 
-fn is_taken(error: &windows::core::Error) -> bool {
+pub(crate) fn is_taken(error: &windows::core::Error) -> bool {
     is(error, ERROR_ALREADY_EXISTS) || is(error, ERROR_FILE_EXISTS)
 }
 
@@ -158,13 +206,13 @@ fn fail<T>(message: &str) -> Outcome<T> {
     Err(Failure::Item(message.to_owned()))
 }
 
-struct Run<'a> {
+pub(crate) struct Run<'a> {
     kind: Kind,
     journal: Journal,
     control: &'a Control,
     ask: &'a mut dyn FnMut(&Conflict) -> Choice,
     options: &'a Options<'a>,
-    report: Report,
+    pub(crate) report: Report,
     /// A temporary file or an old version could not be removed or put back.
     left_behind: bool,
 }
@@ -179,7 +227,11 @@ pub fn run(
     options: &Options,
 ) -> io::Result<Report> {
     let mut run = Run {
-        kind: operation.kind,
+        // Undoing a move is a move.
+        kind: match operation.kind {
+            Kind::Undo => Kind::Move,
+            kind => kind,
+        },
         journal: Journal::create(journals)?,
         control,
         ask,
@@ -187,6 +239,9 @@ pub fn run(
         report: Report::default(),
         left_behind: false,
     };
+    if operation.kind == Kind::Undo {
+        run.undo(&operation.undo);
+    }
     for source in &operation.sources {
         let result = match source.file_name() {
             // A drive or share is never copied, moved or deleted as a whole.
@@ -214,7 +269,7 @@ impl Run<'_> {
     }
 
     /// Records a failed item. `Err` means that the whole operation stops.
-    fn note(&mut self, path: &Path, result: Outcome<()>) -> Result<(), ()> {
+    pub(crate) fn note(&mut self, path: &Path, result: Outcome<()>) -> Result<(), ()> {
         match result {
             Ok(()) => Ok(()),
             Err(Failure::Cancelled) => Err(()),
@@ -252,7 +307,7 @@ impl Run<'_> {
         self.transfer(source, &folder.join(name))
     }
 
-    fn transfer(&mut self, source: &Path, target: &Path) -> Outcome<()> {
+    pub(crate) fn transfer(&mut self, source: &Path, target: &Path) -> Outcome<()> {
         self.check_cancelled()?;
         let item = Item::look(source)?;
         if self.kind == Kind::Move
@@ -353,6 +408,10 @@ impl Run<'_> {
             let left = Item::open(source).and_then(Item::delete);
             if left.is_ok() {
                 self.step(Step::SourceDeleted);
+                self.report.changes.push(Change::RemovedFolder {
+                    from: source.to_owned(),
+                    to: target,
+                });
             } else if self.report.failed.is_empty() && self.report.skipped.is_empty() {
                 self.warn(
                     source,
@@ -406,6 +465,9 @@ impl Run<'_> {
             return placed.map(drop);
         }
         self.step(Step::Placed);
+        if replace == Some(true) {
+            self.report.changes.push(Change::Replaced(target.clone()));
+        }
         if self.kind == Kind::Copy {
             self.report.changes.push(Change::Created(target));
             return Ok(());
@@ -571,7 +633,7 @@ impl Run<'_> {
         }
     }
 
-    fn warn(&mut self, path: &Path, message: String) {
+    pub(crate) fn warn(&mut self, path: &Path, message: String) {
         self.report.warnings.push(Problem {
             path: path.to_owned(),
             message,

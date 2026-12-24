@@ -9,6 +9,7 @@ mod clipboard;
 mod dialogs;
 mod format;
 mod group;
+mod history;
 mod launch;
 mod operations;
 mod tab;

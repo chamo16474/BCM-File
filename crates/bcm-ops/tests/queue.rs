@@ -11,11 +11,8 @@ use bcm_ops::{Choice, Job, Kind, Operation, Phase, Queue};
 
 fn copy(folder: &Path, names: &[&str]) -> Operation {
     assert!(folder.starts_with(std::env::temp_dir()));
-    Operation {
-        kind: Kind::Copy,
-        sources: names.iter().map(|name| folder.join(name)).collect(),
-        destination: folder.join("to"),
-    }
+    let sources = names.iter().map(|name| folder.join(name)).collect();
+    Operation::new(Kind::Copy, sources, folder.join("to"))
 }
 
 fn wait(job: &Arc<Job>, wanted: impl Fn(&Phase) -> bool) -> Phase {
@@ -62,7 +59,7 @@ fn questions_wait_for_an_answer_that_can_cover_the_rest() {
     let Phase::Done(report) = wait(&job, Phase::is_over) else {
         panic!("failed");
     };
-    assert_eq!((report.skipped.len(), report.changes.len()), (1, 2));
+    assert_eq!((report.skipped.len(), report.changes.len()), (1, 4));
     assert_eq!([read("a"), read("b"), read("c")], ["old", "new", "new"]);
 
     assert!(!queue.is_busy());

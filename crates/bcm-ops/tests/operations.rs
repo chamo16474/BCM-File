@@ -72,11 +72,7 @@ impl Sandbox {
         ask: &mut dyn FnMut(&Conflict) -> Choice,
         options: &Options,
     ) -> Report {
-        let operation = Operation {
-            kind,
-            sources: vec![self.path(source)],
-            destination: self.path("to"),
-        };
+        let operation = Operation::new(kind, vec![self.path(source)], self.path("to"));
         run(&operation, &self.path("journal"), control, ask, options).unwrap()
     }
 
@@ -407,11 +403,8 @@ fn cancelling_leaves_no_partial_file() {
 #[test]
 fn drives_are_refused_and_changes_are_reported() {
     let sandbox = Sandbox::new();
-    let operation = Operation {
-        kind: Kind::Copy,
-        sources: vec![r"C:\".into(), sandbox.write("from/x.txt", "x")],
-        destination: sandbox.path("to"),
-    };
+    let sources = vec![r"C:\".into(), sandbox.write("from/x.txt", "x")];
+    let operation = Operation::new(Kind::Copy, sources, sandbox.path("to"));
     let mut ask = |_: &Conflict| Choice::Cancel;
     let report = run(
         &operation,
@@ -423,6 +416,106 @@ fn drives_are_refused_and_changes_are_reported() {
     .unwrap();
     assert_eq!(report.failed.len(), 1);
     assert_eq!(report.changes, [Change::Created(sandbox.path("to/x.txt"))]);
+}
+
+fn undo(sandbox: &Sandbox, changes: Vec<Change>, options: &Options) -> Report {
+    let mut ask = |_: &Conflict| Choice::Skip;
+    let operation = Operation::undoing(changes);
+    let control = Control::default();
+    run(
+        &operation,
+        &sandbox.path("journal"),
+        &control,
+        &mut ask,
+        options,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_move_can_be_undone_and_done_again() {
+    for options in [Options::default(), like_other_drive()] {
+        let sandbox = Sandbox::new();
+        sandbox.write("from/tree/a.txt", "a");
+        sandbox.write("from/tree/sub/b.txt", "b");
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let folder = fs::File::options()
+            .access_mode(0x100) // FILE_WRITE_ATTRIBUTES
+            .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+            .open(sandbox.path("from/tree"))
+            .unwrap();
+        folder.set_modified(old).unwrap();
+        drop(folder);
+        let modified = |name: &str| {
+            fs::metadata(sandbox.path(name))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+
+        let mut report = sandbox.run(Kind::Move, "from/tree", Choice::Cancel, &options);
+        for (full, empty) in [
+            ("to", "from"),
+            ("from", "to"),
+            ("to", "from"),
+            ("from", "to"),
+        ] {
+            clean(&report);
+            assert_eq!(sandbox.files(full), ["tree/a.txt", "tree/sub/b.txt"]);
+            assert_eq!(fs::read_dir(sandbox.path(empty)).unwrap().count(), 0);
+            assert_eq!(modified(&format!("{full}/tree")), old);
+            report = undo(&sandbox, report.changes, &options);
+            assert_eq!(report.unwanted, [""; 0].map(PathBuf::from));
+        }
+        sandbox.assert_tidy();
+    }
+}
+
+#[test]
+fn undo_overwrites_nothing_and_deletes_nothing() {
+    for options in [Options::default(), like_other_drive()] {
+        let sandbox = Sandbox::new();
+        sandbox.write("from/x.txt", "moved");
+        let report = sandbox.run(Kind::Move, "from/x.txt", Choice::Cancel, &options);
+        sandbox.write("from/x.txt", "new one");
+        let report = undo(&sandbox, report.changes, &options);
+        assert_eq!((report.failed.len(), report.changes.len()), (1, 0));
+        assert_eq!(sandbox.read("from/x.txt").unwrap(), "new one");
+        assert_eq!(sandbox.read("to/x.txt").unwrap(), "moved");
+    }
+}
+
+#[test]
+fn an_undone_copy_names_only_what_the_copy_made() {
+    let sandbox = Sandbox::new();
+    sandbox.write("from/tree/a.txt", "a");
+    sandbox.write("from/tree/sub/b.txt", "b");
+    let report = sandbox.run(Kind::Copy, "from/tree", Choice::Cancel, &Options::default());
+    let whole = undo(&sandbox, report.changes.clone(), &Options::default());
+    assert_eq!(whole.unwanted, [sandbox.path("to/tree")]);
+    // Something of the user is in the folder now, so the folder has to stay.
+    sandbox.write("to/tree/mine.txt", "mine");
+    let parts = undo(&sandbox, report.changes, &Options::default());
+    let expected = [sandbox.path("to/tree/sub"), sandbox.path("to/tree/a.txt")];
+    assert_eq!(parts.unwanted.len(), 2);
+    assert!(expected.iter().all(|path| parts.unwanted.contains(path)));
+    assert_eq!(sandbox.files("to").len(), 3);
+}
+
+#[test]
+fn undo_says_that_a_replaced_file_is_gone() {
+    let sandbox = Sandbox::new();
+    sandbox.write("from/x.txt", "new");
+    sandbox.write("to/x.txt", "old");
+    let report = sandbox.run(
+        Kind::Move,
+        "from/x.txt",
+        Choice::Replace,
+        &Options::default(),
+    );
+    let report = undo(&sandbox, report.changes, &Options::default());
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(sandbox.files("from"), ["x.txt"]);
 }
 
 const CRASH_ROOT: &str = "BCM_TEST_CRASH_ROOT";
@@ -445,11 +538,8 @@ fn crash_child() {
             unsafe { TerminateProcess(GetCurrentProcess(), 99) }.unwrap();
         }
     };
-    let operation = Operation {
-        kind: Kind::Move,
-        sources: vec![check(&root, "from/tree"), check(&root, "from/single.txt")],
-        destination: check(&root, "to"),
-    };
+    let sources = vec![check(&root, "from/tree"), check(&root, "from/single.txt")];
+    let operation = Operation::new(Kind::Move, sources, check(&root, "to"));
     let mut ask = |_: &Conflict| Choice::Replace;
     let options = Options {
         never_rename,

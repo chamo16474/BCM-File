@@ -13,7 +13,7 @@ use bcm_fs::listing::{Cancel, list};
 use bcm_fs::path::root;
 
 use crate::control::Control;
-use crate::engine::{Choice, Conflict, Details, Kind, Operation, Options, Report, run};
+use crate::engine::{Change, Choice, Conflict, Details, Kind, Operation, Options, Report, run};
 use crate::win::Item;
 
 /// How often a waiting thread checks whether it was cancelled.
@@ -97,12 +97,14 @@ impl Job {
     }
 
     fn roots(&self) -> Vec<OsString> {
-        let paths = self.operation.sources.iter();
-        let destination =
-            (self.operation.kind != Kind::DeletePermanently).then_some(&self.operation.destination);
+        let operation = &self.operation;
+        let undone = operation.undo.iter().flat_map(Change::paths);
+        let paths = operation.sources.iter().map(PathBuf::as_path);
+        // An empty path has no root.
         paths
-            .chain(destination)
-            .filter_map(|path| root(path))
+            .chain([operation.destination.as_path()])
+            .chain(undone)
+            .filter_map(root)
             .collect()
     }
 
@@ -123,7 +125,7 @@ impl Job {
         };
         let done = Cancel::default();
         let result = std::thread::scope(|scope| {
-            if self.operation.kind != Kind::DeletePermanently {
+            if matches!(self.operation.kind, Kind::Copy | Kind::Move) {
                 scope.spawn(|| {
                     let bytes = self.operation.sources.iter().map(|s| size_of(s, &done));
                     let total = bytes.sum::<u64>();

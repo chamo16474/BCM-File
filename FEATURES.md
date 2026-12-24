@@ -48,9 +48,9 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P2 Copy, move, rename, delete, new file and folder
 
-\- \[ ] P2 Recycle Bin and permanent delete
+\- \[x] P2 Recycle Bin and permanent delete
 
-\- \[ ] P2 Undo and redo
+\- \[x] P2 Undo and redo
 
 \- \[x] P2 Queue with pause, resume, cancel and speed limit
 

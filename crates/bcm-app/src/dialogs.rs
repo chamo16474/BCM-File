@@ -136,8 +136,8 @@ impl Browser {
             Phase::Waiting => "Waits for another operation on this drive".to_owned(),
             Phase::Asking(_) => "Waits for your answer".to_owned(),
             Phase::Running if job.control.is_paused() => "Paused".to_owned(),
-            Phase::Running if job.operation.kind == Kind::DeletePermanently => {
-                "Deleting...".to_owned()
+            Phase::Running if !matches!(job.operation.kind, Kind::Copy | Kind::Move) => {
+                String::new()
             }
             Phase::Running => {
                 let done = format::bytes(bytes);

@@ -14,6 +14,7 @@ publish = false
 bcm-core = { path = "crates/bcm-core" }
 bcm-fs = { path = "crates/bcm-fs" }
 bcm-ops = { path = "crates/bcm-ops" }
+bcm-shell-host = { path = "crates/bcm-shell-host" }
 gpui = "=0.3.0"
 gpui-component = "=1.1.0"
 gpui_platform = "=0.3.0"
@@ -28,6 +29,8 @@ tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 # Same version as GPUI, so both share one set of bindings.
 windows = "0.62"
+# Needed by the `implement` macro of `windows`, which names it directly.
+windows-core = "0.62"
 winresource = "0.1.34"
 
 [workspace.lints.rust]

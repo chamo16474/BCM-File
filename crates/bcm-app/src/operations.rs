@@ -11,13 +11,14 @@ use std::time::{Duration, Instant};
 use bcm_fs::places;
 use bcm_ops::engine::Details;
 use bcm_ops::items::{self, ItemError};
-use bcm_ops::{Choice, Job, Kind, Operation, Phase, Report};
+use bcm_ops::{Change, Choice, Job, Kind, Operation, Phase, Report};
 use gpui::{Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 
 use crate::browser::{Browser, Overlay, POLL_LOADING, lock};
 use crate::clipboard::{self, Files};
 use crate::format;
+use crate::history::Action;
 use crate::tab::name_of;
 
 const FOLLOW: Duration = Duration::from_millis(100);
@@ -59,7 +60,7 @@ pub struct Rate {
 }
 
 impl Browser {
-    fn add_operation(
+    pub fn add_operation(
         &mut self,
         operation: Operation,
         window: &Window,
@@ -156,6 +157,15 @@ impl Browser {
             self.message = Some(summary(&job.operation, report).into());
             self.queue.forget(job.id);
         }
+        if job.operation.kind != Kind::Undo {
+            let mut changes = report.changes.clone();
+            // This cannot be taken back.
+            changes.retain(|change| !matches!(change, Change::Deleted(_)));
+            self.remember(Action {
+                changes,
+                ..Default::default()
+            });
+        }
         let mut folders: Vec<PathBuf> = job
             .operation
             .sources
@@ -168,7 +178,7 @@ impl Browser {
     }
 
     /// Lists shown folders again. Needed where Windows does not report changes.
-    fn refresh(&mut self, folders: &[PathBuf], cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, folders: &[PathBuf], cx: &mut Context<Self>) {
         let shown = self.panes.iter().map(|pane| &pane.tabs[pane.active]);
         let ids: Vec<u64> = shown
             .filter(|tab| folders.contains(&tab.path))
@@ -190,11 +200,7 @@ impl Browser {
             return;
         }
         let destination = other.tabs[other.active].path.clone();
-        let operation = Operation {
-            kind,
-            sources,
-            destination,
-        };
+        let operation = Operation::new(kind, sources, destination);
         self.add_operation(operation, window, cx);
     }
 
@@ -232,11 +238,8 @@ impl Browser {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(Some((files, number))) => {
-                    let operation = Operation {
-                        kind: if files.cut { Kind::Move } else { Kind::Copy },
-                        sources: files.paths,
-                        destination,
-                    };
+                    let kind = if files.cut { Kind::Move } else { Kind::Copy };
+                    let operation = Operation::new(kind, files.paths, destination);
                     let job = this.add_operation(operation, window, cx);
                     if files.cut {
                         this.cuts.insert(job.id, number);
@@ -319,21 +322,23 @@ impl Browser {
             Naming::Folder(path) | Naming::File(path) | Naming::Item(path) => path.clone(),
         };
         let work = move || match naming {
-            Naming::Folder(parent) => items::create_folder(&parent, &name),
-            Naming::File(parent) => items::create_file(&parent, &name),
-            Naming::Item(path) => items::rename(&path, &name),
+            Naming::Folder(parent) => {
+                items::create_folder(&parent, &name).map(Change::CreatedFolder)
+            }
+            Naming::File(parent) => items::create_file(&parent, &name).map(Change::Created),
+            Naming::Item(from) => items::rename(&from, &name).map(|to| Change::Moved { from, to }),
         };
         self.ask_disk(&place, work, window, cx, Self::named);
     }
 
     fn named(
         &mut self,
-        result: Result<PathBuf, ItemError>,
+        result: Result<Change, ItemError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let path = match result {
-            Ok(path) => path,
+        let change = match result {
+            Ok(change) => change,
             // The dialog stays open, so that the name can be corrected.
             Err(error) if self.overlay == Overlay::Name => {
                 self.name_problem = Some(error.to_string());
@@ -347,6 +352,14 @@ impl Browser {
         if self.overlay == Overlay::Name {
             self.dismiss(window, cx);
         }
+        let path = match &change {
+            Change::Moved { to, .. } => to.clone(),
+            change => change.paths()[0].to_owned(),
+        };
+        self.remember(Action {
+            changes: vec![change],
+            ..Default::default()
+        });
         let Some(folder) = path.parent().map(Path::to_owned) else {
             return;
         };
@@ -403,11 +416,12 @@ impl Browser {
             self.message = Some("Select something first.".into());
             return;
         }
-        self.pending = Some(Operation {
-            kind: Kind::DeletePermanently,
+        self.pending = Some(Operation::new(
+            Kind::DeletePermanently,
             sources,
-            destination: PathBuf::new(),
-        });
+            PathBuf::new(),
+        ));
+        self.no_bin = false;
         self.open_dialog(Overlay::Delete, window, cx);
     }
 
@@ -420,7 +434,7 @@ impl Browser {
         !busy
     }
 
-    fn open_dialog(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_dialog(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = overlay;
         self.dialog_focus[0].focus(window, cx);
         cx.notify();
@@ -434,6 +448,9 @@ impl Browser {
                 let mut lines: Vec<String> = sources.iter().take(5).map(|p| name_of(p)).collect();
                 if sources.len() > lines.len() {
                     lines.push(format!("and {} more", sources.len() - lines.len()));
+                }
+                if self.no_bin {
+                    lines.push("Windows cannot move this to the Recycle Bin.".to_owned());
                 }
                 lines.push("This cannot be undone.".to_owned());
                 if places::is_network(sources.first()?, &self.drives) {
@@ -549,7 +566,7 @@ pub fn limit_text(limit: u64) -> String {
     }
 }
 
-fn items_text(count: usize) -> String {
+pub fn items_text(count: usize) -> String {
     match count {
         1 => "1 item".to_owned(),
         count => format!("{count} items"),
@@ -567,6 +584,7 @@ pub fn job_title(operation: &Operation) -> String {
         Kind::Copy => format!("Copying {items} to {to}"),
         Kind::Move => format!("Moving {items} to {to}"),
         Kind::DeletePermanently => format!("Deleting {items}"),
+        Kind::Undo => "Undoing".to_owned(),
     }
 }
 
@@ -575,6 +593,7 @@ fn summary(operation: &Operation, report: &Report) -> String {
         Kind::Copy => "Copied",
         Kind::Move => "Moved",
         Kind::DeletePermanently => "Deleted",
+        Kind::Undo => "Undone",
     };
     if report.cancelled {
         return match report.changes.is_empty() {
@@ -603,17 +622,12 @@ fn summary(operation: &Operation, report: &Report) -> String {
 
 #[cfg(test)]
 mod tests {
-    use bcm_ops::Change;
-
     use super::*;
 
     #[test]
     fn operations_are_described_honestly() {
-        let mut operation = Operation {
-            kind: Kind::Move,
-            sources: vec![r"C:\a.txt".into()],
-            destination: r"C:\to".into(),
-        };
+        let sources = vec![r"C:\a.txt".into()];
+        let mut operation = Operation::new(Kind::Move, sources, r"C:\to".into());
         assert_eq!(job_title(&operation), "Moving a.txt to to");
         let mut report = Report::default();
         assert_eq!(summary(&operation, &report), "Nothing was changed.");

@@ -31,8 +31,17 @@ The crate `bcm-ops` does all copying, moving, renaming and deleting. It has no i
    flushed before the rename. After a crash, recovery deletes unfinished temporary files and
    puts back backups that have no replacement. Finished files are never touched.
 7. **Deleting** uses a handle, so the item that was checked is the item that is deleted.
-   Permanent deletion needs an explicit choice. The Recycle Bin follows through the shell host,
-   because it can load third-party extensions.
+   Permanent deletion needs an explicit choice.
+8. **Recycle Bin:** `IFileOperation` in the separate process `bcm-shell-host`, because it can
+   load third-party extensions. Windows deletes permanently, without an error, what cannot be
+   recycled. It announces that in `PreDeleteItem`, where `TSF_DELETE_RECYCLE_IF_POSSIBLE` is then
+   missing. The host stops there, and the app asks before deleting permanently. The documentation
+   does not list which items are affected, so a test proves that such an item survives. Items are
+   handled in batches, because each operation can take Windows about a second.
+9. **Undo:** the changes of the last action are taken back, newest first. Nothing is overwritten.
+   New files go to the Recycle Bin, and a folder only as a whole if nothing was added to it.
+   Undoing is recorded as an action itself, which makes redo. A replaced file cannot come back,
+   and the app says so. The history is lost when the app closes.
 
 ## Options considered
 
@@ -56,4 +65,6 @@ The crate `bcm-ops` does all copying, moving, renaming and deleting. It has no i
 
 - [CopyFile2](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-copyfile2)
 - [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)
+- [IFileOperationProgressSink::PreDeleteItem](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperationprogresssink-predeleteitem)
+- [TRANSFER_SOURCE_FLAGS](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/ne-shobjidl_core-_transfer_source_flags)
 - [FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers)

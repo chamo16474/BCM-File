@@ -66,6 +66,9 @@ commands! {
     CopyToOtherPane, "edit.copy-to-pane", "Copy to the other pane", [];
     MoveToOtherPane, "edit.move-to-pane", "Move to the other pane", [];
     Rename, "edit.rename", "Rename", ["f2"];
+    Undo, "edit.undo", "Undo", ["ctrl-z"];
+    Redo, "edit.redo", "Redo", ["ctrl-y"];
+    Delete, "edit.delete", "Delete to the Recycle Bin", ["delete"];
     DeletePermanently, "edit.delete-permanently", "Delete permanently", ["shift-delete"];
     SelectAll, "edit.select-all", "Select all", ["ctrl-a"];
     InvertSelection, "edit.invert-selection", "Invert selection", [];

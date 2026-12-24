@@ -18,6 +18,7 @@ path = "src/main.rs"
 bcm-core.workspace = true
 bcm-fs.workspace = true
 bcm-ops.workspace = true
+bcm-shell-host.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true
 gpui_platform.workspace = true
