@@ -1,0 +1,246 @@
+\# BCM Files: feature list
+
+P1-P5 = the phase in which the feature is built.
+
+
+
+\## Navigation
+
+\- \[ ] P1 Tabs, dual pane, folder tree
+
+\- \[ ] P1 Breadcrumbs with editable path
+
+\- \[ ] P1 Back, forward, up, refresh, history
+
+\- \[ ] P1 Favorites, recent folders, saved sessions
+
+\- \[ ] P1 Resizable sidebar with filter and full names on hover
+
+\- \[ ] P1 Full keyboard control and custom shortcuts
+
+\- \[ ] P1 Command palette
+
+\- \[ ] P3 Fuzzy jump to any folder
+
+\- \[ ] P3 Multi-pane layouts and saved workspaces
+
+
+
+\## Views
+
+\- \[ ] P1 Details, list and grid views
+
+\- \[ ] P1 Sort, group and live filter
+
+\- \[ ] P1 Custom columns and per-folder settings
+
+\- \[ ] P1 Hidden files and file extensions
+
+\- \[ ] P1 High-DPI and multi-monitor support
+
+\- \[ ] P3 Gallery, Miller columns and flat view
+
+\- \[ ] P3 Folder sizes
+
+
+
+\## File operations
+
+\- \[ ] P2 Copy, move, rename, delete, new file and folder
+
+\- \[ ] P2 Recycle Bin and permanent delete
+
+\- \[ ] P2 Undo and redo
+
+\- \[ ] P2 Queue with pause, resume, cancel and speed limit
+
+\- \[ ] P2 Conflict handling: replace, skip, keep both
+
+\- \[ ] P2 Crash recovery
+
+\- \[ ] P2 Optional checksum verification
+
+\- \[ ] P2 Long paths, symlinks and junctions
+
+\- \[ ] P2 Show which app is locking a file
+
+\- \[ ] P2 Admin permission only when needed
+
+
+
+\## Windows integration
+
+\- \[ ] P2 Drag and drop with other apps, clipboard
+
+\- \[ ] P2 Windows right-click menu in a separate process
+
+\- \[ ] P2 Open With and Properties
+
+\- \[ ] P3 Win+E and default file manager option
+
+\- \[ ] P4 NTFS permissions and alternate data streams
+
+
+
+\## OneDrive
+
+\- \[ ] P1 Detect work and personal accounts
+
+\- \[ ] P1 Sync status icons
+
+\- \[ ] P1 No accidental downloads
+
+\- \[ ] P2 Always keep on device, Free up space, Share
+
+
+
+\## Network drives
+
+\- \[ ] P1 Mapped drives and UNC paths
+
+\- \[ ] P1 Offline status without freezing
+
+\- \[ ] P2 Reconnect, map and disconnect drives
+
+\- \[ ] P2 Warning before permanent network delete
+
+\- \[ ] P3 Network folder search
+
+
+
+\## Search
+
+\- \[ ] P3 Instant name search on local NTFS drives
+
+\- \[ ] P3 Fuzzy, wildcard and regex search
+
+\- \[ ] P3 Filters for size, date and type
+
+\- \[ ] P3 File content search
+
+\- \[ ] P3 Saved searches and smart folders
+
+
+
+\## Preview and metadata
+
+\- \[ ] P3 Thumbnails and preview pane
+
+\- \[ ] P3 Quick preview with Space
+
+\- \[ ] P3 Images, video, audio, PDF, Office, code, Markdown, fonts
+
+\- \[ ] P4 Edit EXIF and ID3 data
+
+\- \[ ] P4 Tags, color labels, ratings and comments
+
+
+
+\## Customization and design
+
+\- \[ ] P1 Light, dark and system themes
+
+\- \[ ] P1 Mica, Acrylic and rounded corners
+
+\- \[ ] P1 Compact and comfortable density
+
+\- \[ ] P1 Toolbar layout from settings file
+
+\- \[ ] P3 Translucency slider with off option
+
+\- \[ ] P3 Drag-and-drop toolbar editor
+
+\- \[ ] P3 Toolbar size, position, labels and single-row mode
+
+\- \[ ] P3 Smart toolbar that follows the selection
+
+\- \[ ] P3 Profiles: save, import, export, reset
+
+\- \[ ] P4 Custom buttons for apps, folders and scripts
+
+
+
+\## Archives
+
+\- \[ ] P4 Browse ZIP, 7z, RAR, TAR and ISO like folders
+
+\- \[ ] P4 Extract, test and use passwords
+
+\- \[ ] P4 Create and edit ZIP and 7z
+
+
+
+\## Power tools
+
+\- \[ ] P4 Batch rename with live preview
+
+\- \[ ] P4 Duplicate finder
+
+\- \[ ] P4 Folder compare and sync
+
+\- \[ ] P4 File compare
+
+\- \[ ] P4 Disk usage treemap and low space helper
+
+\- \[ ] P4 File hashes, split and join
+
+\- \[ ] P4 Image convert, resize and rotate
+
+
+
+\## Security
+
+\- \[ ] P4 Folder lock with real encryption
+
+\- \[ ] P4 Recovery key
+
+\- \[ ] P4 File shredder with honest SSD warning
+
+\- \[ ] P5 Vault opened as a virtual drive
+
+\- \[ ] P5 Destroy vault
+
+
+
+\## Developer tools
+
+\- \[ ] P1 Open terminal here
+
+\- \[ ] P3 Command line options
+
+\- \[ ] P4 Git status and basic actions
+
+\- \[ ] P5 WSL locations
+
+\- \[ ] P5 Scripting and sandboxed plugins
+
+
+
+\## Remote and devices
+
+\- \[ ] P3 USB eject
+
+\- \[ ] P5 FTP, SFTP, WebDAV and S3
+
+\- \[ ] P5 Google Drive and Dropbox
+
+\- \[ ] P5 Phones and cameras (MTP)
+
+
+
+\## Quality and release
+
+\- \[ ] P1 Author signature and About window
+
+\- \[ ] P1 Keyboard access and screen reader labels
+
+\- \[ ] P3 Translations, including Sinhala and Tamil
+
+\- \[ ] P3 Installer and portable version
+
+\- \[ ] P3 Auto-update and code signing
+
+\- \[ ] P3 Opt-in crash reports
+
+\- \[ ] P5 Right-to-left layout
+
