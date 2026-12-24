@@ -3,6 +3,7 @@
 //! Pause, cancel, speed limit and progress of a running operation, shared between threads.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Default)]
@@ -13,6 +14,8 @@ pub struct Control {
     limit: AtomicU64,
     /// Bytes copied so far.
     bytes: AtomicU64,
+    /// With a speed limit: when the next bytes may be copied. Shared by all threads that copy.
+    free_at: Mutex<Option<Instant>>,
 }
 
 impl Control {
@@ -44,22 +47,34 @@ impl Control {
         self.bytes.load(Ordering::Relaxed)
     }
 
+    /// The time at which bytes that were copied now fit the speed limit.
+    fn reserve(&self, bytes: u64) -> Option<Instant> {
+        let limit = self.limit();
+        if limit == 0 || bytes == 0 {
+            return None;
+        }
+        let mut free_at = self.free_at.lock().unwrap_or_else(PoisonError::into_inner);
+        let start = free_at.unwrap_or_else(Instant::now).max(Instant::now());
+        let ready = start + Duration::from_secs_f64(bytes as f64 / limit as f64);
+        *free_at = Some(ready);
+        Some(ready)
+    }
+
     /// Counts copied bytes, then waits while paused or too fast. Returns false if cancelled.
     pub(crate) fn advance(&self, bytes: u64) -> bool {
         const STEP: Duration = Duration::from_millis(20);
         self.bytes.fetch_add(bytes, Ordering::Relaxed);
-        let start = Instant::now();
+        let ready = self.reserve(bytes);
         loop {
             if self.is_cancelled() {
                 return false;
             }
-            let limit = self.limit();
-            let wanted = match limit {
-                0 => Duration::ZERO,
-                limit => Duration::from_secs_f64(bytes as f64 / limit as f64),
-            };
             let paused = self.is_paused();
-            let left = wanted.saturating_sub(start.elapsed());
+            // Removing the limit takes effect at once.
+            let left = match (ready, self.limit()) {
+                (Some(ready), 1..) => ready.saturating_duration_since(Instant::now()),
+                _ => Duration::ZERO,
+            };
             if !paused && left.is_zero() {
                 return true;
             }

@@ -6,15 +6,19 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bcm_fs::listing::{Cancel, ListError, list};
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_NOT_SAME_DEVICE, ERROR_REQUEST_ABORTED,
-    WIN32_ERROR,
+    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_LOCK_VIOLATION, ERROR_NOT_SAME_DEVICE,
+    ERROR_PRIVILEGE_NOT_HELD, ERROR_REQUEST_ABORTED, ERROR_SHARING_VIOLATION, WIN32_ERROR,
 };
 
 use crate::control::Control;
 use crate::journal::Journal;
+use crate::users::programs_using;
+use crate::verify::same_content;
 use crate::win::{self, Identity, Item};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +39,8 @@ pub struct Operation {
     pub destination: PathBuf,
     /// Only for `Kind::Undo`.
     pub undo: Vec<Change>,
+    /// Reads every copy again and compares it with its original.
+    pub verify: bool,
 }
 
 impl Operation {
@@ -44,6 +50,7 @@ impl Operation {
             sources,
             destination,
             undo: Vec::new(),
+            verify: false,
         }
     }
 
@@ -53,6 +60,7 @@ impl Operation {
             sources: Vec::new(),
             destination: PathBuf::new(),
             undo: changes,
+            verify: false,
         }
     }
 }
@@ -155,12 +163,14 @@ pub enum Step {
     FolderCreated,
 }
 
-/// Settings that only tests change.
+/// Settings of the caller.
 #[derive(Default)]
 pub struct Options<'a> {
     /// Treats every move as a move to another drive.
     pub never_rename: bool,
     pub on_step: Option<&'a dyn Fn(Step)>,
+    /// Asks Windows which programs use a file that cannot be opened.
+    pub name_programs: bool,
 }
 
 pub(crate) enum Failure {
@@ -168,12 +178,22 @@ pub(crate) enum Failure {
     Cancelled,
     /// Stops this item only.
     Item(String),
+    /// Like `Item`: another program uses the file.
+    InUse(String),
 }
 
 impl From<windows::core::Error> for Failure {
     fn from(error: windows::core::Error) -> Self {
         if is(&error, ERROR_REQUEST_ABORTED) {
             Self::Cancelled
+        } else if is(&error, ERROR_SHARING_VIOLATION) || is(&error, ERROR_LOCK_VIOLATION) {
+            Self::InUse(error.message())
+        } else if is(&error, ERROR_PRIVILEGE_NOT_HELD) {
+            Self::Item(
+                "Windows lets only administrators create symbolic links, unless its developer \
+                 mode is on"
+                    .to_owned(),
+            )
         } else {
             Self::Item(error.message())
         }
@@ -206,7 +226,26 @@ fn fail<T>(message: &str) -> Outcome<T> {
     Err(Failure::Item(message.to_owned()))
 }
 
+/// A file that is ready to be copied or moved, with everything asked and decided.
+struct Job {
+    source: PathBuf,
+    item: Item,
+    target: PathBuf,
+    /// Replace the file that is at the target.
+    replace: bool,
+    /// It only needs a new name on the same drive.
+    rename: bool,
+}
+
+/// Files up to this size are copied several at a time. For larger ones that would only make
+/// a hard disk jump back and forth.
+const SMALL: u64 = 1 << 20;
+const THREADS: usize = 8;
+/// How many files of a folder are prepared together.
+const BATCH: usize = 256;
+
 pub(crate) struct Run<'a> {
+    verify: bool,
     kind: Kind,
     journal: Journal,
     control: &'a Control,
@@ -227,6 +266,7 @@ pub fn run(
     options: &Options,
 ) -> io::Result<Report> {
     let mut run = Run {
+        verify: operation.verify,
         // Undoing a move is a move.
         kind: match operation.kind {
             Kind::Undo => Kind::Move,
@@ -272,8 +312,13 @@ impl Run<'_> {
     pub(crate) fn note(&mut self, path: &Path, result: Outcome<()>) -> Result<(), ()> {
         match result {
             Ok(()) => Ok(()),
-            Err(Failure::Cancelled) => Err(()),
-            Err(Failure::Item(message)) => {
+            Err(failure) => {
+                let message = match failure {
+                    Failure::InUse(message) if self.options.name_programs => in_use(path, message),
+                    Failure::InUse(message) => message,
+                    Failure::Item(message) => message,
+                    Failure::Cancelled => return Err(()),
+                };
                 self.report.failed.push(Problem {
                     path: path.to_owned(),
                     message,
@@ -308,6 +353,51 @@ impl Run<'_> {
     }
 
     pub(crate) fn transfer(&mut self, source: &Path, target: &Path) -> Outcome<()> {
+        match self.prepare(source, target)? {
+            Some(job) => {
+                let copied = self.copy_all(std::slice::from_ref(&job)).pop();
+                self.place(job, copied.unwrap_or(Err(Failure::Cancelled)))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Copies or moves the content of a folder. Small files are copied at the same time, but
+    /// they get their final names one after the other.
+    fn transfer_many(&mut self, items: &[(PathBuf, PathBuf)]) -> Outcome<()> {
+        for items in items.chunks(BATCH) {
+            let mut jobs = Vec::new();
+            for (source, target) in items {
+                match self.prepare(source, target) {
+                    Ok(job) => jobs.extend(job),
+                    Err(failure) => self
+                        .note(source, Err(failure))
+                        .map_err(|()| Failure::Cancelled)?,
+                }
+            }
+            let copies = self.copy_all(&jobs);
+            let mut cancelled = false;
+            for (job, copied) in jobs.into_iter().zip(copies) {
+                if cancelled {
+                    if let Ok(Some(part)) = copied {
+                        self.discard(&part);
+                    }
+                    continue;
+                }
+                let source = job.source.clone();
+                let result = self.place(job, copied);
+                cancelled = self.note(&source, result).is_err();
+            }
+            if cancelled {
+                return Err(Failure::Cancelled);
+            }
+        }
+        Ok(())
+    }
+
+    /// Decides what to do with an item. Folders, links and items that only need another name
+    /// are finished here. What is left is a file with content to copy.
+    fn prepare(&mut self, source: &Path, target: &Path) -> Outcome<Option<Job>> {
         self.check_cancelled()?;
         let item = Item::look(source)?;
         if self.kind == Kind::Move
@@ -315,30 +405,37 @@ impl Run<'_> {
         {
             // Windows would report success for moving something to where it already is.
             self.report.skipped.push(source.to_owned());
-            return Ok(());
+            return Ok(None);
         }
         if self.kind == Kind::Move && !self.options.never_rename {
             match win::rename(source, target) {
                 Ok(()) => {
                     self.step(Step::Placed);
                     self.moved(source, target);
-                    return Ok(());
+                    return Ok(None);
                 }
                 Err(error) if is(&error, ERROR_NOT_SAME_DEVICE) || is_taken(&error) => {}
                 Err(error) => return Err(error.into()),
             }
         }
-        if item.link {
-            return match Item::look(target) {
-                Ok(_) => fail("a link is not replaced, and something has the same name"),
-                Err(_) => fail("links cannot be copied to another place yet"),
-            };
+        if item.is_dir() && !item.link {
+            return self.transfer_folder(source, &item, target).map(|()| None);
         }
-        if item.is_dir() {
-            self.transfer_folder(source, &item, target)
-        } else {
-            self.transfer_file(source, &item, target)
-        }
+        let folder = target.parent().unwrap_or(target);
+        // With this, a move that ran into an existing name still needs no copy.
+        let rename = self.kind == Kind::Move
+            && !self.options.never_rename
+            && Item::look(folder)?.identity.is_same_drive(&item.identity);
+        // Ask before copying, so that nobody waits for a file that is then skipped.
+        let mut target = target.to_owned();
+        let replace = self.settle(source, &item, &mut target)?;
+        Ok(replace.map(|replace| Job {
+            source: source.to_owned(),
+            item,
+            target,
+            replace,
+            rename,
+        }))
     }
 
     fn moved(&mut self, from: &Path, to: &Path) {
@@ -393,15 +490,17 @@ impl Run<'_> {
         list(source, &Cancel::default(), |batch| {
             names.extend(batch.into_iter().map(|entry| entry.name));
         })?;
-        for name in names {
-            let child = source.join(&name);
-            let result = self.transfer(&child, &target.join(&name));
-            self.note(&child, result).map_err(|()| Failure::Cancelled)?;
-        }
+        let items: Vec<_> = names
+            .iter()
+            .map(|name| (source.join(name), target.join(name)))
+            .collect();
+        self.transfer_many(&items)?;
         if created && let Err(error) = win::finish(&target, item) {
             self.warn(&target, format!("dates not kept: {}", error.message()));
         }
-        self.compare_streams(source, &target);
+        if let Some(warning) = lost_streams(source, &target) {
+            self.warn(source, warning);
+        }
         if self.kind == Kind::Move {
             // Fails if anything is left inside, for example a skipped or a new file. Then the
             // folder has to stay.
@@ -422,23 +521,19 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn transfer_file(&mut self, source: &Path, item: &Item, target: &Path) -> Outcome<()> {
-        let folder = target.parent().unwrap_or(target).to_owned();
-        // With this, a move that ran into an existing name still needs no copy.
-        let rename = self.kind == Kind::Move
-            && !self.options.never_rename
-            && Item::look(&folder)?.identity.is_same_drive(&item.identity);
-        // Ask before copying, so that nobody waits for a file that is then skipped.
-        let mut target = target.to_owned();
-        let mut replace = self.settle(source, item, &mut target)?;
-        if replace.is_none() {
-            return Ok(());
-        }
-        let ready = if rename {
-            source.to_owned()
-        } else {
-            self.copy_beside(source, item, &folder)?
-        };
+    /// Gives a finished copy its final name, and removes the source of a move after that.
+    /// `copied` is the temporary name, or `None` if the source itself gets the new name.
+    fn place(&mut self, job: Job, copied: Outcome<Option<PathBuf>>) -> Outcome<()> {
+        let Job {
+            source,
+            item,
+            mut target,
+            replace,
+            rename,
+        } = job;
+        let (source, item) = (source.as_path(), &item);
+        let mut replace = Some(replace);
+        let ready = copied?.unwrap_or_else(|| source.to_owned());
         // The name may have been taken during the copy. The rename itself notices that.
         let placed = loop {
             let result = match replace {
@@ -517,7 +612,7 @@ impl Run<'_> {
             *target = free_name(target);
             return Ok(Some(false));
         }
-        let can_replace = !existing.is_dir() && !existing.link;
+        let can_replace = !existing.is_dir() && !existing.link && !item.link;
         let existing_details = Details::of(&existing);
         drop(existing);
         let choice = (self.ask)(&Conflict {
@@ -542,27 +637,71 @@ impl Run<'_> {
         }
     }
 
-    /// Makes a complete, checked copy under a temporary name.
-    fn copy_beside(&mut self, source: &Path, item: &Item, folder: &Path) -> Outcome<PathBuf> {
-        let part = self.journal.temporary(folder)?;
-        let copied = win::copy(source, &part, self.control)
-            .map_err(Failure::from)
-            .and_then(|()| {
-                self.step(Step::Copied);
-                win::finish(&part, item)?;
-                let (copy, now) = (Item::look(&part)?, Item::look(source)?);
-                if now.identity != item.identity || copy.identity.size != item.identity.size {
-                    return fail("the file changed while it was copied");
-                }
-                self.step(Step::Finished);
-                Ok(())
+    /// Makes complete, checked copies under temporary names. Answers in the order of `jobs`,
+    /// with `None` for files that only need another name.
+    fn copy_all(&mut self, jobs: &[Job]) -> Vec<Outcome<Option<PathBuf>>> {
+        let mut parts = Vec::with_capacity(jobs.len());
+        for job in jobs {
+            let folder = job.target.parent().unwrap_or(&job.target);
+            parts.push(if job.rename {
+                Ok(None)
+            } else {
+                self.journal.temporary(folder).map(Some)
             });
-        if let Err(failure) = copied {
-            self.discard(&part);
-            return Err(failure);
         }
-        self.compare_streams(source, &part);
-        Ok(part)
+        let (control, verify) = (self.control, self.verify);
+        let work = |index: usize| match &parts[index] {
+            Ok(Some(part)) => copy_checked(&jobs[index], part, control, verify),
+            _ => Ok(Vec::new()),
+        };
+        let (small, large): (Vec<_>, Vec<_>) =
+            (0..jobs.len()).partition(|&index| jobs[index].item.identity.size <= SMALL);
+        let results: Vec<OnceLock<Outcome<Vec<String>>>> =
+            jobs.iter().map(|_| OnceLock::new()).collect();
+        let next = AtomicUsize::new(0);
+        let copy_small = || {
+            while let Some(&index) = small.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let _ = results[index].set(work(index));
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..THREADS.min(small.len()) {
+                scope.spawn(copy_small);
+            }
+            copy_small();
+        });
+        for index in large {
+            let _ = results[index].set(work(index));
+        }
+        let mut finished = Vec::with_capacity(jobs.len());
+        for ((job, part), result) in jobs.iter().zip(parts).zip(results) {
+            let part = match part {
+                Ok(part) => part,
+                Err(error) => {
+                    finished.push(Err(error.into()));
+                    continue;
+                }
+            };
+            let result = result.into_inner().unwrap_or(Err(Failure::Cancelled));
+            finished.push(match (result, part) {
+                (Ok(_), None) => Ok(None),
+                (Ok(warnings), Some(part)) => {
+                    self.step(Step::Copied);
+                    self.step(Step::Finished);
+                    for warning in warnings {
+                        self.warn(&job.source, warning);
+                    }
+                    Ok(Some(part))
+                }
+                (Err(failure), part) => {
+                    if let Some(part) = part {
+                        self.discard(&part);
+                    }
+                    Err(failure)
+                }
+            });
+        }
+        finished
     }
 
     /// Puts `ready` in the place of an existing file, which survives until that has worked.
@@ -615,24 +754,6 @@ impl Run<'_> {
         }
     }
 
-    fn compare_streams(&mut self, source: &Path, copy: &Path) {
-        // `Zone.Identifier` and similar. FAT drives, for example, cannot store them.
-        match (win::streams(source), win::streams(copy)) {
-            (Ok(before), Ok(after)) => {
-                let lost: Vec<_> = before
-                    .iter()
-                    .filter(|stream| !after.contains(stream))
-                    .map(|(name, _)| name.to_string_lossy().into_owned())
-                    .collect();
-                if !lost.is_empty() {
-                    self.warn(source, format!("extra data not kept: {}", lost.join(", ")));
-                }
-            }
-            (Ok(before), Err(_)) if before.is_empty() => {}
-            _ => self.warn(source, "extra data could not be compared".into()),
-        }
-    }
-
     pub(crate) fn warn(&mut self, path: &Path, message: String) {
         self.report.warnings.push(Problem {
             path: path.to_owned(),
@@ -665,6 +786,63 @@ impl Run<'_> {
         self.step(Step::SourceDeleted);
         self.report.changes.push(Change::Deleted(path.to_owned()));
         Ok(())
+    }
+}
+
+/// Copies one file or link. Returns what could not be kept. Runs on several threads at once.
+fn copy_checked(job: &Job, part: &Path, control: &Control, verify: bool) -> Outcome<Vec<String>> {
+    let (source, item) = (job.source.as_path(), &job.item);
+    let mut warnings = Vec::new();
+    if item.link {
+        if !control.advance(0) {
+            return Err(Failure::Cancelled);
+        }
+        win::copy_link(source, part, item.is_dir())?;
+        if let Err(error) = win::finish(part, item) {
+            warnings.push(format!("dates not kept: {}", error.message()));
+        }
+        return Ok(warnings);
+    }
+    win::copy(source, part, control)?;
+    win::finish(part, item)?;
+    if verify {
+        match same_content(source, part, control)? {
+            Some(true) => {}
+            Some(false) => return fail("the copy was damaged on its way, so it was removed"),
+            None => return Err(Failure::Cancelled),
+        }
+    }
+    let (copy, now) = (Item::look(part)?, Item::look(source)?);
+    if now.identity != item.identity || copy.identity.size != item.identity.size {
+        return fail("the file changed while it was copied");
+    }
+    warnings.extend(lost_streams(source, part));
+    Ok(warnings)
+}
+
+/// `Zone.Identifier` and similar. FAT drives, for example, cannot store them.
+fn lost_streams(source: &Path, copy: &Path) -> Option<String> {
+    match (win::streams(source), win::streams(copy)) {
+        (Ok(before), Ok(after)) => {
+            let lost: Vec<_> = before
+                .iter()
+                .filter(|stream| !after.contains(stream))
+                .map(|(name, _)| name.to_string_lossy().into_owned())
+                .collect();
+            (!lost.is_empty()).then(|| format!("extra data not kept: {}", lost.join(", ")))
+        }
+        (Ok(before), Err(_)) if before.is_empty() => None,
+        _ => Some("extra data could not be compared".to_owned()),
+    }
+}
+
+/// Adds which programs use the file, if Windows knows.
+fn in_use(path: &Path, message: String) -> String {
+    let programs = programs_using(path);
+    if programs.is_empty() {
+        message
+    } else {
+        format!("in use by {}", programs.join(", "))
     }
 }
 

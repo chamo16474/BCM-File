@@ -2,12 +2,15 @@
 
 //! Copies, moves and deletes files without ever losing data. See ADR 0004.
 
+pub mod cloud;
 pub mod control;
 pub mod engine;
 pub mod items;
 pub mod journal;
 pub mod queue;
 mod undo;
+pub mod users;
+mod verify;
 mod win;
 
 pub use control::Control;

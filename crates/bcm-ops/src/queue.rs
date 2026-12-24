@@ -139,7 +139,10 @@ impl Job {
                 journals,
                 &self.control,
                 &mut ask,
-                &Options::default(),
+                &Options {
+                    name_programs: true,
+                    ..Default::default()
+                },
             );
             done.cancel();
             result

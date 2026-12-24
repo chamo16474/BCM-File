@@ -56,8 +56,13 @@ The crate `bcm-ops` does all copying, moving, renaming and deleting. It has no i
 - A crash can leave a duplicate or a temporary file, but never a missing file. The tests end the
   process at each of the 27 steps of a move, recover, and check every file. They do not simulate
   a power failure, and they imitate the move between drives on a single drive.
-- Flushing every file costs speed for many small files. This will be measured against
-  `robocopy /MT:16` before parallel copying is added.
+- Flushing every file costs speed for many small files. Files up to 1 MB are therefore copied by
+  eight threads, in groups of 256. Each still gets a temporary name and is moved into place one
+  by one, in the order of the journal. The comparison with `robocopy /MT:16` is still open.
+- Links and junctions are copied as links. Their target is never read or copied.
+- Verification is optional. It reads the copy back from the drive, not from memory, and compares
+  BLAKE3 checksums before the original of a move is deleted.
+- For a locked file the Restart Manager names the program that uses it.
 - `CopyFile2` does not copy security settings, and its documentation does not mention
   timestamps, so creation and change times are set again after the copy.
 

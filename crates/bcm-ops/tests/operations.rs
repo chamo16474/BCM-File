@@ -76,6 +76,22 @@ impl Sandbox {
         run(&operation, &self.path("journal"), control, ask, options).unwrap()
     }
 
+    /// Moves "to/tree" back to "from".
+    fn run_back(&self) -> Report {
+        let operation = Operation::new(Kind::Move, vec![self.path("to/tree")], self.path("from"));
+        let mut ask = |_: &Conflict| Choice::Cancel;
+        let control = Control::default();
+        let options = Options::default();
+        run(
+            &operation,
+            &self.path("journal"),
+            &control,
+            &mut ask,
+            &options,
+        )
+        .unwrap()
+    }
+
     fn assert_tidy(&self) {
         assert_eq!(self.files("journal"), [""; 0]);
         for file in self.files("to").iter().chain(&self.files("from")) {
@@ -235,6 +251,7 @@ fn a_source_that_changes_is_never_deleted() {
     let options = Options {
         never_rename: true,
         on_step: Some(&change),
+        ..Options::default()
     };
     let report = sandbox.run(Kind::Move, "from/x.txt", Choice::Cancel, &options);
     assert_eq!(report.warnings.len(), 1);
@@ -334,9 +351,26 @@ fn links_are_deleted_but_never_followed() {
         .unwrap();
     assert!(made.status.success());
 
+    // The copy is another link to the same folder, not a copy of what is in that folder.
+    let link = sandbox.path("to/tree/link");
     let report = sandbox.run(Kind::Copy, "from/tree", Choice::Cancel, &Options::default());
-    assert_eq!(report.failed.len(), 1, "{report:?}");
-    assert_eq!(sandbox.files("to"), ["tree/a.txt"]);
+    clean(&report);
+    assert_eq!(fs::read_link(&link).unwrap(), sandbox.path("precious"));
+    let report = sandbox.run(
+        Kind::DeletePermanently,
+        "to/tree",
+        Choice::Cancel,
+        &Options::default(),
+    );
+    clean(&report);
+    assert_eq!(sandbox.read("precious/keep.txt").unwrap(), "keep");
+
+    // A move to another drive takes the link along.
+    let report = sandbox.run(Kind::Move, "from/tree", Choice::Cancel, &like_other_drive());
+    clean(&report);
+    assert!(!sandbox.path("from/tree").exists());
+    assert_eq!(fs::read_link(&link).unwrap(), sandbox.path("precious"));
+    clean(&sandbox.run_back());
 
     let report = sandbox.run(
         Kind::DeletePermanently,
@@ -369,6 +403,80 @@ fn long_paths_and_odd_names_work() {
     let copy = sandbox.path(&deep.replace("from", "to"));
     let copy = PathBuf::from(format!(r"\\?\{}", copy.display()));
     assert_eq!(fs::read(copy.join("ends with dot.")).unwrap(), b"dot");
+}
+
+/// More files than are prepared together, copied by several threads.
+#[test]
+fn many_files_are_copied_checked_and_moved() {
+    const COUNT: usize = 600;
+    let sandbox = Sandbox::new();
+    for index in 0..COUNT {
+        sandbox.write(&format!("from/tree/{index}.txt"), &"x".repeat(index * 7));
+    }
+    let mut operation = Operation::new(
+        Kind::Copy,
+        vec![sandbox.path("from/tree")],
+        sandbox.path("to"),
+    );
+    operation.verify = true;
+    let mut ask = |_: &Conflict| Choice::Cancel;
+    let control = Control::default();
+    let journal = sandbox.path("journal");
+    let report = run(
+        &operation,
+        &journal,
+        &control,
+        &mut ask,
+        &Options::default(),
+    )
+    .unwrap();
+    clean(&report);
+    assert_eq!(report.changes.len(), COUNT + 1);
+    for index in 0..COUNT {
+        let text = sandbox.read(&format!("to/tree/{index}.txt")).unwrap();
+        assert_eq!(text.len(), index * 7);
+    }
+    let report = sandbox.run(Kind::Move, "from/tree", Choice::Skip, &like_other_drive());
+    clean(&report);
+    assert_eq!(report.skipped.len(), COUNT);
+    let report = sandbox.run(
+        Kind::Move,
+        "from/tree",
+        Choice::Replace,
+        &like_other_drive(),
+    );
+    clean(&report);
+    assert_eq!(sandbox.files("from"), [""; 0]);
+    assert_eq!(sandbox.files("to").len(), COUNT);
+    sandbox.assert_tidy();
+}
+
+#[test]
+fn cancelling_many_files_leaves_no_partial_file() {
+    let sandbox = Sandbox::new();
+    for index in 0..300 {
+        sandbox.write(&format!("from/tree/{index}.txt"), &"x".repeat(1000));
+    }
+    let control = Control::default();
+    let placed = Cell::new(0);
+    let on_step = |step| {
+        if step == Step::Placed && placed.replace(placed.get() + 1) == 20 {
+            control.cancel();
+        }
+    };
+    let options = Options {
+        never_rename: true,
+        on_step: Some(&on_step),
+        ..Default::default()
+    };
+    let mut ask = |_: &Conflict| Choice::Cancel;
+    let report = sandbox.run_with(Kind::Move, "from/tree", &control, &mut ask, &options);
+    assert!(report.cancelled);
+    // Every file is in exactly one place.
+    let (from, to) = (sandbox.files("from").len(), sandbox.files("to").len());
+    assert_eq!(from + to, 300);
+    assert!(from > 0 && to > 0, "{from} {to}");
+    sandbox.assert_tidy();
 }
 
 #[test]
@@ -544,6 +652,7 @@ fn crash_child() {
     let options = Options {
         never_rename,
         on_step: Some(&crash),
+        ..Default::default()
     };
     let journal = check(&root, "journal");
     run(

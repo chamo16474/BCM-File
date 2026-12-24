@@ -58,9 +58,9 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P2 Crash recovery
 
-\- \[ ] P2 Optional checksum verification
+\- \[x] P2 Optional checksum verification
 
-\- \[ ] P2 Long paths, symlinks and junctions
+\- \[x] P2 Long paths, symlinks and junctions
 
 \- \[ ] P2 Show which app is locking a file
 

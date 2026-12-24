@@ -12,12 +12,18 @@ workspace = true
 
 [dependencies]
 bcm-core.workspace = true
+blake3.workspace = true
 bcm-fs.workspace = true
 thiserror.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_RestartManager",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
 ] }
 
 [dev-dependencies]

@@ -13,6 +13,9 @@ use windows::Win32::Foundation::{
     GENERIC_WRITE, HANDLE,
 };
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Ioctl::{FSCTL_GET_REPARSE_POINT, FSCTL_SET_REPARSE_POINT};
+use windows::Win32::System::SystemServices::{IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK};
 use windows::core::{Error, HSTRING, Result};
 
 use crate::control::Control;
@@ -58,6 +61,12 @@ pub struct Item {
     pub identity: Identity,
     times: FILE_BASIC_INFO,
 }
+
+// SAFETY: a file handle may be used and closed on any thread, and nothing here changes the
+// position in the file.
+unsafe impl Send for Item {}
+// SAFETY: as above. All methods only query through the handle.
+unsafe impl Sync for Item {}
 
 impl Drop for Item {
     fn drop(&mut self) {
@@ -272,6 +281,99 @@ pub fn copy(from: &Path, to: &Path, control: &Control) -> Result<()> {
     };
     // SAFETY: the names, parameters and context live through the call.
     unsafe { CopyFile2(&from, &to, Some(&parameters)) }
+}
+
+/// Sets the OneDrive marks: "pinned" for always kept, "unpinned" for online only.
+pub fn set_pinned(path: &Path, pinned: bool) -> Result<()> {
+    let marks = FILE_ATTRIBUTE_PINNED.0 | FILE_ATTRIBUTE_UNPINNED.0;
+    let mark = if pinned {
+        FILE_ATTRIBUTE_PINNED.0
+    } else {
+        FILE_ATTRIBUTE_UNPINNED.0
+    };
+    // Windows accepts these here, and ignores all others that only it can change.
+    let kept = COPIED_ATTRIBUTES | FILE_ATTRIBUTE_NO_SCRUB_DATA.0;
+    let attributes = Item::look(path)?.attributes & !marks & kept;
+    set_attributes(path, attributes | mark)
+}
+
+pub fn set_attributes(path: &Path, attributes: u32) -> Result<()> {
+    // SAFETY: the name is null-terminated and lives through the call.
+    unsafe { SetFileAttributesW(&long(path)?, FILE_FLAGS_AND_ATTRIBUTES(attributes)) }
+}
+
+/// Creates a link that points to the same place as `from`. Fails if `to` exists.
+pub fn copy_link(from: &Path, to: &Path, folder: bool) -> Result<()> {
+    // The documented most that a reparse point can hold, and its header.
+    const MOST: usize = 16 * 1024;
+    const HEADER: usize = 8;
+    let open = |path: &Path, access: u32| {
+        let name = long(path)?;
+        // SAFETY: the name is null-terminated and lives through the call.
+        unsafe {
+            CreateFileW(
+                &name,
+                access,
+                FILE_SHARE_READ,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                None,
+            )
+        }
+    };
+    let mut data = vec![0u8; MOST];
+    let mut length = 0;
+    let source = open(from, FILE_READ_ATTRIBUTES.0)?;
+    // SAFETY: the handle is open, and the buffer has the given size. Closed once.
+    let read = unsafe {
+        let result = DeviceIoControl(
+            source,
+            FSCTL_GET_REPARSE_POINT,
+            None,
+            0,
+            Some(data.as_mut_ptr().cast()),
+            data.len() as u32,
+            Some(&mut length),
+            None,
+        );
+        let _ = CloseHandle(source);
+        result
+    };
+    read?;
+    let tag = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+    if (length as usize) < HEADER
+        || ![IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT].contains(&tag)
+    {
+        return Err(ERROR_NOT_SUPPORTED.into());
+    }
+    if folder {
+        create_folder(to)?;
+    } else {
+        create_file(to)?;
+    }
+    let result = open(to, GENERIC_WRITE.0).and_then(|target| {
+        // SAFETY: the handle is open, and the buffer holds `length` bytes. Closed once.
+        unsafe {
+            let result = DeviceIoControl(
+                target,
+                FSCTL_SET_REPARSE_POINT,
+                Some(data.as_ptr().cast()),
+                length,
+                None,
+                0,
+                None,
+                None,
+            );
+            let _ = CloseHandle(target);
+            result
+        }
+    });
+    if result.is_err() {
+        // Empty, and made a moment ago.
+        let _ = Item::open(to).and_then(Item::delete);
+    }
+    result
 }
 
 /// Gives a new file or folder the times and attributes of `source`, and writes it to the disk.
