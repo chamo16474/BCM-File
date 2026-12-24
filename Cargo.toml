@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/bcm-core", "crates/bcm-app", "xtask"]
+members = ["crates/bcm-core", "crates/bcm-app", "prototypes", "xtask"]
 
 [workspace.package]
 version = "0.0.1"
@@ -12,8 +12,14 @@ publish = false
 
 [workspace.dependencies]
 bcm-core = { path = "crates/bcm-core" }
+gpui = "=0.3.0"
+gpui-component = "=1.1.0"
+gpui_platform = "=0.3.0"
 rpassword = "7"
 sha2 = "0.11.3"
+tempfile = "3.27.0"
+# Same version as GPUI, so both share one set of bindings.
+windows = "0.62"
 winresource = "0.1.34"
 
 [workspace.lints.rust]

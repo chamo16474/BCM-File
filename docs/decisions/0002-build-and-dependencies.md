@@ -7,7 +7,7 @@
 ## Decision
 - Pin the Rust toolchain in `rust-toolchain.toml` and commit `Cargo.lock`.
 - Link the C runtime statically, so executables run in a clean Windows Sandbox.
-- Allow only the licenses listed in `deny.toml`. Adding one needs the owner's approval.
+- Allow only the permissive licenses in `deny.toml`. Copyleft licenses need the owner's approval.
 - Pin GitHub Actions by commit, because tags can be moved.
 - Avoid releases that are only a few days old for security-sensitive crates.
   `rpassword` stays on 7.x for this reason: 8.0.0 was published on 2026-12-24.
