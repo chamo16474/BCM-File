@@ -22,7 +22,7 @@ use crate::control::Control;
 
 /// Attributes that a copy takes over. Others describe the storage, such as "compressed" or
 /// "online only".
-const COPIED_ATTRIBUTES: u32 = FILE_ATTRIBUTE_READONLY.0
+pub const COPIED_ATTRIBUTES: u32 = FILE_ATTRIBUTE_READONLY.0
     | FILE_ATTRIBUTE_HIDDEN.0
     | FILE_ATTRIBUTE_SYSTEM.0
     | FILE_ATTRIBUTE_ARCHIVE.0
@@ -59,6 +59,8 @@ pub struct Item {
     /// A symlink, junction or mount point. OneDrive files are not links.
     pub link: bool,
     pub identity: Identity,
+    /// The number of names (hard links) that the content has.
+    pub links: u32,
     times: FILE_BASIC_INFO,
 }
 
@@ -115,11 +117,13 @@ impl Item {
                 size: 0,
                 modified: 0,
             },
+            links: 1,
             times: FILE_BASIC_INFO::default(),
         };
         item.times = item.query(FileBasicInfo)?;
         item.attributes = item.times.FileAttributes;
         let standard: FILE_STANDARD_INFO = item.query(FileStandardInfo)?;
+        item.links = standard.NumberOfLinks;
         if item.attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
             const NAME_SURROGATE: u32 = 0x2000_0000;
             let tag: FILE_ATTRIBUTE_TAG_INFO = item.query(FileAttributeTagInfo)?;
@@ -147,6 +151,11 @@ impl Item {
             )
         }?;
         Ok(info)
+    }
+
+    /// In tenths of microseconds since 1601.
+    pub fn created(&self) -> i64 {
+        self.times.CreationTime
     }
 
     pub fn is_dir(&self) -> bool {
@@ -215,6 +224,13 @@ pub fn rename(from: &Path, to: &Path) -> Result<()> {
     let (from, to) = (long(from)?, long(to)?);
     // SAFETY: both names are null-terminated and live through the call.
     unsafe { MoveFileExW(&from, &to, MOVEFILE_WRITE_THROUGH) }
+}
+
+/// Puts `new` in the place of `old`, which keeps its permissions and other attributes.
+pub fn replace(old: &Path, new: &Path) -> Result<()> {
+    let (old, new) = (long(old)?, long(new)?);
+    // SAFETY: both strings live for the duration of the call.
+    unsafe { ReplaceFileW(&old, &new, None, REPLACE_FILE_FLAGS(0), None, None) }
 }
 
 pub fn create_folder(path: &Path) -> Result<()> {

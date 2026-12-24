@@ -98,6 +98,11 @@ commands! {
     CompareFolders, "tools.compare-folders", "Compare and synchronize folders...", [];
     CompareFiles, "tools.compare-files", "Compare two files", [];
     ConvertImages, "tools.images", "Convert, resize or rotate pictures...", [];
+    Lock, "security.lock", "Lock with a password (beta)...", [];
+    Unlock, "security.unlock", "Unlock...", [];
+    ChangeLockPassword, "security.password", "Change the password of a locked file...", [];
+    Shred, "security.shred", "Shred for good...", [];
+    ForgetPasswords, "security.forget", "Forget the passwords of archives", [];
     VerifyCopies, "edit.verify-copies", "Verify copies by checksum, on or off", [];
     KeepOnDevice, "cloud.keep", "Always keep on this device", [];
     FreeUpSpace, "cloud.free", "Free up space", [];
@@ -135,6 +140,8 @@ impl Command {
             Self::FreeUpSpace => "Free up",
             Self::ExtractHere => "Extract",
             Self::Compress => "Compress",
+            Self::Lock => "Lock",
+            Self::Shred => "Shred",
             Self::FindDuplicates => "Duplicates",
             Self::MeasureSpace => "Space",
             Self::CompareFolders => "Compare",

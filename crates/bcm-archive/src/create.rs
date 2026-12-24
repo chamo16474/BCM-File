@@ -177,7 +177,7 @@ pub fn change(
     if (now.len(), now.modified().ok()) != (before.len(), before.modified().ok()) {
         return Err(Error::Refused("Another program changed the archive".into()));
     }
-    win::replace(archive, &part.0)?;
+    bcm_ops::win::replace(archive, &part.0).map_err(std::io::Error::from)?;
     Ok(New {
         path: archive.to_owned(),
         files,

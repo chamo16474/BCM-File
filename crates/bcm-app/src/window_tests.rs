@@ -832,3 +832,58 @@ fn pictures_are_changed_into_new_files(cx: &mut TestAppContext) {
     assert_eq!((made.width(), made.height()), (10, 5));
     assert!(from.join("sun.png").exists());
 }
+
+#[gpui::test]
+fn a_folder_is_locked_and_unlocked_with_the_recovery_key(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["diary/monday.txt", "other.txt"]);
+    window.select("diary");
+    window.run(Command::Lock);
+    window.fill(&["too short", "too short"]);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Form);
+    window.fill(&["rain on the roof", "rain on the roof"]);
+    window.wait_for_page();
+    let folder = window.root.join("from/diary");
+    // Nothing is deleted before the user has seen the key and agreed.
+    assert!(folder.join("monday.txt").exists());
+    let key = window.read(|browser| match &browser.results {
+        Some(Page::Recovery(page)) => page.key_for_test(),
+        _ => panic!("no recovery key"),
+    });
+    assert!(window.debug_bounds("recovery-key").is_some());
+    window.click("button-I saved the key. Delete 1 file");
+    window.wait_for_file(&folder, false);
+    assert_eq!(window.wait_for_tasks(), "Deleted 1 file.");
+
+    window.select("diary.bcmlock");
+    window.run(Command::Open);
+    window.fill(&["wrong password"]);
+    window.wait("another question", |browser| {
+        browser.overlay == Overlay::Form
+    });
+    window.fill(&[&key.to_lowercase()]);
+    window.wait_for_file(&folder.join("monday.txt"), true);
+    assert_eq!(window.wait_for_tasks(), "Unlocked as diary.");
+    assert_eq!(
+        fs::read_to_string(folder.join("monday.txt")).unwrap(),
+        "text of diary/monday.txt"
+    );
+}
+
+#[gpui::test]
+fn shredding_asks_first(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["old/a.txt", "old/b.txt", "stay.txt"]);
+    window.select("old");
+    window.run(Command::Shred);
+    window.wait("the question", |browser| {
+        browser.overlay == Overlay::Confirm
+    });
+    let old = window.root.join("from/old");
+    assert!(old.join("a.txt").exists());
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| browser.reply(Reply::Yes, window, cx));
+    });
+    window.wait_for_file(&old, false);
+    assert_eq!(window.wait_for_tasks(), "Deleted 2 files.");
+    assert!(window.root.join("from/stay.txt").exists());
+}

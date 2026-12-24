@@ -11,6 +11,7 @@ license-file = "LICENSE"
 publish = false
 
 [workspace.dependencies]
+age = { version = "0.13", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 sevenz-rust2 = { version = "0.30", default-features = false, features = [
     "aes256",
@@ -29,6 +30,7 @@ bcm-core = { path = "crates/bcm-core" }
 bcm-fs = { path = "crates/bcm-fs" }
 bcm-ops = { path = "crates/bcm-ops" }
 bcm-search = { path = "crates/bcm-search" }
+bcm-vault = { path = "crates/bcm-vault" }
 bcm-shell-host = { path = "crates/bcm-shell-host" }
 blake3 = "1.8.9"
 gpui = "=0.3.0"
@@ -75,3 +77,10 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Stretching a password takes minutes without optimization.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3

@@ -7,6 +7,10 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+- **04:04, security:** folders and files can be locked with a password (`age`, post-quantum keys),
+  with a recovery key that is shown once. The originals go only after the result was opened again and the user
+  has agreed. Shredder with an honest note about SSD, USB, network and OneDrive. Tests change and cut the
+  locked file at many places, and every damage is noticed. Marked as beta until someone independent has reviewed it.
 - **03:43, file tools:** checksums (SHA-256, SHA-512, BLAKE3) with comparison, split and join with
   a built-in check, duplicate finder, comparing and synchronizing two folders, comparing two files line by
   line, a map of the used space, and converting, resizing and rotating pictures. All are in the right-click

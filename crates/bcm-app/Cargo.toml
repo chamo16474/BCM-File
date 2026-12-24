@@ -20,6 +20,7 @@ bcm-core.workspace = true
 bcm-fs.workspace = true
 bcm-ops.workspace = true
 bcm-search.workspace = true
+bcm-vault.workspace = true
 bcm-shell-host.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true

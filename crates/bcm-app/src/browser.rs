@@ -45,6 +45,7 @@ use crate::search::Finder;
 use crate::settings_page::SettingsPage;
 use crate::tab::{LoadState, Pick, Tab};
 use crate::tasks::Task;
+use crate::vault;
 
 /// How often to look for changed Windows settings and drives.
 const POLL_WINDOWS: Duration = Duration::from_secs(2);
@@ -932,6 +933,8 @@ impl Browser {
     fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab().archive.is_some() && !self.acting_elsewhere {
             self.open_from_archive(path, window, cx);
+        } else if vault::is_locked(&path) {
+            self.ask_unlock(path, None, window, cx);
         } else if bcm_archive::Format::of(&path).is_some() {
             self.navigate(path, window, cx);
         } else {
@@ -1426,6 +1429,11 @@ impl Browser {
             },
             Command::Compress => self.ask_to_compress(window, cx),
             Command::TestArchive => self.test_archives(window, cx),
+            Command::Lock => self.ask_lock(window, cx),
+            Command::Unlock => self.unlock_selected(window, cx),
+            Command::ChangeLockPassword => self.ask_new_password(window, cx),
+            Command::Shred => self.ask_shred(window, cx),
+            Command::ForgetPasswords => self.forget_passwords(),
             Command::Checksums => self.ask_checksums(window, cx),
             Command::SplitFile => self.ask_split(window, cx),
             Command::JoinParts => self.join_parts(window, cx),
@@ -1520,6 +1528,10 @@ fn works_in_archives(command: Command) -> bool {
             | Command::ImportProfile
             | Command::KeepOnDevice
             | Command::FreeUpSpace
+            | Command::Lock
+            | Command::Unlock
+            | Command::ChangeLockPassword
+            | Command::Shred
             | Command::Checksums
             | Command::SplitFile
             | Command::JoinParts

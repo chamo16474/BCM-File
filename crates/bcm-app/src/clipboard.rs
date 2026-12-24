@@ -16,7 +16,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_MOVE};
+use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
 };
@@ -138,6 +138,27 @@ pub fn put(files: &Files) -> Result<()> {
     // First the effect: files without it would be copied although they were cut.
     clipboard.set(effect_format(), &effect.0.to_le_bytes())?;
     clipboard.set(CF_HDROP.0.into(), &encode(&files.paths))
+}
+
+/// Puts a secret on the clipboard, but not into its history and not onto other devices.
+pub fn put_secret(text: &str) -> Result<()> {
+    let clipboard = Clipboard::open()?;
+    // SAFETY: the clipboard is open.
+    unsafe { EmptyClipboard() }?;
+    // Documented under "Cloud Clipboard and Clipboard History Formats". Set before the text,
+    // so that it is never there without them.
+    for name in [
+        w!("ExcludeClipboardContentFromMonitorProcessing"),
+        w!("CanIncludeInClipboardHistory"),
+        w!("CanUploadToCloudClipboard"),
+    ] {
+        // SAFETY: the name is null-terminated.
+        let format = unsafe { RegisterClipboardFormatW(name) };
+        clipboard.set(format, &0u32.to_le_bytes())?;
+    }
+    let units = text.encode_utf16().chain([0]);
+    let bytes: Vec<u8> = units.flat_map(u16::to_le_bytes).collect();
+    clipboard.set(CF_UNICODETEXT.0.into(), &bytes)
 }
 
 /// The files on the clipboard, and a number that changes when the clipboard does.

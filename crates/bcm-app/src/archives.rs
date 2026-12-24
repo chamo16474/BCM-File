@@ -51,7 +51,7 @@ struct Contents {
 pub struct Archives {
     last: Arc<Mutex<Option<Contents>>>,
     /// Only in memory, and only until the program ends.
-    passwords: Arc<Mutex<HashMap<PathBuf, String>>>,
+    pub passwords: Arc<Mutex<HashMap<PathBuf, String>>>,
 }
 
 /// Finds the archive in a path such as `C:\a.zip\folder`. Reads the disk only if a part of the

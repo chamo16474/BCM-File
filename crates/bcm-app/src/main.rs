@@ -27,6 +27,7 @@ mod tasks;
 mod toolbar;
 mod tools;
 mod ui;
+mod vault;
 #[cfg(test)]
 mod window_tests;
 

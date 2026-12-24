@@ -22,6 +22,7 @@ use gpui_component::ActiveTheme;
 use crate::browser::{Browser, Overlay, lock};
 use crate::history;
 use crate::ui::{command_icon, icon};
+use crate::vault::is_locked;
 
 /// Extensions that need longer are given up, and their process is restarted.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -49,6 +50,12 @@ const ITEM: &[&[Command]] = &[
         Command::CompareFolders,
         Command::MeasureSpace,
         Command::Checksums,
+    ],
+    &[
+        Command::Lock,
+        Command::Unlock,
+        Command::ChangeLockPassword,
+        Command::Shred,
     ],
     &[Command::KeepOnDevice, Command::FreeUpSpace],
     &[Command::Properties],
@@ -241,6 +248,11 @@ impl Browser {
             Command::CompareFolders => folders && paths.len() == 2,
             Command::CompareFiles => !folders && paths.len() == 2,
             Command::Checksums => !folders,
+            Command::Lock => paths.len() == 1 && !is_locked(&paths[0]),
+            Command::Unlock | Command::ChangeLockPassword => {
+                paths.len() == 1 && is_locked(&paths[0])
+            }
+            Command::Shred => about != About::Folder,
             Command::JoinParts => paths.len() == 1 && first_part(&paths[0]).is_some(),
             Command::ConvertImages => paths.iter().all(|path| {
                 let ending = path.extension().and_then(|ending| ending.to_str());

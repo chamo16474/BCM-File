@@ -25,6 +25,7 @@ use crate::format;
 use crate::operations::items_text;
 use crate::tab::name_of;
 use crate::ui::{button, icon};
+use crate::vault::Recovery;
 
 const LINE: f32 = 28.;
 const FONT: &str = "Cascadia Mono";
@@ -36,6 +37,8 @@ pub enum Page {
     Compare(Comparison),
     Diff(Diff),
     Space(Space),
+    /// The recovery key after locking.
+    Recovery(Box<Recovery>),
 }
 
 pub struct Lines {
@@ -194,7 +197,7 @@ impl Space {
     }
 }
 
-fn check(on: bool, cx: &App) -> Div {
+pub fn check(on: bool, cx: &App) -> Div {
     div()
         .flex_none()
         .size(px(16.))
@@ -212,7 +215,7 @@ fn check(on: bool, cx: &App) -> Div {
         })
 }
 
-fn tool(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+pub fn tool(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     let label = label.into();
     button(id, label.clone(), cx)
         .px_3()
@@ -265,6 +268,7 @@ impl Browser {
             Some(Page::Compare(_)) => "Compare folders".into(),
             Some(Page::Diff(_)) => "Compare files".into(),
             Some(Page::Space(page)) => format!("Space used by {}", name_of(&page.sizes.root)),
+            Some(Page::Recovery(_)) => "Locked".into(),
             None => String::new(),
         }
     }
@@ -277,6 +281,7 @@ impl Browser {
             Page::Compare(page) => self.render_comparison(page, cx),
             Page::Diff(page) => self.render_diff(page, cx),
             Page::Space(page) => self.render_space(page, cx),
+            Page::Recovery(page) => self.render_recovery(page, cx),
         };
         let head = div()
             .flex()

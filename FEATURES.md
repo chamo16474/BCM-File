@@ -190,15 +190,15 @@ P1-P5 = the phase in which the feature is built.
 
 \## Security
 
-\- \[ ] P4 Folder lock with real encryption
+\- \[x] P4 Folder lock with real encryption
 
-\- \[ ] P4 Recovery key
+\- \[x] P4 Recovery key
 
-\- \[ ] P4 File shredder with honest SSD warning
+\- \[x] P4 File shredder with honest SSD warning
 
 \- \[ ] P5 Vault opened as a virtual drive
 
-\- \[ ] P5 Destroy vault
+\- \[x] P5 Destroy vault
 
 
 

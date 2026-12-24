@@ -18,7 +18,7 @@ pub mod split;
 mod undo;
 pub mod users;
 mod verify;
-mod win;
+pub mod win;
 
 pub use control::Control;
 pub use engine::{Change, Choice, Conflict, Kind, Operation, Options, Problem, Report, Step, run};

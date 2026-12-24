@@ -7,8 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Storage::FileSystem::{
-    FileTimeToLocalFileTime, GetDiskFreeSpaceExW, LocalFileTimeToFileTime, REPLACE_FILE_FLAGS,
-    ReplaceFileW,
+    FileTimeToLocalFileTime, GetDiskFreeSpaceExW, LocalFileTimeToFileTime,
 };
 use windows::Win32::System::WindowsProgramming::{DosDateTimeToFileTime, FileTimeToDosDateTime};
 use windows::core::HSTRING;
@@ -67,12 +66,4 @@ pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     // SAFETY: `free` is valid for the duration of the call.
     unsafe { GetDiskFreeSpaceExW(&HSTRING::from(folder), Some(&mut free), None, None) }.ok()?;
     Some(free)
-}
-
-/// Puts `new` in the place of `old`, which keeps its permissions and other attributes.
-pub(crate) fn replace(old: &Path, new: &Path) -> std::io::Result<()> {
-    let (old, new) = (HSTRING::from(old), HSTRING::from(new));
-    // SAFETY: both strings live for the duration of the call.
-    unsafe { ReplaceFileW(&old, &new, None, REPLACE_FILE_FLAGS(0), None, None) }?;
-    Ok(())
 }
