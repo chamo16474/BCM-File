@@ -14,9 +14,9 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Favorites, recent folders, saved sessions
 
-\- \[ ] P1 Resizable sidebar with filter and full names on hover
+\- \[x] P1 Resizable sidebar with filter and full names on hover
 
-\- \[ ] P1 Full keyboard control and custom shortcuts
+\- \[x] P1 Full keyboard control and custom shortcuts
 
 \- \[x] P1 Command palette
 
@@ -32,7 +32,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Sort, group and live filter
 
-\- \[ ] P1 Custom columns and per-folder settings
+\- \[x] P1 Custom columns and per-folder settings
 
 \- \[x] P1 Hidden files and file extensions
 
@@ -204,7 +204,7 @@ P1-P5 = the phase in which the feature is built.
 
 \## Developer tools
 
-\- \[ ] P1 Open terminal here
+\- \[x] P1 Open terminal here
 
 \- \[ ] P3 Command line options
 
@@ -232,7 +232,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Author signature and About window
 
-\- \[ ] P1 Keyboard access and screen reader labels
+\- \[x] P1 Keyboard access and screen reader labels
 
 \- \[ ] P3 Translations, including Sinhala and Tamil
 

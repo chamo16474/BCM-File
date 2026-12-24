@@ -12,7 +12,7 @@ use bcm_fs::places::DriveKind;
 use gpui::{
     Action, AnyElement, App, Context, Div, Hsla, KeyBinding, KeyDownEvent, MouseButton,
     MouseMoveEvent, NavigationDirection, Pixels, Role, SharedString, Stateful, Window, actions,
-    div, prelude::*, px, uniform_list,
+    div, prelude::*, px, transparent_black, uniform_list,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
@@ -29,7 +29,10 @@ use crate::tab::{LoadState, name_of};
 #[action(namespace = bcm_files, no_json)]
 pub struct Run(pub Command);
 
-actions!(bcm_files, [PaletteUp, PaletteDown, Dismiss]);
+actions!(
+    bcm_files,
+    [PaletteUp, PaletteDown, Dismiss, FocusNext, FocusPrevious]
+);
 
 const ICON_FONT: &str = "Segoe Fluent Icons";
 const FOLDER: &str = "\u{e8b7}";
@@ -53,6 +56,10 @@ const RECENT_SHOWN: usize = 5;
 
 pub fn bind_keys(settings: &Settings, cx: &mut App) {
     let mut bindings = vec![
+        KeyBinding::new("tab", FocusNext, Some("Browser")),
+        KeyBinding::new("shift-tab", FocusPrevious, Some("Browser")),
+        KeyBinding::new("tab", FocusNext, Some("Browser > Input")),
+        KeyBinding::new("shift-tab", FocusPrevious, Some("Browser > Input")),
         KeyBinding::new("up", PaletteUp, Some("Palette > Input")),
         KeyBinding::new("down", PaletteDown, Some("Palette > Input")),
         KeyBinding::new("escape", Dismiss, Some("Browser")),
@@ -103,9 +110,13 @@ fn button(
     cx: &App,
 ) -> Stateful<Div> {
     let label = label.into();
-    let hover = cx.theme().list_hover;
+    let (hover, ring) = (cx.theme().list_hover, cx.theme().ring);
     div()
         .id(id)
+        .tab_index(0)
+        .border_1()
+        .border_color(transparent_black())
+        .focus_visible(move |style| style.border_color(ring))
         .role(Role::Button)
         .aria_label(label.clone())
         .flex()
@@ -116,6 +127,19 @@ fn button(
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+}
+
+/// One line of the sidebar.
+struct Place {
+    section: &'static str,
+    /// Position in its section, before filtering.
+    index: usize,
+    glyph: &'static str,
+    label: String,
+    path: PathBuf,
+    depth: usize,
+    /// `None` for places that are not in the tree.
+    expanded: Option<bool>,
 }
 
 fn row_height(settings: &Settings) -> Pixels {
@@ -326,6 +350,8 @@ impl Browser {
                 .items_center()
                 .child(
                     button(("crumb", index), name.clone(), cx)
+                        // Reached through "Up" and "Edit path", to keep the Tab order short.
+                        .tab_stop(false)
                         .px_1()
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -363,13 +389,18 @@ impl Browser {
             .enumerate()
             .map(|(index, tab)| {
                 let active = index == active_tab;
-                let (hover, background) = (cx.theme().list_hover, cx.theme().background);
+                let theme = cx.theme();
+                let (hover, background, ring) = (theme.list_hover, theme.background, theme.ring);
                 let full_path: SharedString = tab.path.to_string_lossy().into_owned().into();
                 div()
                     .id(("tab", tab.id as usize))
                     .role(Role::Tab)
                     .aria_label(tab.title())
                     .aria_selected(active)
+                    .tab_index(0)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(move |style| style.border_color(ring))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -395,6 +426,7 @@ impl Browser {
                     .child(div().min_w_0().truncate().text_sm().child(tab.title()))
                     .child(
                         button(("close", tab.id as usize), "Close tab", cx)
+                            .tab_stop(false)
                             .size(px(20.))
                             .rounded(px(4.))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -407,6 +439,7 @@ impl Browser {
         div()
             .id(("tabs", pane))
             .role(Role::TabList)
+            .aria_label("Open folders")
             .flex()
             .flex_none()
             .px_1()
@@ -425,38 +458,27 @@ impl Browser {
 
     // ---- Sidebar ----
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Every line of the sidebar, from top to bottom, that matches its filter.
+    fn places(&self, cx: &App) -> Vec<Place> {
         let filter = self.sidebar_input.read(cx).value().to_lowercase();
-        let wanted = |label: &str| filter.is_empty() || label.to_lowercase().contains(&filter);
-        let mut items: Vec<AnyElement> = Vec::new();
-
+        let recent = &self.settings.recent[..self.settings.recent.len().min(RECENT_SHOWN)];
         let groups = [
             ("Favorites", STAR, &self.settings.favorites[..]),
-            (
-                "Recent",
-                CLOCK,
-                &self.settings.recent[..self.settings.recent.len().min(RECENT_SHOWN)],
-            ),
+            ("Recent", CLOCK, recent),
         ];
-        for (title, glyph, paths) in groups {
-            let rows: Vec<_> = paths
-                .iter()
-                .filter(|path| wanted(&name_of(path)))
-                .enumerate()
-                .map(|(index, path)| {
-                    self.place((title, index), glyph, name_of(path), path, 0, None, cx)
-                })
-                .collect();
-            if !rows.is_empty() {
-                items.push(heading(title, cx));
-                items.extend(rows);
-            }
+        let mut places = Vec::new();
+        for (section, glyph, paths) in groups {
+            places.extend(paths.iter().enumerate().map(|(index, path)| Place {
+                section,
+                index,
+                glyph,
+                label: name_of(path),
+                path: path.clone(),
+                depth: 0,
+                expanded: None,
+            }));
         }
-        items.push(heading("Folders", cx));
         for (index, row) in self.tree_rows().into_iter().enumerate() {
-            if !wanted(&row.label) {
-                continue;
-            }
             let drive = self.drives.iter().find(|drive| drive.root == row.path);
             let glyph = match drive.map(|drive| drive.kind) {
                 Some(DriveKind::Network) => NETWORK_DRIVE,
@@ -464,16 +486,82 @@ impl Browser {
                 None if row.depth == 0 => CLOUD,
                 None => FOLDER,
             };
-            let id = ("tree", index);
-            items.push(self.place(
-                id,
+            places.push(Place {
+                section: "Folders",
+                index,
                 glyph,
-                row.label,
-                &row.path,
-                row.depth,
-                Some(row.expanded),
-                cx,
-            ));
+                label: row.label,
+                path: row.path,
+                depth: row.depth,
+                expanded: Some(row.expanded),
+            });
+        }
+        places.retain(|place| filter.is_empty() || place.label.to_lowercase().contains(&filter));
+        places
+    }
+
+    fn on_tree_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let places = self.places(cx);
+        let at = self.place.min(places.len().saturating_sub(1));
+        let Some(place) = places.get(at) else {
+            return;
+        };
+        let target = match event.keystroke.key.as_str() {
+            "down" => at + 1,
+            "up" => at.saturating_sub(1),
+            "home" => 0,
+            "end" => places.len() - 1,
+            "right" => match place.expanded {
+                Some(false) => {
+                    self.toggle_tree(place.path.clone(), cx);
+                    at
+                }
+                Some(true) => at + 1,
+                None => at,
+            },
+            "left" => match place.expanded {
+                Some(true) => {
+                    self.toggle_tree(place.path.clone(), cx);
+                    at
+                }
+                // The parent is the nearest line above that is less indented.
+                _ => places[..at]
+                    .iter()
+                    .rposition(|above| above.depth < place.depth)
+                    .unwrap_or(at),
+            },
+            "enter" | "space" => {
+                self.navigate(place.path.clone(), window, cx);
+                self.focus_list(window, cx);
+                at
+            }
+            _ => return,
+        };
+        self.place = target.min(places.len() - 1);
+        // Headings take a place in the scrolled column too.
+        let headings = places[..=self.place]
+            .chunk_by(|a, b| a.section == b.section)
+            .count();
+        self.tree_scroll.scroll_to_item(self.place + headings);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.tree_focus.is_focused(window);
+        let places = self.places(cx);
+        let current = self.place.min(places.len().saturating_sub(1));
+        let mut items: Vec<AnyElement> = Vec::new();
+        let mut section = "";
+        for (position, place) in places.into_iter().enumerate() {
+            if place.section != section {
+                section = place.section;
+                items.push(heading(section, cx));
+            }
+            items.push(self.render_place(place, position, focused && position == current, cx));
         }
 
         div()
@@ -492,39 +580,39 @@ impl Browser {
                     .id("places")
                     .role(Role::Tree)
                     .aria_label("Places")
+                    .track_focus(&self.tree_focus)
+                    .on_key_down(cx.listener(Self::on_tree_key))
                     .flex_1()
                     .min_h_0()
                     .px_2()
                     .pb_2()
                     .overflow_y_scroll()
+                    .track_scroll(&self.tree_scroll)
                     .children(items),
             )
     }
 
     /// One line in the sidebar. The full path appears on hover.
-    #[allow(clippy::too_many_arguments)]
-    fn place(
+    fn render_place(
         &self,
-        id: (&'static str, usize),
-        glyph: &'static str,
-        label: String,
-        path: &Path,
-        depth: usize,
-        expanded: Option<bool>,
+        place: Place,
+        position: usize,
+        focused: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (hover, active) = (cx.theme().list_hover, cx.theme().list_active);
-        let full_path: SharedString = path.to_string_lossy().into_owned().into();
-        let (open, toggle) = (path.to_owned(), path.to_owned());
-        let arrow = expanded.map(|expanded| {
+        let theme = cx.theme();
+        let (hover, active, ring) = (theme.list_hover, theme.list_active, theme.ring);
+        let full_path: SharedString = place.path.to_string_lossy().into_owned().into();
+        let here = self.tab().path == place.path;
+        let (open, toggle) = (place.path.clone(), place.path);
+        let arrow = place.expanded.map(|expanded| {
             div()
                 .id("arrow")
+                .flex_none()
                 .size(px(16.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .role(Role::Button)
-                .aria_label(if expanded { "Collapse" } else { "Expand" })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.toggle_tree(toggle.clone(), cx);
@@ -532,27 +620,35 @@ impl Browser {
                 .child(icon(if expanded { DOWN } else { RIGHT }).text_size(px(9.)))
         });
         div()
-            .id(id)
+            .id((place.section, place.index))
             .role(Role::TreeItem)
-            .aria_label(label.clone())
+            .aria_label(place.label.clone())
+            .aria_description(full_path.clone())
+            .aria_level(place.depth + 1)
+            .aria_selected(here)
+            .when_some(place.expanded, |row, expanded| row.aria_expanded(expanded))
+            .when(focused, |row| row.aria_active_descendant())
             .flex()
             .items_center()
             .gap_1()
             .h(row_height(&self.settings))
-            .pl(px(4. + 14. * depth as f32))
+            .pl(px(4. + 14. * place.depth as f32))
             .pr_1()
             .rounded(px(6.))
+            .border_1()
+            .border_color(if focused { ring } else { transparent_black() })
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .when(self.tab().path == path, |row| row.bg(active))
+            .when(here, |row| row.bg(active))
             .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
+                this.place = position;
                 this.navigate(open.clone(), window, cx);
                 this.focus_list(window, cx);
             }))
             .children(arrow)
-            .child(icon(glyph).text_color(cx.theme().primary))
-            .child(div().min_w_0().truncate().text_sm().child(label))
+            .child(icon(place.glyph).text_color(cx.theme().primary))
+            .child(div().min_w_0().truncate().text_sm().child(place.label))
             .into_any_element()
     }
 
@@ -566,6 +662,7 @@ impl Browser {
     ) -> impl IntoElement {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let active = pane == self.active_pane;
+        let ring = cx.theme().ring;
         let border = if active && self.panes.len() > 1 {
             cx.theme().primary
         } else {
@@ -637,6 +734,7 @@ impl Browser {
                     .bg(cx.theme().background)
                     .border_1()
                     .border_color(border)
+                    .focus_visible(move |style| style.border_color(ring))
                     .rounded(px(6.))
                     .when(tab.view.mode == ViewMode::Details, |list| {
                         list.child(self.render_header(pane, window, cx))
@@ -812,6 +910,9 @@ impl Browser {
             .role(Role::ListBoxOption)
             .aria_label(name.clone())
             .aria_selected(selected)
+            .aria_position_in_set(position + 1)
+            .aria_size_of_set(tab.shown.order.len())
+            .when(selected, |item| item.aria_active_descendant())
             .flex()
             .items_center()
             .px_1()
@@ -940,6 +1041,7 @@ impl Browser {
                 .children(crate::about().lines().map(str::to_owned))
                 .child(
                     button("close-about", "Close", cx)
+                        .track_focus(&self.about_focus)
                         .mt_3()
                         .px_4()
                         .py_1()
@@ -967,6 +1069,10 @@ impl Browser {
                     div()
                         .id("dialog")
                         .role(Role::Dialog)
+                        .aria_label(match self.overlay {
+                            Overlay::About => "About BCM Files",
+                            _ => "Command palette",
+                        })
                         .key_context("Palette")
                         .w(px(560.))
                         .max_h(px(440.))
@@ -1000,6 +1106,9 @@ impl Browser {
                 .role(Role::ListBoxOption)
                 .aria_label(command.title())
                 .aria_selected(index == self.palette_selected)
+                .when(index == self.palette_selected, |row| {
+                    row.aria_active_descendant()
+                })
                 .flex()
                 .flex_none()
                 .items_center()
@@ -1103,6 +1212,17 @@ impl Render for Browser {
             .when(!self.mica, |root| root.bg(cx.theme().secondary))
             .on_action(cx.listener(|this, run: &Run, window, cx| this.run(run.0, window, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
+                // An open dialog keeps the focus.
+                if this.overlay == Overlay::None {
+                    window.focus_next(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &FocusPrevious, window, cx| {
+                if this.overlay == Overlay::None {
+                    window.focus_prev(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &PaletteUp, _, cx| this.move_palette(-1, cx)))
             .on_action(cx.listener(|this, _: &PaletteDown, _, cx| this.move_palette(1, cx)))
             .on_mouse_down(
@@ -1142,7 +1262,7 @@ impl Render for Browser {
                     .flex_1()
                     .min_h_0()
                     .when(self.settings.show_sidebar, |main| {
-                        main.child(self.render_sidebar(cx)).child(resizer)
+                        main.child(self.render_sidebar(window, cx)).child(resizer)
                     })
                     .child(
                         div()

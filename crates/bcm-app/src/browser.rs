@@ -85,6 +85,11 @@ pub struct Browser {
     pub path_input: Entity<InputState>,
     pub filter_input: Entity<InputState>,
     pub sidebar_input: Entity<InputState>,
+    /// The line of the sidebar that the arrow keys start from.
+    pub place: usize,
+    pub tree_focus: FocusHandle,
+    pub tree_scroll: ScrollHandle,
+    pub about_focus: FocusHandle,
     pub palette_input: Entity<InputState>,
     pub palette_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -153,6 +158,10 @@ impl Browser {
             path_input,
             filter_input,
             sidebar_input,
+            place: 0,
+            tree_focus: cx.focus_handle().tab_stop(true),
+            tree_scroll: ScrollHandle::new(),
+            about_focus: cx.focus_handle().tab_stop(true),
             palette_input,
             palette_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -202,7 +211,7 @@ impl Browser {
         self.panes.push(Pane {
             active: active.min(tabs.len() - 1),
             tabs,
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
         });
     }
 
@@ -951,7 +960,10 @@ impl Browser {
                     input.focus(window, cx);
                 });
             }
-            Command::About => self.overlay = Overlay::About,
+            Command::About => {
+                self.overlay = Overlay::About;
+                self.about_focus.focus(window, cx);
+            }
             Command::NewTab => {
                 let path = self.tab().path.clone();
                 self.open_tab(path, cx);
