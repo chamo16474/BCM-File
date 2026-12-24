@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bcm_prototypes::appearance;
+use bcm_prototypes::appearance::{Conditions, set_dark_frame};
 use bcm_prototypes::drag_out;
 use bcm_prototypes::shell_client::ShellClient;
 use bcm_prototypes::wire::MenuItem;
@@ -21,6 +21,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Root, Theme, ThemeMode};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 
 const ROWS: usize = 100_000;
 const BENCH_WARMUP_FRAMES: usize = 30;
@@ -138,7 +139,7 @@ impl Prototype {
             scroll: UniformListScrollHandle::new(),
             selected: None,
             input: cx.new(|cx| InputState::new(window, cx).placeholder("Type here with an IME")),
-            mica: appearance::mica_allowed(),
+            mica: Conditions::read().allow_mica(),
             pressed: None,
             shell: Arc::new(Mutex::new(ShellClient::new(host, Duration::from_secs(10)))),
             menu: None,
@@ -156,7 +157,7 @@ impl Prototype {
     }
 
     fn toggle_mica(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.mica = !self.mica && appearance::mica_allowed();
+        self.mica = !self.mica && Conditions::read().allow_mica();
         self.apply_backdrop(window, cx);
     }
 
@@ -167,6 +168,11 @@ impl Prototype {
             ThemeMode::Dark
         };
         Theme::change(mode, Some(window), cx);
+        // SAFETY: no arguments. During a click this window is the active one of this thread.
+        let handle = unsafe { GetActiveWindow() };
+        if let Err(error) = set_dark_frame(handle, mode.is_dark()) {
+            self.set_status(format!("Title bar theme failed: {error}"), cx);
+        }
         self.apply_backdrop(window, cx);
     }
 
@@ -334,6 +340,7 @@ impl Prototype {
                     .map(|index| {
                         div()
                             .id(index)
+                            .w_full()
                             .h(px(28.))
                             .px_3()
                             .flex()

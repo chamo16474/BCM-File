@@ -4,10 +4,19 @@
 //! killed, and the next call starts a new one. Call from a background thread only.
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+use windows::core::PCWSTR;
 
 use crate::wire::{MenuItem, Request, Response};
 
@@ -30,6 +39,8 @@ struct Host {
     child: Child,
     stdin: ChildStdin,
     responses: Receiver<Response>,
+    /// Ends the host if the app itself is killed, even when the host is hung.
+    _job: Job,
 }
 
 impl Drop for Host {
@@ -96,6 +107,10 @@ impl Host {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
+        let job = Job::holding(&child).inspect_err(|_| {
+            // Without the job the host could outlive the app, so do not use it.
+            let _ = child.kill();
+        })?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             unreachable!("both pipes were requested above");
         };
@@ -115,6 +130,70 @@ impl Host {
             child,
             stdin,
             responses,
+            _job: job,
         })
+    }
+}
+
+/// A Windows job that ends its process when the last handle closes.
+struct Job(HANDLE);
+
+// SAFETY: a job handle may be used and closed from any thread.
+unsafe impl Send for Job {}
+
+impl Job {
+    fn holding(child: &Child) -> std::io::Result<Self> {
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // Breakaway matters: programs opened from the menu must stay open, with any unsaved
+        // work, when the host is restarted or the app closes.
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        // SAFETY: the handles are open, and the pointer and size describe `limits`.
+        unsafe {
+            let job = Self(CreateJobObjectW(None, PCWSTR::null())?);
+            SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of_val(&limits) as u32,
+            )?;
+            AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle()))?;
+            Ok(job)
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: this is the only handle to the job, closed once.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cmd` stands in for the host and `ping` for a program opened from the menu.
+    #[test]
+    fn closing_the_job_ends_the_host_but_not_programs_it_opened() {
+        let mut host = Command::new("cmd")
+            .args(["/q", "/k"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let job = Job::holding(&host).unwrap();
+        let mut stdin = host.stdin.take().unwrap();
+        writeln!(stdin, "ping -n 4 127.0.0.1").unwrap();
+        let mut output = BufReader::new(host.stdout.take().unwrap()).lines();
+        let mut next_reply = || output.any(|line| line.is_ok_and(|l| l.contains("127.0.0.1:")));
+        assert!(next_reply(), "ping did not start");
+
+        drop(job);
+        assert!(!host.wait().unwrap().success() || host.try_wait().unwrap().is_some());
+        // `stdin` is still open, so only the job can have ended `cmd`.
+        assert!(next_reply(), "the opened program was ended with the host");
+        drop(stdin);
     }
 }
