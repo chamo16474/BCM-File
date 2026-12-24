@@ -35,16 +35,26 @@ commands! {
     NextTab, "tab.next", "Next tab", ["ctrl-tab"];
     PreviousTab, "tab.previous", "Previous tab", ["ctrl-shift-tab"];
     ToggleDualPane, "view.dual-pane", "Toggle dual pane", ["f3"];
+    AddPane, "pane.add", "Add another pane, up to four", ["shift-f3"];
+    ClosePane, "pane.close", "Close this pane", ["ctrl-f3"];
+    PaneLayout, "pane.layout", "Arrange the panes: grid, side by side or stacked", [];
     SwitchPane, "pane.switch", "Switch pane", ["f6"];
+    SaveWorkspace, "workspace.save", "Save the open panes and tabs as a workspace...", [];
+    ShowWorkspaces, "workspace.show", "Open a workspace...", ["ctrl-shift-o"];
     Back, "go.back", "Back", ["alt-left"];
     Forward, "go.forward", "Forward", ["alt-right"];
     Up, "go.up", "Up one folder", ["alt-up"];
     Refresh, "go.refresh", "Refresh", ["f5", "ctrl-r"];
+    GoToFolder, "go.folder", "Jump to any folder", ["ctrl-j"];
     EditPath, "go.edit-path", "Edit path", ["ctrl-l", "alt-d"];
     Filter, "view.filter", "Filter this folder", ["ctrl-f"];
     ViewDetails, "view.details", "Details view", ["ctrl-shift-6"];
     ViewList, "view.list", "List view", ["ctrl-shift-5"];
     ViewGrid, "view.grid", "Grid view", ["ctrl-shift-2"];
+    ViewGallery, "view.gallery", "Gallery view", ["ctrl-shift-1"];
+    ViewColumns, "view.columns", "Column view: parent and child folders side by side", ["ctrl-shift-7"];
+    ToggleFlat, "view.flat", "Flat view: the files of all subfolders, on or off", ["ctrl-shift-8"];
+    ToggleFolderSizes, "view.folder-sizes", "Show or hide the sizes of folders", [];
     SortByName, "sort.name", "Sort by name", [];
     SortByModified, "sort.modified", "Sort by date modified", [];
     SortByType, "sort.type", "Sort by type", [];
@@ -114,9 +124,11 @@ commands! {
     MapDrive, "network.map", "Map a network drive...", [];
     ReconnectDrive, "network.reconnect", "Reconnect this network drive", [];
     DisconnectDrive, "network.disconnect", "Disconnect this network drive", [];
+    EjectDrive, "drive.eject", "Eject this drive", [];
     ToggleFavorite, "favorite.toggle", "Add or remove this folder in favorites", ["ctrl-d"];
     OpenTerminal, "tools.terminal", "Open terminal here", ["ctrl-shift-t"];
     OpenSettings, "app.settings", "Settings", ["ctrl-,"];
+    UseAsDefault, "app.default", "Open folders and Win+E with BCM Files, or go back...", [];
     ExportProfile, "profile.export", "Export the settings as a profile to this folder", [];
     ImportProfile, "profile.import", "Import the selected profile", [];
     ResetSettings, "profile.reset", "Go back to the original settings", [];
@@ -132,6 +144,15 @@ impl Command {
             Self::ViewDetails => "Details",
             Self::ViewList => "List",
             Self::ViewGrid => "Grid",
+            Self::ViewGallery => "Gallery",
+            Self::ViewColumns => "Columns",
+            Self::ToggleFlat => "Flat",
+            Self::ToggleFolderSizes => "Folder sizes",
+            Self::AddPane => "Add pane",
+            Self::PaneLayout => "Arrange",
+            Self::ShowWorkspaces => "Workspaces",
+            Self::GoToFolder => "Jump",
+            Self::EjectDrive => "Eject",
             Self::TogglePreview => "Preview",
             Self::ToggleDualPane => "Two panes",
             Self::OpenTerminal => "Terminal",

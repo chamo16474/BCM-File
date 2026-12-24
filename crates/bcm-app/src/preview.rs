@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use bcm_core::settings::ViewMode;
 use bcm_fs::entry::Entry;
 use bcm_fs::places;
 use gpui::{
@@ -22,6 +23,7 @@ use crate::context::menu_client;
 use crate::format;
 use crate::history::Shell;
 use crate::picture::{self, Content, Key, Studio, Want, Way};
+use crate::tab::Pick;
 use crate::ui::{button, icon, item_icon};
 
 /// The selection has to stay for a moment, so that moving through a list reads nothing.
@@ -199,8 +201,14 @@ impl Browser {
         for image in std::mem::take(&mut self.unused_images) {
             cx.drop_image(image, Some(window));
         }
-        let shown = self.settings.show_preview || self.overlay == Overlay::Preview;
+        if self.tab().view.mode == ViewMode::Gallery && self.tab().selected.is_none() {
+            // Does nothing while the list is empty.
+            self.tab_mut().pick(0, Pick::Only);
+        }
         let tab = self.tab();
+        let shown = self.settings.show_preview
+            || self.overlay == Overlay::Preview
+            || matches!(tab.view.mode, ViewMode::Gallery | ViewMode::Columns);
         let entry = tab.selected.filter(|_| shown).and_then(|at| tab.entry(at));
         let key = entry.map(|entry| Key::new(&tab.path, entry));
         if key != self.preview.key {
@@ -383,7 +391,7 @@ impl Browser {
             .into_any_element()
     }
 
-    fn render_content(&self, entry: &Entry, large: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_content(&self, entry: &Entry, large: bool, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let center = || {
             div()

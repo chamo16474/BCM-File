@@ -112,6 +112,15 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::Up => "\u{e74a}",
         Command::Refresh => "\u{e72c}",
         Command::ToggleDualPane => "\u{e89f}",
+        Command::AddPane => "\u{f246}",
+        Command::PaneLayout => "\u{f0e2}",
+        Command::ShowWorkspaces | Command::SaveWorkspace => "\u{e8a9}",
+        Command::GoToFolder => "\u{e8f0}",
+        Command::ViewGallery => "\u{e91b}",
+        Command::ViewColumns => "\u{ea40}",
+        Command::ToggleFlat => "\u{e8a4}",
+        Command::ToggleFolderSizes => "\u{e9d9}",
+        Command::EjectDrive => "\u{f847}",
         Command::CommandPalette => "\u{e765}",
         Command::OpenSettings => "\u{e713}",
         Command::TogglePreview => "\u{e8a1}",
@@ -235,7 +244,7 @@ struct Place {
     used: Option<(f32, String)>,
 }
 
-fn row_height(settings: &Settings) -> Pixels {
+pub fn row_height(settings: &Settings) -> Pixels {
     match settings.density {
         Density::Compact => px(24.),
         Density::Comfortable => px(32.),
@@ -304,7 +313,7 @@ fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
 }
 
 impl Browser {
-    pub fn pane_width(&self, window: &Window) -> f32 {
+    pub fn pane_width(&self, pane: usize, window: &Window) -> f32 {
         let sidebar = if self.settings.show_sidebar {
             self.settings.sidebar_width as f32
         } else {
@@ -315,19 +324,20 @@ impl Browser {
             false => 0.,
         };
         // Leaves room for the borders and the scrollbar.
-        (f32::from(window.viewport_size().width) - sidebar - preview) / self.panes.len() as f32
+        (f32::from(window.viewport_size().width) - sidebar - preview)
+            / self.pane_place(pane).columns as f32
             - 24.
     }
 
     /// The number of items side by side in a pane.
-    fn row_length(&self, pane: usize, window: &Window) -> usize {
-        let pane = &self.panes[pane];
-        let item = match pane.tabs[pane.active].view.mode {
-            ViewMode::Details => return 1,
+    pub fn row_length(&self, pane: usize, window: &Window) -> usize {
+        let shown = &self.panes[pane];
+        let item = match shown.tabs[shown.active].view.mode {
+            ViewMode::Details | ViewMode::Columns => return 1,
             ViewMode::List => LIST_WIDTH,
-            ViewMode::Grid => GRID_WIDTH,
+            ViewMode::Grid | ViewMode::Gallery => GRID_WIDTH,
         };
-        (self.pane_width(window) / item).max(1.) as usize
+        (self.pane_width(pane, window) / item).max(1.) as usize
     }
 
     fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -351,8 +361,15 @@ impl Browser {
             (false, false) => Pick::Only,
         };
         let length = self.row_length(self.active_pane, window);
-        let rows = Rows::new(&self.tab().shown, length);
         let (current, count) = (self.tab().selected, self.tab().shown.order.len());
+        let mode = self.tab().view.mode;
+        // The gallery has one endless row.
+        let row = if mode == ViewMode::Gallery {
+            count
+        } else {
+            length
+        };
+        let rows = Rows::new(&self.tab().shown, row);
         let at = current.unwrap_or(0);
         // The first arrow key selects the first item instead of skipping it.
         let forward = |step: usize| if current.is_some() { at + step } else { 0 };
@@ -362,8 +379,21 @@ impl Browser {
                 Some(at) => rows.neighbor(at, event.keystroke.key == "down"),
                 None => 0,
             },
-            "right" if length > 1 => forward(1),
-            "left" if length > 1 => at.saturating_sub(1),
+            "left" if mode == ViewMode::Columns => {
+                self.run(Command::Up, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            "right" if mode == ViewMode::Columns => {
+                let entry = current.and_then(|at| self.tab().entry(at));
+                if let (Some(at), Some(true)) = (current, entry.map(Entry::is_dir)) {
+                    self.open_item(at, window, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            "right" if length > 1 || mode == ViewMode::Gallery => forward(1),
+            "left" if length > 1 || mode == ViewMode::Gallery => at.saturating_sub(1),
             "pagedown" => forward(PAGE * length),
             "pageup" => at.saturating_sub(PAGE * length),
             "home" => 0,
@@ -877,7 +907,11 @@ impl Browser {
                     )
                 })
                 .into_any_element(),
-            None => self.render_items(pane, window, cx),
+            None => match tab.view.mode {
+                ViewMode::Gallery => self.render_gallery(pane, window, cx),
+                ViewMode::Columns if tab.archive.is_none() => self.render_columns(pane, window, cx),
+                _ => self.render_items(pane, window, cx),
+            },
         };
         let (inside, outside) = (tab.path.clone(), tab.path.clone());
         div()
@@ -966,7 +1000,7 @@ impl Browser {
                         }))
                 })
         };
-        let shown = fitting_columns(&tab.view.columns, self.pane_width(window));
+        let shown = fitting_columns(&tab.view.columns, self.pane_width(pane, window));
         let columns = shown.into_iter().enumerate().map(|(index, column)| {
             let key = match column {
                 Column::Modified => Some(SortKey::Modified),
@@ -992,7 +1026,7 @@ impl Browser {
             .children(columns)
     }
 
-    fn render_items(&self, pane: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_items(&self, pane: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let length = self.row_length(pane, window);
         let rows = Rows::new(&tab.shown, length);
@@ -1009,7 +1043,8 @@ impl Browser {
                     cx.processor(move |this, range: Range<usize>, window, cx| {
                         let tab = &this.panes[pane].tabs[this.panes[pane].active];
                         let rows = Rows::new(&tab.shown, length);
-                        let columns = fitting_columns(&tab.view.columns, this.pane_width(window));
+                        let columns =
+                            fitting_columns(&tab.view.columns, this.pane_width(pane, window));
                         let drawn = range
                             .filter(|&row| row < rows.count)
                             .map(|row| match rows.row(row) {
@@ -1035,8 +1070,8 @@ impl Browser {
         let end = groups.get(group + 1);
         let end = end.map_or(tab.shown.order.len(), |next| next.start);
         let height = match tab.view.mode {
-            ViewMode::Grid => px(GRID_HEIGHT),
-            ViewMode::Details | ViewMode::List => row_height(&self.settings),
+            ViewMode::Grid | ViewMode::Gallery => px(GRID_HEIGHT),
+            ViewMode::Details | ViewMode::List | ViewMode::Columns => row_height(&self.settings),
         };
         let title = groups[group].title.clone();
         let count = end - groups[group].start;
@@ -1059,7 +1094,7 @@ impl Browser {
             .child(format!("{count}"))
     }
 
-    fn render_row(
+    pub fn render_row(
         &self,
         pane: usize,
         items: Range<usize>,
@@ -1192,7 +1227,7 @@ impl Browser {
                 }))
         };
         match tab.view.mode {
-            ViewMode::Grid => item
+            ViewMode::Grid | ViewMode::Gallery => item
                 .flex_col()
                 .justify_center()
                 .gap_1()
@@ -1235,6 +1270,17 @@ impl Browser {
                 .h(row_height(&self.settings))
                 .child(icon(glyph).text_color(color))
                 .child(label()),
+            ViewMode::Columns => item
+                .gap_2()
+                .w_full()
+                .h(row_height(&self.settings))
+                .child(icon(glyph).text_color(color))
+                .child(label())
+                .children(
+                    entry
+                        .is_dir()
+                        .then(|| icon(RIGHT).text_size(px(9.)).text_color(muted)),
+                ),
             ViewMode::Details => item
                 .gap_2()
                 .w_full()
@@ -1252,7 +1298,10 @@ impl Browser {
                         Column::Modified => cell.child(format::date(entry.modified)),
                         Column::Created => cell.child(format::date(entry.created)),
                         Column::Type => cell.child(format::kind(entry)),
-                        Column::Size => cell.child(format::size(entry)),
+                        Column::Size => match tab.folder_sizes.get(&entry.name) {
+                            Some(size) if entry.is_dir() => cell.child(format::bytes(*size)),
+                            _ => cell.child(format::size(entry)),
+                        },
                         Column::Status if in_cloud => cell.child(cloud_status(position, entry, cx)),
                         Column::Status => cell,
                     }
@@ -1277,6 +1326,9 @@ impl Browser {
             LoadState::Ready if count == 1 => "1 item".to_owned(),
             LoadState::Ready => format!("{count} items"),
         };
+        if tab.flat {
+            text += "  |  All subfolders";
+        }
         if tab.marked.len() > 1 {
             let bytes = tab.marked_entries().map(|entry| entry.size).sum();
             let folders = tab.marked_entries().any(Entry::is_dir);
@@ -1485,12 +1537,11 @@ impl Browser {
                 }))
                 .child(div().w(px(20.)).children(command_icon(command).map(icon)))
                 .child(div().flex_1().child(command.title()))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child(self.settings.keys(command).join(", ")),
-                )
+                .child(div().text_sm().text_color(muted).child({
+                    let keys = self.settings.keys(command);
+                    let keys = keys.iter().map(|keys| format::keys(keys));
+                    keys.collect::<Vec<_>>().join(", ")
+                }))
         });
         div()
             .flex()
@@ -1570,9 +1621,21 @@ fn cloud_status(position: usize, entry: &Entry, cx: &App) -> impl IntoElement {
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_selection(window, cx);
-        let panes: Vec<_> = (0..self.panes.len())
-            .map(|pane| self.render_pane(pane, window, cx).into_any_element())
-            .collect();
+        self.follow_levels(cx);
+        let mut rows: Vec<Div> = Vec::new();
+        for pane in 0..self.panes.len() {
+            let drawn = self.render_pane(pane, window, cx).into_any_element();
+            if self.pane_place(pane).column == 0 {
+                rows.push(div().flex().flex_1().min_h_0().w_full().gap_1());
+            }
+            rows = match rows.pop() {
+                Some(row) => {
+                    rows.push(row.child(drawn));
+                    rows
+                }
+                None => rows,
+            };
+        }
         let resizer = div()
             .id("resize-sidebar")
             .flex_none()
@@ -1707,11 +1770,12 @@ impl Render for Browser {
                     .child(
                         div()
                             .flex()
+                            .flex_col()
                             .flex_1()
                             .min_w_0()
                             .gap_1()
                             .pr_1()
-                            .children(panes),
+                            .children(rows),
                     )
                     .children(preview),
             )

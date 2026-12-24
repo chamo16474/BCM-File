@@ -45,6 +45,8 @@ pub enum Page {
     Changes(Changes),
     /// Extra streams and permissions.
     Hidden(Hidden),
+    /// Saved panes and tabs. They are in the settings.
+    Workspaces,
     /// The recovery key after locking.
     Recovery(Box<Recovery>),
 }
@@ -283,6 +285,7 @@ impl Browser {
             Some(Page::Marked(_)) => "Marked items".into(),
             Some(Page::Changes(_)) => "Git".into(),
             Some(Page::Hidden(page)) => Self::hidden_title(page),
+            Some(Page::Workspaces) => "Workspaces".into(),
             Some(Page::Recovery(_)) => "Locked".into(),
             None => String::new(),
         }
@@ -299,6 +302,7 @@ impl Browser {
             Page::Marked(page) => self.render_marked(page, cx),
             Page::Changes(page) => self.render_changes(page, cx),
             Page::Hidden(page) => self.render_hidden(page, cx),
+            Page::Workspaces => self.render_workspaces(cx),
             Page::Recovery(page) => self.render_recovery(page, cx),
         };
         let head = div()

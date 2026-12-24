@@ -38,10 +38,10 @@ pub fn arrange(entries: &[Entry], how: &Arrangement) -> Vec<u32> {
     let mut keys = Vec::with_capacity(entries.len() * 24);
     let mut rows = Vec::with_capacity(entries.len());
     for (index, entry) in (0u32..).zip(entries) {
-        if entry.is_hidden() && !how.show_hidden {
+        let name = lower(&entry.name);
+        if (entry.is_hidden() || is_unfinished(&name)) && !how.show_hidden {
             continue;
         }
-        let name = lower(&entry.name);
         if !name.contains(&filter) {
             continue;
         }
@@ -79,6 +79,12 @@ pub fn arrange(entries: &[Entry], how: &Arrangement) -> Vec<u32> {
             .then_with(|| x.name.cmp(&y.name))
     });
     rows.into_iter().map(|(row, _)| row.index).collect()
+}
+
+/// A file that this program is still writing.
+fn is_unfinished(name: &str) -> bool {
+    let name = name.rsplit('\\').next().unwrap_or(name);
+    name.starts_with(".bcm-") && name.contains(".part")
 }
 
 fn lower(text: &OsStr) -> String {

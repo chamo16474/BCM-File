@@ -8,6 +8,7 @@ mod archives;
 mod browser;
 mod clipboard;
 mod context;
+mod defaults;
 mod details;
 mod dialogs;
 mod drag;
@@ -17,6 +18,7 @@ mod group;
 mod history;
 mod images;
 mod launch;
+mod layout;
 mod marks;
 mod media;
 mod operations;
@@ -32,6 +34,7 @@ mod toolbar;
 mod tools;
 mod ui;
 mod vault;
+mod views;
 #[cfg(test)]
 mod window_tests;
 
@@ -46,15 +49,37 @@ use gpui::{
 };
 use gpui_component::{Root, Theme, ThemeRegistry};
 
-use crate::browser::Browser;
+use crate::browser::{Browser, Start};
 
-const USAGE: &str = "Usage: bcm-files [--about] [--settings <file>] [folder]";
+const USAGE: &str = "\
+Usage: bcm-files [options] [folder ...]
+
+Every folder is opened in its own tab, beside those of the last time.
+
+  --select <path>     Open the folder of a file, and select the file
+  --search <text>     Search everywhere, for example \"ext:pdf modified:week\"
+  --settings <file>   Use another settings file, for example on a USB drive
+  --about             Show the version, author and copyright
+  --version           Show the version
+  --help              Show this text";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Arguments {
     about: bool,
+    version: bool,
+    help: bool,
     settings: Option<PathBuf>,
-    folder: Option<PathBuf>,
+    start: Start,
+}
+
+/// Windows turns `"C:\"` into `C:"`, because the backslash protects the quote.
+fn full_path(value: std::ffi::OsString) -> Option<PathBuf> {
+    let text = value.to_str().and_then(|text| text.strip_suffix('"'));
+    let path = match text {
+        Some(text) => PathBuf::from(format!("{text}\\")),
+        None => value.into(),
+    };
+    std::path::absolute(path).ok()
 }
 
 impl Arguments {
@@ -63,12 +88,20 @@ impl Arguments {
         while let Some(value) = values.next() {
             if value == "--about" {
                 arguments.about = true;
+            } else if value == "--version" {
+                arguments.version = true;
+            } else if value == "--help" || value == "-h" || value == "/?" {
+                arguments.help = true;
             } else if value == "--settings" {
-                arguments.settings = Some(values.next()?.into());
-            } else if value.to_string_lossy().starts_with("--") || arguments.folder.is_some() {
+                arguments.settings = Some(full_path(values.next()?)?);
+            } else if value == "--select" {
+                arguments.start.select = Some(full_path(values.next()?)?);
+            } else if value == "--search" {
+                arguments.start.search = Some(values.next()?.into_string().ok()?);
+            } else if value.to_string_lossy().starts_with("--") {
                 return None;
             } else {
-                arguments.folder = Some(value.into());
+                arguments.start.folders.push(full_path(value)?);
             }
         }
         Some(arguments)
@@ -81,9 +114,15 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    if arguments.about {
+    let text = match &arguments {
+        Arguments { help: true, .. } => Some(USAGE.to_owned()),
+        Arguments { about: true, .. } => Some(about()),
+        Arguments { version: true, .. } => Some(env!("CARGO_PKG_VERSION").to_owned()),
+        _ => None,
+    };
+    if let Some(text) = text {
         attach_console();
-        println!("{}", about());
+        println!("{text}");
         return ExitCode::SUCCESS;
     }
     // Set BCM_LOG=debug to see more.
@@ -113,7 +152,7 @@ fn main() -> ExitCode {
             Some(format!("Settings not loaded, using defaults. {error}")),
         ),
     };
-    let folder = arguments.folder;
+    let start = arguments.start;
 
     gpui_platform::application()
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
@@ -134,8 +173,8 @@ fn main() -> ExitCode {
                 ..Default::default()
             };
             cx.open_window(options, move |window, cx| {
-                let view = cx
-                    .new(|cx| Browser::new(settings, file, folder, problem, journals, window, cx));
+                let view =
+                    cx.new(|cx| Browser::new(settings, file, start, problem, journals, window, cx));
                 // Root paints an opaque background, which would hide Mica.
                 cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
             })
@@ -206,10 +245,18 @@ mod tests {
     fn arguments_are_checked() {
         let parse = |values: &[&str]| Arguments::parse(values.iter().map(|v| (*v).into()));
         assert_eq!(parse(&[]), Some(Arguments::default()));
-        let both = parse(&["--settings", "s.toml", r"C:\"]).unwrap();
-        assert_eq!(both.settings, Some("s.toml".into()));
-        assert_eq!(both.folder, Some(r"C:\".into()));
-        for bad in [&["--settings"][..], &["--nope"], &["a", "b"]] {
+        let both = parse(&["--settings", r"C:\s.toml", r"C:\", "C:\\a b\""]).unwrap();
+        assert_eq!(both.settings, Some(r"C:\s.toml".into()));
+        assert_eq!(
+            both.start.folders,
+            [PathBuf::from(r"C:\"), PathBuf::from(r"C:\a b")]
+        );
+        let start = parse(&["--select", r"C:\a\b.txt", "--search", "ext:pdf"]).unwrap();
+        assert_eq!(start.start.select, Some(r"C:\a\b.txt".into()));
+        assert_eq!(start.start.search.as_deref(), Some("ext:pdf"));
+        assert!(parse(&["."]).unwrap().start.folders[0].is_absolute());
+        assert!(parse(&["--version"]).unwrap().version && parse(&["/?"]).unwrap().help);
+        for bad in [&["--settings"][..], &["--nope"], &["--select"]] {
             assert_eq!(parse(bad), None);
         }
     }

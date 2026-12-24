@@ -2,7 +2,10 @@
 
 //! Splits a sorted list into groups, and maps items to the rows on screen.
 
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::ops::Range;
+use std::sync::Arc;
 
 use bcm_fs::arrange::{Arrangement, Key, arrange};
 use bcm_fs::entry::{Entry, local_time};
@@ -14,6 +17,8 @@ use crate::format;
 pub struct Order {
     pub arrangement: Arrangement,
     pub grouped: bool,
+    /// Measured sizes of folders. Empty if the list is not sorted by size.
+    pub sizes: Arc<HashMap<OsString, u64>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +39,19 @@ pub struct Shown {
 impl Order {
     /// Slow for large folders, so call it in the background.
     pub fn apply(&self, entries: &[Entry]) -> Shown {
-        let order = arrange(entries, &self.arrangement);
+        let mut measured = Vec::new();
+        if !self.sizes.is_empty() {
+            measured = entries.to_vec();
+            for folder in measured.iter_mut().filter(|entry| entry.is_dir()) {
+                folder.size = self.sizes.get(&folder.name).copied().unwrap_or(0);
+            }
+        }
+        let known = if measured.is_empty() {
+            entries
+        } else {
+            &measured
+        };
+        let order = arrange(known, &self.arrangement);
         let mut groups: Vec<Group> = Vec::new();
         if self.grouped {
             for (start, &index) in order.iter().enumerate() {
@@ -198,6 +215,7 @@ mod tests {
                 ..Default::default()
             },
             grouped: true,
+            sizes: Arc::default(),
         };
         let groups = order.apply(&entries).groups;
         groups.into_iter().map(|g| (g.title, g.start)).collect()
@@ -226,6 +244,26 @@ mod tests {
                 ("Empty", 4)
             ])
         );
+    }
+
+    #[test]
+    fn measured_folders_are_sorted_by_size() {
+        let folder = FILE_ATTRIBUTE_DIRECTORY.0;
+        let entries = [
+            entry("a", folder, 0),
+            entry("b", folder, 0),
+            entry("c", 0, 5),
+        ];
+        let order = Order {
+            arrangement: Arrangement {
+                key: Key::Size,
+                descending: true,
+                ..Default::default()
+            },
+            grouped: false,
+            sizes: Arc::new([("b".into(), 9)].into()),
+        };
+        assert_eq!(order.apply(&entries).order, [1, 0, 2]);
     }
 
     fn shown(items: usize, starts: &[usize]) -> Shown {

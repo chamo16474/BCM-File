@@ -107,6 +107,7 @@ fn handle(request: Request) {
         Request::Invoke { paths, id, text } => menu::invoke(paths, id, text),
         Request::Properties(paths) => menu::properties(paths),
         Request::OpenWith(path) => menu::open_with(path),
+        Request::Eject(drive) => menu::eject(drive),
         // On its own thread, because it waits, and this one has to handle messages.
         Request::Page(path, page, size) => {
             let work = std::thread::spawn(move || document::page(&path, page, size));

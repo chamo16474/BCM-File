@@ -257,7 +257,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let sources = self.tab().marked_paths();
-        let Some(other) = self.panes.get(1 - self.active_pane.min(1)) else {
+        let Some(other) = self.other_pane() else {
             self.message = Some("Open the second pane first.".into());
             return;
         };

@@ -7,6 +7,15 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+### 05:26 Views, panes and command line (Phase 3)
+
+- New: gallery, column view, flat view (all files of all subfolders), up to four panes, saved workspaces, folder sizes, jump to any folder (Ctrl+J), command line options.
+- Shortcuts are shown as "Ctrl+Shift+P" everywhere.
+- **Security:** the license and advisory check found two known weaknesses in `quick-xml` 0.37, used by `little_exif`. One could be reached with a prepared PNG. Such files are now refused, with a test. The two entries in `deny.toml` say why they are safe and when to remove them.
+- **Security:** an imported profile could have marked Git repositories as trusted. It cannot any more.
+- New dependency: `windows-registry` 0.6 (Microsoft, MIT or Apache-2.0). It was already part of GPUI.
+- Written, but proven only by CI: ejecting a drive (with a virtual disk), and opening folders and Win+E with BCM Files. The registry was not touched on this computer.
+- 212 tests pass here.
 - **04:48, rest of phase 4:** details of photos (EXIF, including removing the location) and music (ID3 and
   others), extra data streams and permissions, and Git: letters in the list, branch in the status bar, choosing files
   and committing (Ctrl+Shift+G). Git runs only in repositories that you have said you trust, because the settings

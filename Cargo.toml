@@ -63,6 +63,7 @@ tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 # Same version as GPUI, so both share one set of bindings.
 windows = "0.62"
+windows-registry = "0.6.1"
 # Needed by the `implement` macro of `windows`, which names it directly.
 windows-core = "0.62"
 winresource = "0.1.34"

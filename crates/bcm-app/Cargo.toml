@@ -51,6 +51,7 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-registry.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true

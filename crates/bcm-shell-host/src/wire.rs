@@ -23,6 +23,8 @@ pub enum Request {
         text: String,
     },
     Properties(Vec<PathBuf>),
+    /// Asks Windows to eject a drive, if Windows offers that for it.
+    Eject(PathBuf),
     OpenWith(PathBuf),
     /// With the drive, such as "Z:". Empty for `Map`.
     Network(NetworkAction, PathBuf),
@@ -107,6 +109,7 @@ impl Request {
             ),
             Self::Properties(paths) => ("properties".to_owned(), paths.iter().collect()),
             Self::OpenWith(path) => ("open-with".to_owned(), vec![path]),
+            Self::Eject(drive) => ("eject".to_owned(), vec![drive]),
             Self::Network(action, drive) => {
                 let word = match action {
                     NetworkAction::Map => return "map-drive".to_owned(),
@@ -158,6 +161,7 @@ impl Request {
                 Some(Self::Network(NetworkAction::Disconnect, paths.pop()?))
             }
             "open-with" if paths.len() == 1 => paths.pop().map(Self::OpenWith),
+            "eject" if paths.len() == 1 => paths.pop().map(Self::Eject),
             "restore" => {
                 let (pairs, rest) = paths.as_chunks::<2>();
                 rest.is_empty().then(|| {
@@ -309,6 +313,7 @@ mod tests {
                 text: "Zip & send".into(),
             },
             Request::Properties(vec![odd.clone()]),
+            Request::Eject(odd.clone()),
             Request::OpenWith(odd.clone()),
             Request::Thumbnail(odd.clone(), 256),
             Request::Page(odd.clone(), 3, 900),

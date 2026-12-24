@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bcm_core::settings::SavedSearch;
-use bcm_fs::entry::now_and_midnight;
+use bcm_fs::entry::{Entry, now_and_midnight};
 use bcm_fs::listing::Cancel;
 use bcm_fs::places::{self, DriveKind};
 use bcm_search::content::{Line, search_files, walk};
@@ -57,6 +57,8 @@ pub struct Match {
 
 pub struct Finder {
     pub input: Entity<InputState>,
+    /// Finds folders to go to, instead of files.
+    pub jump: bool,
     /// Searches only here.
     pub folder: Option<PathBuf>,
     pub results: Vec<Match>,
@@ -78,10 +80,29 @@ struct Progress {
     done: bool,
 }
 
+pub const HINT: &str = "Search. Try: report kind:document modified:week";
+const FOLDER_HINT: &str = "Jump to a folder. Try parts of its path, such as: work reports";
+
+/// The usual folders first, then the others that were found.
+fn with_own(own: &[Match], found: Vec<Match>, total: usize) -> (Vec<Match>, usize) {
+    if own.is_empty() {
+        return (found, total);
+    }
+    let is_own = |path: &Path| own.iter().any(|other| other.found.path == path);
+    let count = found.len();
+    let others: Vec<Match> = found
+        .into_iter()
+        .filter(|m| !is_own(&m.found.path))
+        .collect();
+    let total = total - (count - others.len()) + own.len();
+    (own.iter().cloned().chain(others).collect(), total)
+}
+
 impl Finder {
     pub fn new(input: Entity<InputState>, store: PathBuf) -> Self {
         Self {
             input,
+            jump: false,
             folder: None,
             results: Vec::new(),
             total: 0,
@@ -181,7 +202,32 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.finder.folder = folder;
+        self.show_finder(false, window, cx);
+    }
+
+    pub fn open_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finder.folder = None;
+        self.show_finder(true, window, cx);
+    }
+
+    /// Searches everywhere for something that was not typed here.
+    pub fn search_for(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.finder
+            .input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.open_search(None, window, cx);
+    }
+
+    fn show_finder(&mut self, jump: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = Overlay::Search;
+        if self.finder.jump != jump {
+            self.finder.jump = jump;
+            self.finder.input.update(cx, |input, cx| {
+                let hint = if jump { FOLDER_HINT } else { HINT };
+                input.set_placeholder(hint, window, cx);
+                input.set_value("", window, cx);
+            });
+        }
         self.finder.input.update(cx, |input, cx| {
             input.focus(window, cx);
             input.select_all(window, cx);
@@ -216,7 +262,12 @@ impl Browser {
         let text = self.finder.input.read(cx).value().to_string();
         let (now, midnight) = now_and_midnight();
         self.finder.problem = None;
+        let own = match self.finder.jump {
+            true => self.usual_folders(&text),
+            false => Vec::new(),
+        };
         let query = match Query::parse(&text, now, midnight) {
+            _ if self.finder.jump => Query::folder(&text),
             Ok(query) => query,
             Err(error) => {
                 self.finder.problem = Some(error.to_string());
@@ -224,8 +275,8 @@ impl Browser {
             }
         };
         if query.is_empty() {
-            self.finder.results.clear();
-            self.finder.total = 0;
+            self.finder.total = own.len();
+            self.finder.results = own;
             self.finder.chosen = 0;
             return;
         }
@@ -275,6 +326,7 @@ impl Browser {
                     }
                     (progress.results.clone(), progress.total, progress.done)
                 };
+                let (results, total) = with_own(&own, results, total);
                 let shown = this.update(cx, |this, cx| {
                     let finder = &mut this.finder;
                     if first {
@@ -315,6 +367,35 @@ impl Browser {
             }
         })
         .detach();
+    }
+
+    /// Folders that the user opened lately or marked as favorites.
+    fn usual_folders(&self, text: &str) -> Vec<Match> {
+        const DIRECTORY: u32 = 0x10;
+        let text = text.replace('/', "\\").to_lowercase();
+        let known = self.settings.recent.iter().chain(&self.settings.favorites);
+        let mut folders: Vec<&PathBuf> = Vec::new();
+        for folder in known {
+            let path = folder.to_string_lossy().to_lowercase();
+            if !folders.contains(&folder) && text.split_whitespace().all(|w| path.contains(w)) {
+                folders.push(folder);
+            }
+        }
+        let found = folders.into_iter().map(|path| Match {
+            found: Found {
+                entry: Entry {
+                    name: name_of(path).into(),
+                    attributes: DIRECTORY,
+                    reparse_tag: 0,
+                    size: 0,
+                    modified: 0,
+                    created: 0,
+                },
+                path: path.clone(),
+            },
+            line: None,
+        });
+        found.collect()
     }
 
     /// The arrow keys, in the command palette and in the search window.
@@ -407,7 +488,9 @@ impl Browser {
             .iter()
             .any(|search| search.text == text && search.folder == finder.folder);
         let count = finder.results.len();
+        let jump = finder.jump;
         let status = match (&finder.problem, &finder.service) {
+            _ if jump && text.is_empty() => "Folders you used lately".to_owned(),
             (Some(problem), _) => problem.clone(),
             _ if text.is_empty() => String::new(),
             (_, Some(service)) if finder.folder.is_none() && !service.is_ready() => {
@@ -421,7 +504,7 @@ impl Browser {
             _ if finder.total > count => format!("{} found, the best {count}", finder.total),
             _ => format!("{} found", finder.total),
         };
-        let content = if text.is_empty() {
+        let content = if text.is_empty() && !jump {
             self.render_search_help(cx)
         } else {
             let rows = uniform_list(
@@ -453,30 +536,34 @@ impl Browser {
                     .items_center()
                     .gap_2()
                     .p_2()
-                    .child(icon("\u{e721}").text_color(muted))
+                    .child(icon(if jump { "\u{e8f0}" } else { "\u{e721}" }).text_color(muted))
                     .child(div().flex_1().child(Input::new(&finder.input)))
-                    .child(
-                        button("search-place", "Search here or everywhere", cx)
-                            .px_2()
-                            .h(px(30.))
-                            .text_sm()
-                            .border_color(cx.theme().border)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.finder.folder = match this.finder.folder {
-                                    Some(_) => None,
-                                    None => Some(here.clone()),
-                                };
-                                this.start_search(cx);
-                            }))
-                            .child(place),
-                    )
-                    .child(
-                        button("save-search", "Save this search, or remove it", cx)
-                            .debug_selector(|| "save-search".to_owned())
-                            .size(px(30.))
-                            .on_click(cx.listener(|this, _, _, cx| this.save_search(cx)))
-                            .child(icon(if saved { "\u{e735}" } else { "\u{e734}" })),
-                    ),
+                    .when(!jump, |row| {
+                        row.child(
+                            button("search-place", "Search here or everywhere", cx)
+                                .px_2()
+                                .h(px(30.))
+                                .text_sm()
+                                .border_color(cx.theme().border)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.finder.folder = match this.finder.folder {
+                                        Some(_) => None,
+                                        None => Some(here.clone()),
+                                    };
+                                    this.start_search(cx);
+                                }))
+                                .child(place),
+                        )
+                    })
+                    .when(!jump, |row| {
+                        row.child(
+                            button("save-search", "Save this search, or remove it", cx)
+                                .debug_selector(|| "save-search".to_owned())
+                                .size(px(30.))
+                                .on_click(cx.listener(|this, _, _, cx| this.save_search(cx)))
+                                .child(icon(if saved { "\u{e735}" } else { "\u{e734}" })),
+                        )
+                    }),
             )
             .child(content)
             .child(

@@ -20,6 +20,7 @@ use gpui::{
 use gpui_component::ActiveTheme;
 
 use crate::browser::{Browser, Overlay, lock};
+use crate::format;
 use crate::history;
 use crate::media::Media;
 use crate::ui::{command_icon, icon};
@@ -77,7 +78,14 @@ const PACKED: &[&[Command]] = &[
 ];
 const FOLDER: &[&[Command]] = &[
     &[Command::Paste, Command::NewFolder, Command::NewFile],
-    &[Command::ViewDetails, Command::ViewList, Command::ViewGrid],
+    &[
+        Command::ViewDetails,
+        Command::ViewList,
+        Command::ViewGrid,
+        Command::ViewGallery,
+        Command::ViewColumns,
+        Command::ToggleFlat,
+    ],
     &[Command::SelectAll, Command::Refresh, Command::Undo],
     &[Command::MeasureSpace, Command::FindDuplicates],
     &[
@@ -95,7 +103,11 @@ const FOUND: &[&[Command]] = &[
 ];
 const PLACE: &[&[Command]] = &[
     &[Command::Open, Command::OpenInNewTab, Command::OpenTerminal],
-    &[Command::ReconnectDrive, Command::DisconnectDrive],
+    &[
+        Command::ReconnectDrive,
+        Command::DisconnectDrive,
+        Command::EjectDrive,
+    ],
     &[Command::CopyPath, Command::Properties],
 ];
 
@@ -215,8 +227,11 @@ impl Browser {
         } else {
             0.
         };
-        let pane = self.pane_width(window) * self.active_pane as f32;
-        let position = point(px(sidebar + pane + 60.), px(130.));
+        let place = self.pane_place(self.active_pane);
+        let left = self.pane_width(self.active_pane, window) * place.column as f32;
+        let height = f32::from(window.viewport_size().height) - 130.;
+        let top = 130. + height * place.row as f32 / place.rows as f32;
+        let position = point(px(sidebar + left + 60.), px(top));
         self.open_menu(about, None, position, window, cx);
     }
 
@@ -274,6 +289,7 @@ impl Browser {
             // Several selected items open the batch rename.
             Command::Rename => paths.len() == 1 || about == About::Items,
             Command::KeepOnDevice | Command::FreeUpSpace => self.in_onedrive(&paths[0]),
+            Command::EjectDrive => self.can_eject(&paths[0]),
             Command::ReconnectDrive | Command::DisconnectDrive => self
                 .drives
                 .iter()
@@ -466,7 +482,10 @@ impl Browser {
                 Line::Command(command) => (
                     command_icon(command),
                     command.title().to_owned(),
-                    self.settings.keys(command).first().cloned(),
+                    self.settings
+                        .keys(command)
+                        .first()
+                        .map(|keys| format::keys(keys)),
                     0,
                     true,
                 ),

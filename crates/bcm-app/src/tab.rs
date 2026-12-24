@@ -3,7 +3,7 @@
 //! The state of one tab: where it is, where it was, and what is listed.
 
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,6 +71,10 @@ pub struct Tab {
     pub scroll: UniformListScrollHandle,
     /// Selected again once listed: a folder we came up from, or the item before a refresh.
     pub reselect: Option<OsString>,
+    /// Lists the files of all subfolders instead of the folder itself.
+    pub flat: bool,
+    /// What is in the folders of the list, as far as it was measured.
+    pub folder_sizes: Arc<HashMap<OsString, u64>>,
 }
 
 impl Tab {
@@ -96,6 +100,8 @@ impl Tab {
             archive: None,
             scroll: UniformListScrollHandle::new(),
             reselect: None,
+            flat: false,
+            folder_sizes: Arc::default(),
         }
     }
 
@@ -151,6 +157,11 @@ impl Tab {
 
     fn moved(&mut self, settings: &Settings) {
         self.view = view_of(settings, &self.path);
+        self.clear();
+    }
+
+    /// Forgets what was listed.
+    pub fn clear(&mut self) {
         self.entries = Arc::default();
         self.archive = None;
         self.shown = Shown::default();
@@ -158,6 +169,8 @@ impl Tab {
         self.marked.clear();
         self.reselect = None;
         self.filter.clear();
+        self.flat = false;
+        self.folder_sizes = Arc::default();
     }
 
     pub fn entry(&self, position: usize) -> Option<&Entry> {
@@ -235,6 +248,10 @@ impl Tab {
             filter: self.filter.clone(),
         };
         Order {
+            sizes: match arrangement.key {
+                Key::Size => self.folder_sizes.clone(),
+                _ => Arc::default(),
+            },
             arrangement,
             grouped: self.view.grouped,
         }

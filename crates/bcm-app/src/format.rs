@@ -13,6 +13,35 @@ pub fn size(entry: &Entry) -> String {
     bytes(entry.size)
 }
 
+/// A shortcut as people write it: "ctrl-shift-p" becomes "Ctrl+Shift+P".
+pub fn keys(keys: &str) -> String {
+    let mut text = String::new();
+    let mut rest = keys;
+    // The last key can itself be a "-".
+    while let Some((modifier, more)) = rest
+        .split_once('-')
+        .filter(|(a, b)| !a.is_empty() && !b.is_empty())
+    {
+        text += &capital(modifier);
+        text.push('+');
+        rest = more;
+    }
+    let key = match rest {
+        "pageup" => "Page Up".to_owned(),
+        "pagedown" => "Page Down".to_owned(),
+        "delete" => "Del".to_owned(),
+        "escape" => "Esc".to_owned(),
+        key => capital(key),
+    };
+    text + &key
+}
+
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
 pub fn bytes(size: u64) -> String {
     const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
     if size < 1024 {
@@ -48,11 +77,11 @@ pub fn kind(entry: &Entry) -> String {
 
 pub fn name(entry: &Entry, show_extensions: bool) -> String {
     let name = Path::new(&entry.name);
-    let shown = match name.file_stem() {
-        Some(stem) if !show_extensions && !entry.is_dir() => stem,
-        _ => name.as_os_str(),
-    };
-    shown.to_string_lossy().into_owned()
+    if show_extensions || entry.is_dir() {
+        return entry.name.to_string_lossy().into_owned();
+    }
+    // The flat view has names with folders, which stay.
+    name.with_extension("").to_string_lossy().into_owned()
 }
 
 #[cfg(test)]
@@ -74,6 +103,20 @@ mod tests {
     }
 
     #[test]
+    fn shortcuts_are_readable() {
+        for (keys_, text) in [
+            ("ctrl-shift-p", "Ctrl+Shift+P"),
+            ("ctrl-,", "Ctrl+,"),
+            ("ctrl--", "Ctrl+-"),
+            ("f5", "F5"),
+            ("-", "-"),
+            ("shift-delete", "Shift+Del"),
+        ] {
+            assert_eq!(keys(keys_), text);
+        }
+    }
+
+    #[test]
     fn names_hide_only_real_extensions() {
         let entry = |name: &str| Entry {
             name: name.into(),
@@ -86,6 +129,7 @@ mod tests {
         assert_eq!(name(&entry("a.tar.gz"), false), "a.tar");
         assert_eq!(name(&entry(".gitignore"), false), ".gitignore");
         assert_eq!(name(&entry("a.txt"), true), "a.txt");
+        assert_eq!(name(&entry(r"one.d\a.txt"), false), r"one.d\a");
         assert_eq!(kind(&entry("a.txt")), "TXT file");
         assert_eq!(date(0), "");
     }

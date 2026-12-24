@@ -20,7 +20,7 @@ use gpui::{
 use gpui_component::Root;
 use tempfile::TempDir;
 
-use crate::browser::{Browser, Overlay};
+use crate::browser::{Browser, Overlay, Start};
 use crate::context::{Line, Windows};
 use crate::operations::Reply;
 use crate::pages::Page;
@@ -94,7 +94,8 @@ pub fn open_with<'a>(
     let mut browser = None;
     let slot = &mut browser;
     let (_, cx) = cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| Browser::new(settings, file, None, None, journals, window, cx));
+        let view =
+            cx.new(|cx| Browser::new(settings, file, Start::default(), None, journals, window, cx));
         *slot = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -1049,4 +1050,183 @@ fn photo_details_are_edited(cx: &mut TestAppContext) {
     assert_eq!(window.wait_for_tasks(), "Changed 1 item.");
     let media = crate::media::Media::Photo;
     assert_eq!(crate::media::read(&file, media).unwrap().0[0], "Sunset");
+}
+
+#[gpui::test]
+fn the_flat_view_lists_files_of_subfolders(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "one/b.txt", "one/two/c.txt"]);
+    window.run(Command::ToggleFlat);
+    window.wait("the files of all folders", |browser| {
+        browser.tab().shown.order.len() == 3
+    });
+    window.select(r"one\two\c.txt");
+    let path = window.root.join(r"from\one\two\c.txt");
+    assert_eq!(window.read(|browser| browser.tab().marked_paths()), [path]);
+    // Commands work on them like on others, and changes below are noticed.
+    window.run(Command::CopyToOtherPane);
+    let copy = window.root.join("to/c.txt");
+    window.wait_for_file(&copy, true);
+    fs::write(window.root.join("from/one/new.txt"), "new").unwrap();
+    window.wait("the new file", |browser| {
+        position(browser, r"one\new.txt").is_some()
+    });
+    window.run(Command::ToggleFlat);
+    window.wait("the folder itself", |browser| {
+        position(browser, "one").is_some() && browser.tab().shown.order.len() == 2
+    });
+}
+
+#[gpui::test]
+fn folders_are_measured_and_sorted_by_size(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["large/deep/a.txt", "small/b.txt", "empty/"]);
+    let large = window.root.join("from/large/deep/a.txt");
+    fs::write(large, vec![0; 5000]).unwrap();
+    window.run(Command::ToggleFolderSizes);
+    window.wait("the sizes", |browser| browser.tab().folder_sizes.len() == 3);
+    let size = |name: &str, window: &mut Fixture| {
+        window.read(|browser| browser.tab().folder_sizes[std::ffi::OsStr::new(name)])
+    };
+    assert_eq!(size("large", &mut window), 5000);
+    assert_eq!(size("empty", &mut window), 0);
+    window.run(Command::SortBySize);
+    window.run(Command::SortBySize);
+    window.wait("the order", |browser| {
+        let names = (0..3).map(|at| browser.tab().entry(at).unwrap().name.clone());
+        names.eq(["large", "small", "empty"])
+    });
+    window.run(Command::ToggleFolderSizes);
+    window.wait("no sizes", |browser| browser.tab().folder_sizes.is_empty());
+}
+
+#[gpui::test]
+fn the_column_view_shows_the_way_and_what_is_next(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["one/two/c.txt", "one/x.txt", "z.txt"]);
+    window.run(Command::ToggleDualPane);
+    window.run(Command::ViewColumns);
+    window.select("one");
+    window.wait("the parent and the child", |browser| {
+        browser.levels.len() > 1
+    });
+    let on_screen = |window: &mut Fixture, name: &str| {
+        let selector: &'static str = format!("level-{name}").leak();
+        window.debug_bounds(selector)
+    };
+    let started = Instant::now();
+    while on_screen(&mut window, "x.txt").is_none() || on_screen(&mut window, "from").is_none() {
+        assert!(started.elapsed() < Duration::from_secs(20), "no columns");
+        window.executor().advance_clock(Duration::from_millis(40));
+        window.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The arrow keys go into folders and out again.
+    window.simulate_keystrokes("right");
+    let one = window.root.join("from").join("one");
+    let there = one.clone();
+    window.wait("the folder", move |browser| browser.tab().path == there);
+    window.run(Command::ViewColumns);
+    window.wait("its list", |browser| position(browser, "two").is_some());
+    window.simulate_keystrokes("left");
+    window.wait("the way back", |browser| {
+        browser.tab().selected_name() == Some("one".into())
+    });
+    // A click on a file beside the list goes to its folder and selects it.
+    let started = Instant::now();
+    let file = loop {
+        window.executor().advance_clock(Duration::from_millis(40));
+        window.run_until_parked();
+        if let Some(bounds) = on_screen(&mut window, "x.txt") {
+            break bounds;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "no file");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    window.simulate_click(file.center(), Modifiers::none());
+    window.wait("the file", move |browser| {
+        browser.tab().path == one && browser.tab().selected_name() == Some("x.txt".into())
+    });
+}
+
+#[gpui::test]
+fn the_gallery_moves_through_pictures(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["note.txt"]);
+    for name in ["a.png", "b.png", "c.png"] {
+        let picture = image::RgbImage::from_pixel(40, 30, image::Rgb([200, 30, 30]));
+        picture.save(window.root.join("from").join(name)).unwrap();
+    }
+    window.wait("all files", |browser| browser.tab().shown.order.len() == 4);
+    window.run(Command::ViewGallery);
+    window.wait("the first picture", |browser| {
+        matches!(browser.preview.content(), Content::Picture { .. })
+    });
+    let selected = |window: &mut Fixture| window.read(|b| b.tab().selected_name());
+    assert_eq!(selected(&mut window), Some("a.png".into()));
+    window.simulate_keystrokes("right right");
+    assert_eq!(selected(&mut window), Some("c.png".into()));
+    window.simulate_keystrokes("left");
+    assert_eq!(selected(&mut window), Some("b.png".into()));
+    window.select("note.txt");
+    window.wait("the text", |browser| {
+        matches!(browser.preview.content(), Content::Text(_))
+    });
+}
+
+#[gpui::test]
+fn four_panes_and_workspaces(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "sub/b.txt"]);
+    window.run(Command::AddPane);
+    window.run(Command::AddPane);
+    window.run(Command::AddPane);
+    let state = |window: &mut Fixture| window.read(|b| (b.panes.len(), b.active_pane));
+    assert_eq!(state(&mut window), (4, 3));
+    // From the last pane, the other one is the first.
+    window.run(Command::NewTab);
+    window.run(Command::SaveWorkspace);
+    window.simulate_input("Work");
+    window.simulate_keystrokes("enter");
+    window.wait("the workspace", |b| b.settings.workspaces.len() == 1);
+    window.run(Command::ClosePane);
+    assert_eq!(state(&mut window), (3, 2));
+    window.run(Command::ToggleDualPane);
+    assert_eq!(state(&mut window), (1, 0));
+    window.run(Command::ClosePane);
+    assert_eq!(state(&mut window), (1, 0));
+    window.run(Command::PaneLayout);
+    window.run(Command::ShowWorkspaces);
+    let line = window.debug_bounds("workspace-0").unwrap();
+    window.simulate_click(line.origin + point(px(60.), px(10.)), Modifiers::none());
+    window.wait("all panes", |browser| browser.panes.len() == 4);
+    let tabs = window.read(|b| b.panes.iter().map(|p| p.tabs.len()).collect::<Vec<_>>());
+    assert_eq!(tabs, [1, 1, 1, 2]);
+    let layout = window.read(|browser| browser.settings.pane_layout);
+    assert_eq!(layout, bcm_core::settings::PaneLayout::Grid);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+}
+
+#[gpui::test]
+fn jumping_finds_folders_by_parts_of_their_path(cx: &mut TestAppContext) {
+    let files = [
+        "projects/alpha/reports/a.txt",
+        "other/reports/b.txt",
+        "reports.txt",
+    ];
+    let mut window = open(cx, &files);
+    window.wait("the index", |browser| {
+        browser
+            .finder
+            .service
+            .as_ref()
+            .is_some_and(|s| s.is_ready())
+    });
+    window.run(Command::GoToFolder);
+    window.simulate_input("alpha reports");
+    window.wait("the folder", |browser| browser.finder.results.len() == 1);
+    window.simulate_keystrokes("enter");
+    let folder = window.root.join(r"from\projects\alpha\reports");
+    window.wait("the jump", move |browser| browser.tab().path == folder);
+    // Folders that were used lately are offered at once.
+    window.run(Command::GoToFolder);
+    window.wait("recent folders", |browser| {
+        let first = browser.finder.results.first();
+        first.is_some_and(|first| first.found.entry.name == "reports")
+    });
 }

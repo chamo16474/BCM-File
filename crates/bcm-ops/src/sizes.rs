@@ -42,6 +42,20 @@ pub struct Sizes {
     pub unread: u64,
 }
 
+/// Only the total size of a folder, counted like `measure` does. `None` if it was stopped.
+pub fn total(root: &Path, threads: usize, stop: impl Fn() -> bool + Sync) -> Option<u64> {
+    let sum = AtomicU64::new(0);
+    Work::new(vec![root.to_owned()]).run(threads, &stop, |path: PathBuf| {
+        let entries = walk::read(&path).unwrap_or_default();
+        let files = entries.iter().filter(|entry| !entry.is_dir());
+        let local = files.filter(|file| !file.is_link() && !file.is_online_only());
+        sum.fetch_add(local.map(|file| file.size).sum(), Ordering::Relaxed);
+        let folders = entries.iter().filter(|e| e.is_dir() && !e.is_link());
+        folders.map(|folder| path.join(&folder.name)).collect()
+    });
+    (!stop()).then(|| sum.into_inner())
+}
+
 /// Links are not followed. Files that are only online use no space here, so they do not count.
 /// `None` if it was cancelled.
 pub fn measure(root: &Path, control: &Control) -> Option<Sizes> {

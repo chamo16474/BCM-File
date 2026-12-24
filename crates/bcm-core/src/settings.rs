@@ -34,6 +34,21 @@ pub enum ViewMode {
     Details,
     List,
     Grid,
+    /// One large picture above a strip of small ones.
+    Gallery,
+    /// The parent folders and the selected folder beside the list.
+    Columns,
+}
+
+/// How more than one pane is arranged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PaneLayout {
+    /// Two side by side, more in a grid.
+    #[default]
+    Grid,
+    SideBySide,
+    Stacked,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +172,15 @@ pub struct PaneSession {
     pub tabs: Vec<PathBuf>,
 }
 
+/// Open folders with a name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Workspace {
+    pub name: String,
+    pub layout: PaneLayout,
+    pub session: Session,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct SavedSearch {
@@ -177,6 +201,9 @@ pub struct Settings {
     pub show_preview: bool,
     pub preview_width: u32,
     pub show_thumbnails: bool,
+    /// Adds up what is in every folder on local drives.
+    pub folder_sizes: bool,
+    pub pane_layout: PaneLayout,
     /// How much of the wallpaper shines through, in percent. Zero switches it off.
     pub translucency: u32,
     /// Compares every copy with its original.
@@ -203,6 +230,7 @@ pub struct Settings {
     pub default_view: FolderView,
     /// Folder path to its own view.
     pub folder_views: BTreeMap<String, FolderView>,
+    pub workspaces: Vec<Workspace>,
     pub session: Session,
 }
 
@@ -238,6 +266,8 @@ impl Default for Settings {
             show_preview: false,
             preview_width: 340,
             show_thumbnails: true,
+            folder_sizes: false,
+            pane_layout: PaneLayout::default(),
             translucency: 80,
             verify_copies: false,
             search_folders: Vec::new(),
@@ -258,6 +288,7 @@ impl Default for Settings {
             shortcuts: BTreeMap::new(),
             default_view: FolderView::default(),
             folder_views: BTreeMap::new(),
+            workspaces: Vec::new(),
             session: Session::default(),
         }
     }
@@ -292,6 +323,9 @@ impl Settings {
         profile.recent = std::mem::take(&mut self.recent);
         profile.folder_views = std::mem::take(&mut self.folder_views);
         profile.session = std::mem::take(&mut self.session);
+        profile.workspaces = std::mem::take(&mut self.workspaces);
+        // A profile must not make the user trust a repository.
+        profile.git_folders = std::mem::take(&mut self.git_folders);
         *self = profile;
     }
 

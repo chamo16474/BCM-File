@@ -20,9 +20,9 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Command palette
 
-\- \[ ] P3 Fuzzy jump to any folder
+\- \[x] P3 Fuzzy jump to any folder
 
-\- \[ ] P3 Multi-pane layouts and saved workspaces
+\- \[x] P3 Multi-pane layouts and saved workspaces
 
 
 
@@ -38,9 +38,9 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P1 High-DPI and multi-monitor support
 
-\- \[ ] P3 Gallery, Miller columns and flat view
+\- \[x] P3 Gallery, Miller columns and flat view
 
-\- \[ ] P3 Folder sizes
+\- \[x] P3 Folder sizes
 
 
 
@@ -206,7 +206,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Open terminal here
 
-\- \[ ] P3 Command line options
+\- \[x] P3 Command line options
 
 \- \[x] P4 Git status and basic actions
 

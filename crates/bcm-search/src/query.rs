@@ -104,6 +104,27 @@ impl Query {
         Ok(query)
     }
 
+    /// Finds folders by their path: "projects src" finds "src" somewhere below "projects".
+    pub fn folder(text: &str) -> Self {
+        let mut parts: Vec<String> = text
+            .split(['\\', '/', ' '])
+            .filter(|part| !part.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let Some(name) = parts.pop() else {
+            return Self::default();
+        };
+        Self {
+            words: vec![Word {
+                finder: Finder::new(name.as_bytes()).into_owned(),
+                excluded: false,
+            }],
+            categories: vec![Category::Folder],
+            folders: parts,
+            ..Self::default()
+        }
+    }
+
     /// Finds only what is below this folder.
     pub fn within(&mut self, folder: &std::path::Path) {
         let folder = folder.to_string_lossy().to_lowercase();

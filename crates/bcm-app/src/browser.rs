@@ -18,6 +18,7 @@ use bcm_fs::arrange::{Arrangement, arrange};
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::{Cancel, ListError, list};
 use bcm_fs::places::{self, CloudAccount, Drive, Known};
+use bcm_fs::walk::files_below;
 use bcm_fs::watch::Watcher;
 use bcm_fs::worker::Workers;
 use bcm_ops::cloud::Keep;
@@ -43,11 +44,12 @@ use crate::operations::{Confirmation, Naming, Rate};
 use crate::pages::Page;
 use crate::preview::{Preview, Thumbnails};
 use crate::repository::Repository;
-use crate::search::Finder;
+use crate::search::{self, Finder};
 use crate::settings_page::SettingsPage;
 use crate::tab::{LoadState, Pick, Tab};
 use crate::tasks::Task;
 use crate::vault;
+use crate::views::Level;
 
 /// How often to look for changed Windows settings and drives.
 const POLL_WINDOWS: Duration = Duration::from_secs(2);
@@ -57,6 +59,9 @@ const SLOW: Duration = Duration::from_secs(5);
 pub const POLL_LOADING: Duration = Duration::from_millis(8);
 const POLL_CHANGES: Duration = Duration::from_millis(500);
 /// Servers may not report changes, so network folders are also listed again regularly.
+pub const MOST_PANES: usize = 4;
+/// Files in the flat view.
+const MOST_FLAT: usize = 200_000;
 const NETWORK_REFRESH: Duration = Duration::from_secs(30);
 
 pub struct Pane {
@@ -97,6 +102,16 @@ pub struct TreeRow {
     pub label: String,
     pub depth: usize,
     pub expanded: bool,
+}
+
+/// What the command line asks for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Start {
+    /// Each is opened in its own tab.
+    pub folders: Vec<PathBuf>,
+    /// Shown in its folder.
+    pub select: Option<PathBuf>,
+    pub search: Option<String>,
 }
 
 pub struct Browser {
@@ -165,6 +180,8 @@ pub struct Browser {
     /// The next answer counts for all later questions of the same operation.
     pub for_all: bool,
     pub dialog_focus: [FocusHandle; 5],
+    /// The other folders of the column view.
+    pub levels: HashMap<PathBuf, Level>,
     pub finder: Finder,
     pub preview: Preview,
     pub thumbnails: RefCell<Thumbnails>,
@@ -198,6 +215,8 @@ struct Progress {
     entries: Vec<Entry>,
     watcher: Option<Watcher>,
     archive: Option<Place>,
+    /// Something the user should know about the list.
+    note: Option<String>,
     /// The archive cannot be read without a password, or not with this one.
     locked: Option<bcm_archive::Error>,
     done: Option<Result<(), String>>,
@@ -212,7 +231,7 @@ impl Browser {
     pub fn new(
         settings: Settings,
         file: SettingsFile,
-        folder: Option<PathBuf>,
+        start: Start,
         problem: Option<String>,
         journals: PathBuf,
         window: &mut Window,
@@ -226,7 +245,7 @@ impl Browser {
         let sidebar_input = input("Filter places");
         let palette_input = input("Type a command");
         let name_input = input("Name");
-        let search_input = input("Search. Try: report kind:document modified:week");
+        let search_input = input(search::HINT);
         let subscriptions = vec![
             cx.subscribe_in(&path_input, window, Self::on_path_input),
             cx.subscribe_in(&filter_input, window, Self::on_filter_input),
@@ -293,6 +312,7 @@ impl Browser {
             pending: None,
             for_all: false,
             dialog_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            levels: HashMap::new(),
             finder: Finder::new(search_input, journals.with_file_name("Search")),
             preview: Preview::new(),
             thumbnails: RefCell::new(Thumbnails::new()),
@@ -314,7 +334,8 @@ impl Browser {
             known: Vec::new(),
             _subscriptions: subscriptions,
         };
-        this.restore_session(folder, cx);
+        let search = start.search.clone();
+        this.restore_session(start, cx);
         this.apply_theme(window, cx);
         this.find_places(cx);
         this.load_marks(cx);
@@ -322,6 +343,9 @@ impl Browser {
         this.focus_list(window, cx);
         this.clean_up_after_crash(journals, cx);
         this.start_index(cx);
+        if let Some(text) = search {
+            this.search_for(text, window, cx);
+        }
         let browser = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let closes = browser.update(cx, |this, cx| this.quit(window, cx));
@@ -330,33 +354,54 @@ impl Browser {
         this
     }
 
-    fn restore_session(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+    fn restore_session(&mut self, start: Start, cx: &mut Context<Self>) {
         let session = self.settings.session.clone();
+        let mut folders = start.folders;
+        if let Some(path) = &start.select {
+            folders.push(path.parent().unwrap_or(path).to_owned());
+        }
+        if session.panes.iter().all(|pane| pane.tabs.is_empty()) && folders.is_empty() {
+            let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+            folders.push(home.unwrap_or_else(|| r"C:\".into()));
+        }
+        self.open_session(&session, folders, cx);
+        if let Some(path) = &start.select {
+            self.tab_mut().reselect = path.file_name().map(|name| name.to_owned());
+        }
+    }
+
+    /// Replaces all panes. The folders are opened in new tabs. There must be a folder in one
+    /// of them.
+    pub fn open_session(
+        &mut self,
+        session: &Session,
+        mut folders: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.panes.clear();
         for pane in session
             .panes
             .iter()
             .filter(|pane| !pane.tabs.is_empty())
-            .take(2)
+            .take(MOST_PANES)
         {
             self.add_pane(pane.tabs.clone(), pane.active_tab, cx);
         }
         self.active_pane = session.active_pane;
         if self.panes.is_empty() {
-            let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
-            let start = folder.or(home).unwrap_or_else(|| r"C:\".into());
-            self.add_pane(vec![start], 0, cx);
-        } else if let Some(folder) = folder {
-            self.active_pane = self.active_pane.min(self.panes.len() - 1);
-            self.open_tab(folder, cx);
+            self.add_pane(vec![folders.remove(0)], 0, cx);
         }
         self.active_pane = self.active_pane.min(self.panes.len() - 1);
+        for folder in folders {
+            self.open_tab(folder, cx);
+        }
         for pane in 0..self.panes.len() {
             let id = self.panes[pane].tabs[self.panes[pane].active].id;
             self.load(id, cx);
         }
     }
 
-    fn add_pane(&mut self, folders: Vec<PathBuf>, active: usize, cx: &mut Context<Self>) {
+    pub fn add_pane(&mut self, folders: Vec<PathBuf>, active: usize, cx: &mut Context<Self>) {
         let tabs: Vec<Tab> = folders
             .into_iter()
             .map(|folder| {
@@ -394,7 +439,7 @@ impl Browser {
         &mut pane.tabs[pane.active]
     }
 
-    fn tab_by_id(&mut self, id: u64) -> Option<&mut Tab> {
+    pub fn tab_by_id(&mut self, id: u64) -> Option<&mut Tab> {
         self.panes
             .iter_mut()
             .flat_map(|pane| &mut pane.tabs)
@@ -454,8 +499,9 @@ impl Browser {
         tab.state = LoadState::Loading;
         let how = tab.arrangement(&settings);
         let network = {
-            let path = tab.path.clone();
-            places::is_network(&path, &self.drives)
+            let (path, flat) = (tab.path.clone(), tab.flat);
+            // Reading all subfolders again and again would be too much for a server.
+            places::is_network(&path, &self.drives) && !flat
         };
         let Some(tab) = self.tab_by_id(id) else {
             return;
@@ -467,6 +513,7 @@ impl Browser {
             let (path, cancel) = (tab.path.clone(), tab.cancel.clone());
             let (progress, changed) = (progress.clone(), changed.clone());
             let (archives, unpacking) = (archives, tab.unpacking.clone());
+            let flat = tab.flat;
             move || {
                 if cancel.is_cancelled() {
                     return;
@@ -496,13 +543,24 @@ impl Browser {
                 }
                 // Watch first, so that a change during the listing is not missed.
                 let flag = changed.clone();
-                match Watcher::new(&path, move || flag.store(true, Ordering::Release)) {
+                let watcher = match flat {
+                    true => Watcher::recursive(&path, move |_| flag.store(true, Ordering::Release)),
+                    false => Watcher::new(&path, move || flag.store(true, Ordering::Release)),
+                };
+                match watcher {
                     Ok(watcher) => lock(&progress).watcher = Some(watcher),
                     Err(error) => tracing::debug!("not watching: {error}"),
                 }
-                let result = list(&path, &cancel, |batch| {
-                    lock(&progress).entries.extend(batch);
-                });
+                let add = |batch: Vec<Entry>| lock(&progress).entries.extend(batch);
+                let result = match flat {
+                    true => files_below(&path, MOST_FLAT, &cancel, add).map(|complete| {
+                        if !complete {
+                            let note = format!("Only the first {MOST_FLAT} files are shown.");
+                            lock(&progress).note = Some(note);
+                        }
+                    }),
+                    false => list(&path, &cancel, add),
+                };
                 if !matches!(result, Err(ListError::Cancelled)) {
                     lock(&progress).done = Some(result.map_err(|error| error.to_string()));
                 }
@@ -542,7 +600,7 @@ impl Browser {
                 POLL_LOADING
             };
             cx.background_executor().timer(pause).await;
-            let (batch, watcher, done, archive, locked) = {
+            let (batch, watcher, done, archive, locked, note) = {
                 let mut progress = lock(progress);
                 let done = progress.done.take();
                 let batch = if done.is_some() {
@@ -558,6 +616,7 @@ impl Browser {
                     done,
                     progress.archive.take(),
                     progress.locked.take(),
+                    progress.note.take(),
                 )
             };
             let finished = done.is_some();
@@ -578,6 +637,10 @@ impl Browser {
                 if tab.generation != generation {
                     return None;
                 }
+                if let Some(note) = note {
+                    this.message = Some(note.into());
+                }
+                let tab = this.tab_by_id(id)?;
                 if watcher.is_some() {
                     tab.watcher = watcher;
                 }
@@ -598,6 +661,7 @@ impl Browser {
                         }
                         let folder = tab.path.clone();
                         this.look_at_git(folder, cx);
+                        this.measure_folders(id, cx);
                         // The sort order or filter may have changed during the listing.
                         if changed {
                             this.rearrange(id, cx);
@@ -673,7 +737,7 @@ impl Browser {
     }
 
     /// Filters and sorts again without reading the disk.
-    fn rearrange(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub fn rearrange(&mut self, id: u64, cx: &mut Context<Self>) {
         let settings = self.settings.clone();
         let Some(tab) = self.tab_by_id(id) else {
             return;
@@ -896,7 +960,7 @@ impl Browser {
     }
 
     /// Runs after another tab or pane became active.
-    fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_path = false;
         self.filtering = !self.tab().filter.is_empty();
         let filter = self.tab().filter.clone();
@@ -1295,6 +1359,7 @@ impl Browser {
                 self.open_search(Some(folder), window, cx);
             }
             Command::OpenSettings => self.open_settings(window, cx),
+            Command::UseAsDefault => self.ask_default(window, cx),
             Command::ExportProfile => self.export_profile(cx),
             Command::ImportProfile => match self.targets().pop() {
                 Some(path) => self.import_profile(path, window, cx),
@@ -1336,6 +1401,11 @@ impl Browser {
                 }
                 self.show_tab(window, cx);
             }
+            Command::AddPane => self.new_pane(window, cx),
+            Command::ClosePane => self.close_pane(window, cx),
+            Command::PaneLayout => self.next_layout(cx),
+            Command::SaveWorkspace => self.ask_workspace(window, cx),
+            Command::ShowWorkspaces => self.open_page(Page::Workspaces, window, cx),
             Command::SwitchPane => {
                 let next = (self.active_pane + 1) % self.panes.len();
                 self.activate_pane(next, window, cx);
@@ -1349,6 +1419,7 @@ impl Browser {
                 self.load(id, cx);
                 self.find_places(cx);
             }
+            Command::GoToFolder => self.open_jump(window, cx),
             Command::EditPath => {
                 self.editing_path = true;
                 let text = self.tab().path.to_string_lossy().into_owned();
@@ -1366,6 +1437,10 @@ impl Browser {
             Command::ViewDetails => self.change_view(cx, |view| view.mode = ViewMode::Details),
             Command::ViewList => self.change_view(cx, |view| view.mode = ViewMode::List),
             Command::ViewGrid => self.change_view(cx, |view| view.mode = ViewMode::Grid),
+            Command::ViewGallery => self.change_view(cx, |view| view.mode = ViewMode::Gallery),
+            Command::ViewColumns => self.change_view(cx, |view| view.mode = ViewMode::Columns),
+            Command::ToggleFlat => self.toggle_flat(cx),
+            Command::ToggleFolderSizes => self.toggle_folder_sizes(cx),
             Command::SortByName => self.sort_by(SortKey::Name, cx),
             Command::SortByModified => self.sort_by(SortKey::Modified, cx),
             Command::SortByType => self.sort_by(SortKey::Type, cx),
@@ -1435,7 +1510,7 @@ impl Browser {
                 self.ask_name(Naming::File(folder), window, cx);
             }
             Command::ExtractHere => self.extract_to(None, window, cx),
-            Command::ExtractToOtherPane => match self.panes.get(1 - self.active_pane.min(1)) {
+            Command::ExtractToOtherPane => match self.other_pane() {
                 Some(other) => {
                     let to = other.tabs[other.active].path.clone();
                     self.extract_to(Some(to), window, cx);
@@ -1499,6 +1574,7 @@ impl Browser {
                 self.ask_menu_host(Request::Network(NetworkAction::Map, PathBuf::new()), cx);
             }
             Command::ReconnectDrive => self.change_drive(NetworkAction::Reconnect, cx),
+            Command::EjectDrive => self.eject_drive(cx),
             Command::DisconnectDrive => self.change_drive(NetworkAction::Disconnect, cx),
             Command::ToggleFavorite => {
                 let path = self.tab().path.clone();

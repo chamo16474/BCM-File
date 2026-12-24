@@ -446,9 +446,9 @@ impl Browser {
 
     pub fn ask_compare_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.chosen_folders();
-        let (left, right) = match (&chosen[..], &self.panes[..]) {
+        let (left, right) = match (&chosen[..], self.two_panes()) {
             ([a, b], _) => (a.clone(), b.clone()),
-            (_, [a, b]) => {
+            (_, Some([a, b])) => {
                 let path = |pane: &Pane| pane.tabs[pane.active].path.clone();
                 (path(a), path(b))
             }
@@ -590,9 +590,9 @@ impl Browser {
                 .collect::<Vec<_>>()
         };
         let own = chosen(&self.panes[self.active_pane]);
-        let (left, right) = match (&own[..], &self.panes[..]) {
+        let (left, right) = match (&own[..], self.two_panes()) {
             ([a, b], _) => (a.clone(), b.clone()),
-            (_, [first, second]) => match (&chosen(first)[..], &chosen(second)[..]) {
+            (_, Some([first, second])) => match (&chosen(first)[..], &chosen(second)[..]) {
                 ([a], [b]) => (a.clone(), b.clone()),
                 _ => (PathBuf::new(), PathBuf::new()),
             },

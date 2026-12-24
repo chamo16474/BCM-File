@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use bcm_shell_host::wire::MenuItem;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{E_NOTIMPL, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MSG, MessageBoxW, SW_SHOWNORMAL,
     TranslateMessage, WM_INITMENUPOPUP,
 };
-use windows::core::{HSTRING, Interface, PCSTR, PCWSTR, PSTR, PWSTR, Result, w};
+use windows::core::{Error, HSTRING, Interface, PCSTR, PCWSTR, PSTR, PWSTR, Result, w};
 
 const FIRST_ID: u32 = 1;
 const LAST_ID: u32 = 0x7fff;
@@ -107,10 +107,14 @@ impl Menu {
     }
 
     fn is_own(&self, id: u32) -> bool {
+        self.verb(id)
+            .is_some_and(|verb| OWN_VERBS.contains(&verb.as_str()))
+    }
+
+    /// The name that does not depend on the language. Many items have none.
+    fn verb(&self, id: u32) -> Option<String> {
         let mut verb = [0u16; 128];
-        let Some(offset) = id.checked_sub(FIRST_ID) else {
-            return false;
-        };
+        let offset = id.checked_sub(FIRST_ID)?;
         // SAFETY: the documented way to ask for UTF-16: the buffer is passed as a byte
         // string, with its length in characters.
         let result = unsafe {
@@ -121,7 +125,7 @@ impl Menu {
         };
         let length = verb.iter().position(|unit| *unit == 0).unwrap_or(0);
         let verb = String::from_utf16_lossy(&verb[..length]).to_lowercase();
-        result.is_ok() && OWN_VERBS.contains(&verb.as_str())
+        result.is_ok().then_some(verb)
     }
 
     /// Many extensions add submenu items only when the submenu is about to open.
@@ -182,6 +186,22 @@ pub fn properties(paths: Vec<PathBuf>) {
         let menu = Menu::open(&paths)?;
         menu.items();
         menu.invoke(PCSTR(c"properties".as_ptr().cast()))
+    });
+}
+
+/// Only for drives where Windows itself offers it. Windows also reports open files.
+pub fn eject(drive: PathBuf) {
+    on_own_thread(move || {
+        let menu = Menu::open(&[drive])?;
+        let mut ids = menu.items().into_iter().filter_map(|item| item.id);
+        let id = ids.find(|id| menu.verb(*id).as_deref() == Some("eject"));
+        match id {
+            Some(id) => menu.invoke(PCSTR((id - FIRST_ID) as usize as *const u8)),
+            None => Err(Error::new(
+                E_NOTIMPL,
+                "Windows does not offer to eject this drive.",
+            )),
+        }
     });
 }
 

@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, Context, Div, Stateful, Window, div, prelude::*, px}
 use gpui_component::ActiveTheme;
 
 use crate::browser::Browser;
+use crate::format;
 use crate::launch;
 use crate::ui::{button, command_icon, icon};
 
@@ -92,6 +93,10 @@ impl Browser {
             Command::ViewDetails => view.mode == ViewMode::Details,
             Command::ViewList => view.mode == ViewMode::List,
             Command::ViewGrid => view.mode == ViewMode::Grid,
+            Command::ViewGallery => view.mode == ViewMode::Gallery,
+            Command::ViewColumns => view.mode == ViewMode::Columns,
+            Command::ToggleFlat => self.tab().flat,
+            Command::ToggleFolderSizes => self.settings.folder_sizes,
             Command::ToggleGroups => view.grouped,
             Command::TogglePreview => self.settings.show_preview,
             Command::ToggleDualPane => self.panes.len() > 1,
@@ -108,7 +113,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let label = match self.settings.keys(command).first() {
-            Some(keys) => format!("{} ({keys})", command.title()),
+            Some(keys) => format!("{} ({})", command.title(), format::keys(keys)),
             None => command.title().to_owned(),
         };
         let (enabled, on) = (self.is_enabled(command), self.is_on(command));
