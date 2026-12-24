@@ -64,10 +64,19 @@ struct Outcome {
     error: Option<String>,
 }
 
-pub fn shell_client() -> ShellClient {
-    // Both programs are installed in the same folder.
+/// Both programs are installed in the same folder.
+pub fn host_program() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
-    ShellClient::new(exe.with_file_name("bcm-shell-host.exe"), SHELL_TIMEOUT)
+    exe.with_file_name("bcm-shell-host.exe")
+}
+
+pub fn shell_client() -> ShellClient {
+    // Tests must never reach the real Recycle Bin, which belongs to the user.
+    let program = match cfg!(test) {
+        true => PathBuf::from("no-recycle-bin-in-tests"),
+        false => host_program(),
+    };
+    ShellClient::new(program, SHELL_TIMEOUT)
 }
 
 fn ask_shell(shell: &Mutex<ShellClient>, request: &Request) -> Outcome {
@@ -76,7 +85,7 @@ fn ask_shell(shell: &Mutex<ShellClient>, request: &Request) -> Outcome {
         Response::Recycled { original, bin } => outcome.recycled.push((bin, original)),
         Response::Restored(path) => outcome.restored.push(path),
         Response::Refused(refusal) => outcome.refused.push(refusal),
-        Response::Done => {}
+        Response::Item(_) | Response::Picture(_) | Response::Failed(_) | Response::Done => {}
     });
     outcome.error = result.err().map(|error| error.to_string());
     outcome
@@ -111,7 +120,7 @@ impl Browser {
     }
 
     pub fn recycle_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let sources = self.tab().marked_paths();
+        let sources = self.targets();
         if sources.is_empty() {
             self.message = Some("Select something first.".into());
             return;

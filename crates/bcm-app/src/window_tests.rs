@@ -1,0 +1,330 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Uses the whole window with simulated keys and mouse, on real files in temporary folders.
+//! The Recycle Bin and the clipboard of Windows are never touched: the shell host is not
+//! found from a test program, unless a test sets it for reading menus.
+
+use std::fs;
+use std::ops::{Deref, DerefMut};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use bcm_core::command::Command;
+use bcm_core::settings::{PaneSession, Session, Settings, SettingsFile};
+use bcm_shell_host::ShellClient;
+use gpui::{
+    AppContext as _, Bounds, Entity, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke,
+    Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px,
+};
+use gpui_component::Root;
+use tempfile::TempDir;
+
+use crate::browser::{Browser, Overlay};
+use crate::context::{Line, Windows};
+use crate::operations::Reply;
+use crate::ui::Run;
+
+pub struct Fixture<'a> {
+    _guard: TempDir,
+    pub root: PathBuf,
+    pub browser: Entity<Browser>,
+    cx: &'a mut VisualTestContext,
+}
+
+impl Deref for Fixture<'_> {
+    type Target = VisualTestContext;
+    fn deref(&self) -> &Self::Target {
+        self.cx
+    }
+}
+
+impl DerefMut for Fixture<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.cx
+    }
+}
+
+/// Two panes: "from" with the given files, and the empty folder "to".
+pub fn open<'a>(cx: &'a mut TestAppContext, files: &[&str]) -> Fixture<'a> {
+    open_with(cx, files, Settings::default())
+}
+
+pub fn open_with<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[&str],
+    mut settings: Settings,
+) -> Fixture<'a> {
+    let guard = tempfile::tempdir().unwrap();
+    // Without the short names that GitHub has in the temporary folder.
+    let root = fs::canonicalize(guard.path()).unwrap();
+    let root = PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));
+    fs::create_dir_all(root.join("to")).unwrap();
+    fs::create_dir_all(root.join("from")).unwrap();
+    for name in files {
+        let path = root.join("from").join(name);
+        if name.ends_with('/') {
+            fs::create_dir_all(path).unwrap();
+        } else {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, format!("text of {name}")).unwrap();
+        }
+    }
+    let pane = |name| PaneSession {
+        active_tab: 0,
+        tabs: vec![root.join(name)],
+    };
+    settings.session = Session {
+        active_pane: 0,
+        panes: vec![pane("from"), pane("to")],
+    };
+    // By default, all drives are searched.
+    settings.search_folders = vec![root.clone()];
+    let file = SettingsFile::new(root.join("settings.toml"));
+    let journals = root.join("Journal");
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::init_components(cx);
+        crate::ui::bind_keys(&settings, cx);
+    });
+    let mut browser = None;
+    let slot = &mut browser;
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| Browser::new(settings, file, None, None, journals, window, cx));
+        *slot = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let mut fixture = Fixture {
+        _guard: guard,
+        root,
+        browser: browser.unwrap(),
+        cx,
+    };
+    let count = files
+        .iter()
+        .map(|name| name.split('/').next().unwrap())
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    fixture.wait("the first listing", |browser| {
+        browser.tab().shown.order.len() == count
+    });
+    fixture
+}
+
+impl Fixture<'_> {
+    pub fn read<T>(&mut self, read: impl FnOnce(&Browser) -> T) -> T {
+        let browser = self.browser.clone();
+        self.cx.update(|_, cx| read(browser.read(cx)))
+    }
+
+    /// Real threads read the disk, so real time has to pass too.
+    pub fn wait(&mut self, what: &str, done: impl Fn(&Browser) -> bool) {
+        let started = Instant::now();
+        loop {
+            self.cx.executor().advance_clock(Duration::from_millis(20));
+            self.cx.run_until_parked();
+            if self.read(&done) {
+                return;
+            }
+            let message = self.read(|browser| browser.message.clone());
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "{what} did not happen. Message: {message:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    pub fn wait_for_file(&mut self, path: &Path, exists: bool) {
+        let path = path.to_owned();
+        self.wait(&format!("{path:?} {exists}"), move |browser| {
+            path.exists() == exists && !browser.queue.is_busy()
+        });
+    }
+
+    pub fn run(&mut self, command: Command) {
+        self.cx.dispatch_action(Run(command));
+        self.cx.run_until_parked();
+    }
+
+    /// Selects an item of the active pane by its name.
+    pub fn select(&mut self, name: &str) {
+        self.wait(name, |browser| position(browser, name).is_some());
+        let bounds = self.bounds(name);
+        self.cx.simulate_click(bounds.center(), Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    pub fn bounds(&mut self, name: &str) -> Bounds<Pixels> {
+        let selector: &'static str = format!("item-{name}").leak();
+        let bounds = self.cx.debug_bounds(selector);
+        bounds.unwrap_or_else(|| panic!("{name} is not on the screen"))
+    }
+
+    fn drag(&mut self, name: &str, to: gpui::Point<Pixels>, modifiers: Modifiers) {
+        let from = self.bounds(name).center();
+        let cx = &mut *self.cx;
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(from + point(px(9.), px(9.)), MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(to, MouseButton::Left, modifiers);
+        cx.run_until_parked();
+        cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
+        cx.run_until_parked();
+    }
+}
+
+fn position(browser: &Browser, name: &str) -> Option<usize> {
+    let tab = browser.tab();
+    (0..tab.shown.order.len()).find(|&at| tab.entry(at).is_some_and(|entry| entry.name == *name))
+}
+
+#[gpui::test]
+fn copy_to_the_other_pane_and_undo(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "b.txt"]);
+    let copy = window.root.join("to/a.txt");
+    window.select("a.txt");
+    window.run(Command::CopyToOtherPane);
+    window.wait_for_file(&copy, true);
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "text of a.txt");
+    window.wait("the summary", |browser| {
+        browser.message.as_deref() == Some("Copied 1 item.")
+    });
+    // Without the shell host nothing can be moved to the bin, so the copy must stay.
+    window.run(Command::Undo);
+    window.wait("the end of the undo", |browser| {
+        browser
+            .message
+            .as_ref()
+            .is_some_and(|text| text.contains("Not removed"))
+    });
+    assert!(copy.exists());
+}
+
+#[gpui::test]
+fn dragging_moves_to_a_folder_and_with_a_key_copies(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["box/", "a.txt", "b.txt"]);
+    let from = window.root.join("from");
+    let target = window.bounds("box").center();
+    window.drag("a.txt", target, Modifiers::none());
+    window.wait_for_file(&from.join("box/a.txt"), true);
+    assert!(!from.join("a.txt").exists());
+
+    window.drag("b.txt", target, Modifiers::control());
+    window.wait_for_file(&from.join("box/b.txt"), true);
+    assert!(from.join("b.txt").exists());
+
+    // A folder cannot be dropped into itself.
+    let beside = target + point(px(30.), px(0.));
+    window.drag("box", beside, Modifiers::none());
+    assert!(!window.read(|browser| browser.queue.is_busy()));
+    assert!(from.join("box/a.txt").exists());
+
+    // The first undo is about the copy, which stays without a Recycle Bin.
+    window.run(Command::Undo);
+    window.wait("the end of the undo", |browser| {
+        let message = browser.message.as_ref();
+        message.is_some_and(|text| text.contains("Not removed"))
+    });
+    window.run(Command::Undo);
+    window.wait_for_file(&from.join("a.txt"), true);
+}
+
+#[gpui::test]
+fn files_can_be_dropped_from_other_programs(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["box/"]);
+    let outside = window.root.join("outside.txt");
+    fs::write(&outside, "outside").unwrap();
+    let position = window.bounds("box").center();
+    let paths = ExternalPaths([outside.clone()].into_iter().collect());
+    window.simulate_event(FileDropEvent::Entered { position, paths });
+    window.simulate_event(FileDropEvent::Pending { position });
+    window.simulate_event(FileDropEvent::Submit { position });
+    let inside = window.root.join("from/box/outside.txt");
+    window.wait_for_file(&inside, true);
+    assert_eq!(fs::read_to_string(inside).unwrap(), "outside");
+}
+
+#[gpui::test]
+fn the_menu_opens_at_once_and_adds_the_items_of_windows(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "b.txt"]);
+    let exe = std::env::current_exe().unwrap();
+    // Cargo puts test programs into folders below the one with the finished programs.
+    let mut paths = exe
+        .ancestors()
+        .map(|folder| folder.join("bcm-shell-host.exe"));
+    let host = paths.find(|path| path.exists()).unwrap();
+    let client = ShellClient::new(host, Duration::from_secs(60));
+    let browser = window.browser.clone();
+    window.update(|_, cx| {
+        browser.update(cx, |browser, _| {
+            browser.menu_shell = Arc::new(Mutex::new(client));
+        });
+    });
+    let place = window.bounds("b.txt").center();
+    window.simulate_mouse_down(place, MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Menu);
+    assert_eq!(
+        window.read(Browser::targets),
+        [window.root.join("from/b.txt")]
+    );
+    window.wait("the menu of Windows", |browser| {
+        let menu = browser.context.as_ref().unwrap();
+        match &menu.windows {
+            Windows::Loading => false,
+            Windows::Ready(items) => !items.is_empty(),
+            Windows::Failed(message) => panic!("{message}"),
+        }
+    });
+    let lines = window.read(|browser| browser.context.as_ref().unwrap().lines());
+    assert_eq!(lines[0], Line::Command(Command::Open));
+    assert!(lines.iter().any(|line| matches!(line, Line::Windows(_))));
+    window.simulate_keystrokes("escape");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+
+    // With the keyboard: the ninth line without a separator is "Rename" for a file.
+    window.simulate_keystrokes("shift-f10");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Menu);
+    let rename = window.read(|browser| {
+        let lines = browser.context.as_ref().unwrap().lines();
+        let choices = lines.iter().filter(|line| **line != Line::Separator);
+        choices
+            .take_while(|line| **line != Line::Command(Command::Rename))
+            .count()
+    });
+    for _ in 0..=rename {
+        window.simulate_keystrokes("down");
+    }
+    window.simulate_keystrokes("enter");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Name);
+    window.simulate_input("c.txt");
+    window.simulate_keystrokes("enter");
+    let renamed = window.root.join("from/c.txt");
+    window.wait_for_file(&renamed, true);
+    assert_eq!(fs::read_to_string(renamed).unwrap(), "text of b.txt");
+}
+
+#[gpui::test]
+fn permanent_deletion_asks_first(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "b.txt"]);
+    let file = window.root.join("from/a.txt");
+    window.select("a.txt");
+    window.simulate_keystrokes("shift-delete");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Delete);
+    // Enter answers the button that has the focus, which is "Cancel".
+    window.simulate_keystrokes("enter");
+    // Buttons react when the key is released.
+    window.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    window.run_until_parked();
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+    assert!(file.exists());
+    window.simulate_keystrokes("shift-delete");
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| browser.reply(Reply::Delete, window, cx));
+    });
+    window.wait_for_file(&file, false);
+    assert!(window.root.join("from/b.txt").exists());
+}

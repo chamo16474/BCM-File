@@ -18,8 +18,10 @@ use bcm_fs::listing::{Cancel, ListError, list};
 use bcm_fs::places::{self, CloudAccount, Drive};
 use bcm_fs::watch::Watcher;
 use bcm_fs::worker::Workers;
+use bcm_ops::cloud::Keep;
 use bcm_ops::journal::Recovered;
 use bcm_ops::{Kind, Operation, Queue};
+use bcm_shell_host::{NetworkAction, Request};
 use gpui::{
     AppContext as _, AsyncApp, Context, Entity, FocusHandle, Pixels, ScrollHandle, ScrollStrategy,
     SharedString, Subscription, WeakEntity, Window, WindowBackgroundAppearance, px,
@@ -28,10 +30,12 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use crate::appearance::{self, Conditions};
+use crate::context::{self, ContextMenu};
 use crate::group::{Order, Shown};
 use crate::history::{self, History, Shell};
 use crate::launch;
 use crate::operations::{Naming, Rate};
+use crate::search::Finder;
 use crate::tab::{LoadState, Pick, Tab};
 
 /// How often to look for changed Windows settings and drives.
@@ -62,6 +66,9 @@ pub enum Overlay {
     Question(u64),
     /// Asks before stopping running operations.
     Quit,
+    /// The right-click menu.
+    Menu,
+    Search,
 }
 
 /// One visible line of the folder tree.
@@ -105,6 +112,17 @@ pub struct Browser {
     pub palette_scroll: ScrollHandle,
     pub queue: Queue,
     pub shell: Shell,
+    /// Its own process, because third-party extensions run there.
+    pub menu_shell: Shell,
+    pub context: Option<ContextMenu>,
+    pub menu_focus: FocusHandle,
+    pub menu_scroll: ScrollHandle,
+    /// What the running command applies to, instead of the selection.
+    pub acting_on: Option<Vec<PathBuf>>,
+    /// `acting_on` is one file, not a folder or the selection.
+    pub acting_on_file: bool,
+    /// What is being dragged inside the window.
+    pub dragged: Vec<PathBuf>,
     pub history: History,
     /// The items to be deleted cannot go to the Recycle Bin.
     pub no_bin: bool,
@@ -125,6 +143,7 @@ pub struct Browser {
     /// The next answer counts for all later questions of the same operation.
     pub for_all: bool,
     pub dialog_focus: [FocusHandle; 5],
+    pub finder: Finder,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -159,11 +178,13 @@ impl Browser {
         let sidebar_input = input("Filter places");
         let palette_input = input("Type a command");
         let name_input = input("Name");
+        let search_input = input("Search. Try: report kind:document modified:week");
         let subscriptions = vec![
             cx.subscribe_in(&path_input, window, Self::on_path_input),
             cx.subscribe_in(&filter_input, window, Self::on_filter_input),
             cx.subscribe_in(&palette_input, window, Self::on_palette_input),
             cx.subscribe_in(&name_input, window, Self::on_name_input),
+            cx.subscribe_in(&search_input, window, Self::on_search_input),
             cx.subscribe_in(&sidebar_input, window, |_, _, _: &InputEvent, _, cx| {
                 cx.notify();
             }),
@@ -202,6 +223,13 @@ impl Browser {
             palette_scroll: ScrollHandle::new(),
             queue: Queue::new(journals.clone()),
             shell: Arc::new(Mutex::new(history::shell_client())),
+            menu_shell: Arc::new(Mutex::new(context::menu_client())),
+            context: None,
+            menu_focus: cx.focus_handle(),
+            menu_scroll: ScrollHandle::new(),
+            acting_on: None,
+            acting_on_file: false,
+            dragged: Vec::new(),
             history: History::default(),
             no_bin: false,
             following: false,
@@ -215,6 +243,7 @@ impl Browser {
             pending: None,
             for_all: false,
             dialog_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            finder: Finder::new(search_input, journals.with_file_name("Search")),
             _subscriptions: subscriptions,
         };
         this.restore_session(folder, cx);
@@ -223,6 +252,7 @@ impl Browser {
         this.follow_windows(window, cx);
         this.focus_list(window, cx);
         this.clean_up_after_crash(journals, cx);
+        this.start_index(cx);
         let browser = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let closes = browser.update(cx, |this, cx| this.quit(window, cx));
@@ -270,6 +300,19 @@ impl Browser {
             tabs,
             focus: cx.focus_handle().tab_stop(true),
         });
+    }
+
+    pub fn new_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    /// What a command applies to.
+    pub fn targets(&self) -> Vec<PathBuf> {
+        match &self.acting_on {
+            Some(paths) => paths.clone(),
+            None => self.tab().marked_paths(),
+        }
     }
 
     pub fn tab(&self) -> &Tab {
@@ -762,7 +805,44 @@ impl Browser {
         }
     }
 
-    fn start(
+    /// Opens files, and folders in tabs. One folder opens in this tab.
+    fn open_targets(&mut self, in_tabs: bool, window: &mut Window, cx: &mut Context<Self>) {
+        const MOST: usize = 20;
+        let targets = self.targets();
+        if targets.len() > MOST {
+            self.message = Some(format!("Open at most {MOST} items at once.").into());
+            return;
+        }
+        // The menu can also be for a place in the sidebar, which is always a folder.
+        let files: HashSet<PathBuf> = self
+            .tab()
+            .marked_entries()
+            .filter(|entry| !entry.is_dir())
+            .map(|entry| self.tab().path.join(&entry.name))
+            .collect();
+        let single = targets.len() == 1 && !in_tabs;
+        for path in targets {
+            if self.acting_on_file || files.contains(&path) {
+                self.start("Cannot open the file", cx, move || launch::open(&path));
+            } else if single {
+                self.navigate(path, window, cx);
+            } else {
+                self.open_tab(path, cx);
+                self.show_tab(window, cx);
+            }
+        }
+    }
+
+    /// Asks Windows to show something about the targets, or this folder if there are none.
+    fn ask_windows(&mut self, request: fn(Vec<PathBuf>) -> Request, cx: &mut Context<Self>) {
+        let mut targets = self.targets();
+        if targets.is_empty() {
+            targets.push(self.tab().path.clone());
+        }
+        self.ask_menu_host(request(targets), cx);
+    }
+
+    pub fn start(
         &mut self,
         problem: &'static str,
         cx: &mut Context<Self>,
@@ -887,6 +967,8 @@ impl Browser {
             self.overlay = Overlay::None;
             self.naming = None;
             self.pending = None;
+            self.context = None;
+            self.stop_search();
         } else if self.editing_path {
             self.editing_path = false;
         } else {
@@ -1043,6 +1125,11 @@ impl Browser {
                     input.focus(window, cx);
                 });
             }
+            Command::Search => self.open_search(None, window, cx),
+            Command::SearchHere => {
+                let folder = self.tab().path.clone();
+                self.open_search(Some(folder), window, cx);
+            }
             Command::About => {
                 self.overlay = Overlay::About;
                 self.about_focus.focus(window, cx);
@@ -1149,7 +1236,9 @@ impl Browser {
             Command::Rename => {
                 let tab = self.tab();
                 let entry = tab.selected.and_then(|selected| tab.entry(selected));
-                match entry.map(|entry| tab.path.join(&entry.name)) {
+                let current = entry.map(|entry| tab.path.join(&entry.name));
+                let target = self.acting_on.as_ref().and_then(|paths| paths.first());
+                match target.cloned().or(current) {
                     Some(path) => self.ask_name(Naming::Item(path), window, cx),
                     None => self.message = Some("Select something first.".into()),
                 }
@@ -1168,6 +1257,35 @@ impl Browser {
             Command::DeletePermanently => self.ask_to_delete(window, cx),
             Command::SelectAll => self.tab_mut().pick_all(),
             Command::InvertSelection => self.tab_mut().invert(),
+            Command::Open => self.open_targets(false, window, cx),
+            Command::OpenInNewTab => self.open_targets(true, window, cx),
+            Command::ShowInFolder => {
+                if let Some(path) = self.targets().pop() {
+                    self.show_item(&path, window, cx);
+                }
+            }
+            Command::OpenWith => match self.targets().pop() {
+                Some(path) => self.ask_menu_host(Request::OpenWith(path), cx),
+                None => self.message = Some("Select a file first.".into()),
+            },
+            Command::Properties => self.ask_windows(Request::Properties, cx),
+            Command::CopyPath => self.copy_paths(cx),
+            Command::ContextMenu => self.open_menu_by_key(window, cx),
+            Command::VerifyCopies => {
+                self.settings.verify_copies = !self.settings.verify_copies;
+                self.message = Some(match self.settings.verify_copies {
+                    true => "Copies are read again and compared with the original.".into(),
+                    false => "Copies are no longer verified by checksum.".into(),
+                });
+                self.save(cx);
+            }
+            Command::KeepOnDevice => self.mark_for_cloud(Keep::Always, cx),
+            Command::FreeUpSpace => self.mark_for_cloud(Keep::Online, cx),
+            Command::MapDrive => {
+                self.ask_menu_host(Request::Network(NetworkAction::Map, PathBuf::new()), cx);
+            }
+            Command::ReconnectDrive => self.change_drive(NetworkAction::Reconnect, cx),
+            Command::DisconnectDrive => self.change_drive(NetworkAction::Disconnect, cx),
             Command::ToggleFavorite => {
                 let path = self.tab().path.clone();
                 let before = self.settings.favorites.len();
@@ -1178,7 +1296,10 @@ impl Browser {
                 self.save(cx);
             }
             Command::OpenTerminal => {
-                let path = self.tab().path.clone();
+                let path = match &self.acting_on {
+                    Some(paths) => paths[0].clone(),
+                    None => self.tab().path.clone(),
+                };
                 self.start("Cannot open a terminal", cx, move || {
                     launch::terminal(&path)
                 });

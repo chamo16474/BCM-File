@@ -5,14 +5,15 @@
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
+use bcm_core::category::Category;
 use bcm_core::command::Command;
 use bcm_core::settings::{Column, Density, Settings, SortKey, ViewMode};
 use bcm_fs::entry::{CloudState, Entry};
 use bcm_fs::places::DriveKind;
 use gpui::{
-    Action, AnyElement, App, Context, Div, Hsla, KeyBinding, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, Role, SharedString, Stateful,
-    Window, actions, div, prelude::*, px, transparent_black, uniform_list,
+    Action, AnyElement, App, Context, Div, ExternalPaths, Hsla, KeyBinding, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, Role, SharedString,
+    Stateful, Window, actions, div, prelude::*, px, relative, transparent_black, uniform_list,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
@@ -20,6 +21,8 @@ use gpui_component::scroll::ScrollableElement;
 use gpui_component::tooltip::Tooltip;
 
 use crate::browser::{Browser, Overlay};
+use crate::context::About;
+use crate::drag::Dragged;
 use crate::format;
 use crate::group::{Row, Rows};
 use crate::tab::{LoadState, Pick, name_of};
@@ -83,7 +86,7 @@ pub fn icon(glyph: &'static str) -> Div {
     div().font_family(ICON_FONT).flex_none().child(glyph)
 }
 
-fn command_icon(command: Command) -> Option<&'static str> {
+pub fn command_icon(command: Command) -> Option<&'static str> {
     Some(match command {
         Command::Back => "\u{e72b}",
         Command::Forward => "\u{e72a}",
@@ -91,6 +94,7 @@ fn command_icon(command: Command) -> Option<&'static str> {
         Command::Refresh => "\u{e72c}",
         Command::ToggleDualPane => "\u{e89f}",
         Command::CommandPalette => "\u{e721}",
+        Command::Search | Command::SearchHere => "\u{e721}",
         Command::NewTab => ADD,
         Command::Filter => "\u{e71c}",
         Command::ToggleFavorite => STAR,
@@ -109,8 +113,34 @@ fn command_icon(command: Command) -> Option<&'static str> {
         Command::SelectAll => "\u{e8b3}",
         Command::NewFolder => "\u{e8f4}",
         Command::NewFile => "\u{e8a5}",
+        Command::Open => "\u{e8e5}",
+        Command::OpenInNewTab => "\u{e8a7}",
+        Command::OpenWith => "\u{e7ac}",
+        Command::Properties => "\u{e90f}",
+        Command::CopyPath => "\u{e71b}",
         _ => return None,
     })
+}
+
+/// The picture and color for a kind of file.
+pub fn item_icon(entry: &Entry, cx: &App) -> (&'static str, Hsla) {
+    let theme = cx.theme();
+    let category = match entry.extension().and_then(|extension| extension.to_str()) {
+        _ if entry.is_dir() => Category::Folder,
+        Some(extension) => Category::of(extension),
+        None => Category::Other,
+    };
+    match category {
+        Category::Folder => ("\u{e8d5}", theme.primary),
+        Category::Image => ("\u{e91b}", theme.green),
+        Category::Video => ("\u{e714}", theme.magenta),
+        Category::Audio => ("\u{e8d6}", theme.cyan),
+        Category::Document => (DOCUMENT, theme.blue),
+        Category::Code => ("\u{e943}", theme.yellow),
+        Category::Archive => ("\u{f012}", theme.yellow),
+        Category::Program => ("\u{ecaa}", theme.muted_foreground),
+        Category::Other => ("\u{e7c3}", theme.muted_foreground),
+    }
 }
 
 /// A flat button with hover color, label for screen readers, and tooltip.
@@ -221,7 +251,7 @@ fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
 }
 
 impl Browser {
-    fn pane_width(&self, window: &Window) -> f32 {
+    pub fn pane_width(&self, window: &Window) -> f32 {
         let sidebar = if self.settings.show_sidebar {
             self.settings.sidebar_width as f32
         } else {
@@ -630,7 +660,8 @@ impl Browser {
         let (hover, active, ring) = (theme.list_hover, theme.list_active, theme.ring);
         let full_path: SharedString = place.path.to_string_lossy().into_owned().into();
         let here = self.tab().path == place.path;
-        let (open, toggle) = (place.path.clone(), place.path);
+        let (open, toggle, menu) = (place.path.clone(), place.path.clone(), place.path.clone());
+        let (inside, outside) = (place.path.clone(), place.path);
         let arrow = place.expanded.map(|expanded| {
             div()
                 .id("arrow")
@@ -666,6 +697,20 @@ impl Browser {
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .when(here, |row| row.bg(active))
+            .drag_over::<Dragged>(move |style, _, _, _| style.bg(active).border_color(ring))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(active).border_color(ring))
+            .on_drop(cx.listener(move |this, _: &Dragged, window, cx| {
+                this.dropped_inside(&inside, window, cx);
+            }))
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                this.dropped_from_outside(paths.paths(), &outside, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_menu(About::Place, Some(&menu), event.position, window, cx);
+                }),
+            )
             .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.place = position;
@@ -707,6 +752,10 @@ impl Browser {
             _ => None,
         };
         let failed = matches!(tab.state, LoadState::Failed(_) | LoadState::Slow);
+        let mapped = self
+            .drives
+            .iter()
+            .any(|drive| drive.kind == DriveKind::Network && tab.path.starts_with(&drive.root));
         let content = match message {
             Some(message) => div()
                 .flex()
@@ -731,9 +780,24 @@ impl Browser {
                             .child("Try again"),
                     )
                 })
+                .when(failed && mapped, |content| {
+                    content.child(
+                        button(("reconnect", pane), "Reconnect", cx)
+                            .px_3()
+                            .py_1()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate_pane(pane, window, cx);
+                                this.run(Command::ReconnectDrive, window, cx);
+                            }))
+                            .child("Reconnect"),
+                    )
+                })
                 .into_any_element(),
             None => self.render_items(pane, window, cx),
         };
+        let (inside, outside) = (tab.path.clone(), tab.path.clone());
         div()
             .id(("pane", pane))
             .flex()
@@ -762,6 +826,21 @@ impl Browser {
                     .border_color(border)
                     .focus_visible(move |style| style.border_color(ring))
                     .rounded(px(6.))
+                    .drag_over::<Dragged>(move |style, _, _, _| style.border_color(ring))
+                    .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(ring))
+                    .on_drop(cx.listener(move |this, _: &Dragged, window, cx| {
+                        this.dropped_inside(&inside, window, cx);
+                    }))
+                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                        this.dropped_from_outside(paths.paths(), &outside, window, cx);
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.activate_pane(pane, window, cx);
+                            this.open_menu(About::Folder, None, event.position, window, cx);
+                        }),
+                    )
                     .when(tab.view.mode == ViewMode::Details, |list| {
                         list.child(self.render_header(pane, window, cx))
                     })
@@ -925,18 +1004,16 @@ impl Browser {
         let theme = cx.theme();
         let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
         let name = format::name(entry, self.settings.show_extensions);
-        let (glyph, color) = if entry.is_dir() {
-            (FOLDER, theme.primary)
-        } else {
-            (DOCUMENT, muted)
-        };
+        let (glyph, color) = item_icon(entry, cx);
         let selected = tab.marked.contains(&position);
         // Shows where the keyboard is, if that is not obvious.
         let current = tab.selected == Some(position);
         let outlined = current && (!selected || tab.marked.len() > 1);
         let ring = theme.ring;
+        let browser = cx.entity();
         let item = div()
             .id(position)
+            .debug_selector(|| format!("item-{}", entry.name.to_string_lossy()))
             .role(Role::ListBoxOption)
             .aria_label(name.clone())
             .aria_selected(selected)
@@ -970,6 +1047,35 @@ impl Browser {
                     this.select(position, pick, cx);
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.activate_pane(pane, window, cx);
+                    let pick = match this.tab().marked.contains(&position) {
+                        true => Pick::Keep,
+                        false => Pick::Only,
+                    };
+                    this.select(position, pick, cx);
+                    this.open_menu(About::Items, None, event.position, window, cx);
+                }),
+            )
+            .on_drag(Dragged, move |_, _, _, cx| {
+                browser.update(cx, |this, cx| this.start_drag(cx))
+            })
+            .when(entry.is_dir(), |item| {
+                let (inside, outside) = (tab.path.join(&entry.name), tab.path.join(&entry.name));
+                item.drag_over::<Dragged>(move |style, _, _, _| style.bg(active))
+                    .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(active))
+                    .on_drop(cx.listener(move |this, _: &Dragged, window, cx| {
+                        cx.stop_propagation();
+                        this.dropped_inside(&inside, window, cx);
+                    }))
+                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                        cx.stop_propagation();
+                        this.dropped_from_outside(paths.paths(), &outside, window, cx);
+                    }))
+            })
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     let modifiers = event.modifiers();
@@ -1079,7 +1185,9 @@ impl Browser {
     fn render_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let content = match self.overlay {
             Overlay::None => return None,
+            Overlay::Menu => return self.render_menu(cx),
             Overlay::Palette => self.render_palette(cx),
+            Overlay::Search => self.render_search(cx),
             Overlay::Name => self.render_name(cx),
             Overlay::Delete | Overlay::Question(_) | Overlay::Quit => self.render_dialog(cx)?,
             Overlay::About => div()
@@ -1107,6 +1215,7 @@ impl Browser {
                 )
                 .into_any_element(),
         };
+        let searching = self.overlay == Overlay::Search;
         Some(
             div()
                 .absolute()
@@ -1127,13 +1236,15 @@ impl Browser {
                         .aria_label(match self.overlay {
                             Overlay::About => "About BCM Files".to_owned(),
                             Overlay::Name => "Name".to_owned(),
+                            Overlay::Search => "Search".to_owned(),
                             _ => self
                                 .dialog()
                                 .map_or("Command palette".to_owned(), |dialog| dialog.title),
                         })
                         .key_context("Palette")
-                        .w(px(560.))
-                        .max_h(px(440.))
+                        .w(px(if searching { 820. } else { 560. }))
+                        .max_w(relative(0.94))
+                        .max_h(px(if searching { 560. } else { 440. }))
                         .flex()
                         .flex_col()
                         .rounded(px(8.))
@@ -1233,6 +1344,9 @@ fn changes_files(command: Command) -> bool {
             | Command::Delete
             | Command::DeletePermanently
             | Command::SelectAll
+            | Command::CopyPath
+            | Command::OpenInNewTab
+            | Command::Properties
     )
 }
 
@@ -1308,8 +1422,8 @@ impl Render for Browser {
                     this.focus_in_dialog(-1, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &PaletteUp, _, cx| this.move_palette(-1, cx)))
-            .on_action(cx.listener(|this, _: &PaletteDown, _, cx| this.move_palette(1, cx)))
+            .on_action(cx.listener(|this, _: &PaletteUp, _, cx| this.move_choice(-1, cx)))
+            .on_action(cx.listener(|this, _: &PaletteDown, _, cx| this.move_choice(1, cx)))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|this, _, window, cx| this.run(Command::Back, window, cx)),
@@ -1318,6 +1432,7 @@ impl Render for Browser {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|this, _, window, cx| this.run(Command::Forward, window, cx)),
             )
+            .on_drag_move(cx.listener(Self::on_drag_move))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if this.resizing_sidebar && event.pressed_button == Some(MouseButton::Left) {
                     this.set_sidebar_width(event.position.x, cx);

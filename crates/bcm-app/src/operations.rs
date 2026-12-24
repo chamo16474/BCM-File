@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bcm_fs::places;
+use bcm_fs::places::{self, DriveKind};
+use bcm_ops::cloud::{Keep, mark};
 use bcm_ops::engine::Details;
 use bcm_ops::items::{self, ItemError};
-use bcm_ops::{Change, Choice, Job, Kind, Operation, Phase, Report};
-use gpui::{Context, Entity, Window};
+use bcm_ops::{Change, Choice, Control, Job, Kind, Operation, Phase, Report};
+use bcm_shell_host::{NetworkAction, Request};
+use gpui::{ClipboardItem, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 
 use crate::browser::{Browser, Overlay, POLL_LOADING, lock};
@@ -62,10 +64,11 @@ pub struct Rate {
 impl Browser {
     pub fn add_operation(
         &mut self,
-        operation: Operation,
+        mut operation: Operation,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Arc<Job> {
+        operation.verify = self.settings.verify_copies;
         self.message = None;
         let job = self.queue.add(operation);
         self.follow_jobs(window, cx);
@@ -154,7 +157,10 @@ impl Browser {
                 .detach();
         }
         if report.failed.is_empty() && report.warnings.is_empty() {
-            self.message = Some(summary(&job.operation, report).into());
+            // An undo reports itself, because it may include the Recycle Bin.
+            if job.operation.kind != Kind::Undo {
+                self.message = Some(summary(&job.operation, report).into());
+            }
             self.queue.forget(job.id);
         }
         if job.operation.kind != Kind::Undo {
@@ -204,10 +210,79 @@ impl Browser {
         self.add_operation(operation, window, cx);
     }
 
+    // ---- OneDrive and network drives ----
+
+    pub fn mark_for_cloud(&mut self, keep: Keep, cx: &mut Context<Self>) {
+        let mut targets = self.targets();
+        // Elsewhere the mark would mean nothing.
+        targets.retain(|path| self.in_onedrive(path));
+        if targets.is_empty() {
+            self.message = Some("Select something in a OneDrive folder first.".into());
+            return;
+        }
+        let folder = self.tab().path.clone();
+        cx.spawn(async move |this, cx| {
+            let work = async move {
+                let control = Control::default();
+                let marks = targets.iter().map(|path| mark(path, keep, &control));
+                marks.sum::<Result<usize, String>>()
+            };
+            let result = cx.background_executor().spawn(work).await;
+            let _ = this.update(cx, |this, cx| {
+                let what = match keep {
+                    Keep::Always => "always kept on this device",
+                    Keep::Online => "online only",
+                };
+                this.message = Some(match result {
+                    Ok(count) => format!("{} will be {what}.", items_text(count)).into(),
+                    Err(error) => error.into(),
+                });
+                this.refresh(&[folder], cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reconnects or disconnects the drive of this folder.
+    pub fn change_drive(&mut self, action: NetworkAction, cx: &mut Context<Self>) {
+        let path = self
+            .targets()
+            .pop()
+            .unwrap_or_else(|| self.tab().path.clone());
+        let drive = self
+            .drives
+            .iter()
+            .find(|drive| drive.kind == DriveKind::Network && path.starts_with(&drive.root));
+        let Some(drive) = drive else {
+            self.message = Some("This is not a mapped network drive.".into());
+            return;
+        };
+        let letter = name_of(&drive.root);
+        self.ask_menu_host(Request::Network(action, letter.into()), cx);
+    }
+
     // ---- Clipboard ----
 
+    /// Puts the full paths on the clipboard as text, one per line.
+    pub fn copy_paths(&mut self, cx: &mut Context<Self>) {
+        let mut paths = self.targets();
+        if paths.is_empty() {
+            paths.push(self.tab().path.clone());
+        }
+        let lines: Option<Vec<&str>> = paths.iter().map(|path| path.to_str()).collect();
+        self.message = Some(match lines {
+            Some(lines) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\r\n")));
+                format!("Copied the path of {}.", items_text(paths.len())).into()
+            }
+            // Text would name another file.
+            None => "A name here cannot be written as text.".into(),
+        });
+    }
+
     pub fn put_on_clipboard(&mut self, cut: bool, cx: &mut Context<Self>) {
-        let paths = self.tab().marked_paths();
+        let paths = self.targets();
         if paths.is_empty() {
             self.message = Some("Select something first.".into());
             return;
@@ -411,7 +486,7 @@ impl Browser {
     // ---- Dialogs ----
 
     pub fn ask_to_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sources = self.tab().marked_paths();
+        let sources = self.targets();
         if sources.is_empty() {
             self.message = Some("Select something first.".into());
             return;

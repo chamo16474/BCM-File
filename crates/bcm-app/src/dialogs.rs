@@ -34,6 +34,7 @@ impl Browser {
             &self.sidebar_input,
             &self.palette_input,
             &self.name_input,
+            &self.finder.input,
         ]
         .iter()
         .any(|input| input.read(cx).focus_handle(cx).is_focused(window))

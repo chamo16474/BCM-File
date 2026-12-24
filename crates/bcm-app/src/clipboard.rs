@@ -170,7 +170,7 @@ pub fn clear(number: u32) -> Result<()> {
 
 /// The `DROPFILES` structure: offset of the paths, a point (unused), and "paths are UTF-16".
 /// Each path ends with a zero, and one more zero ends the list.
-fn encode(paths: &[PathBuf]) -> Vec<u8> {
+pub fn encode(paths: &[PathBuf]) -> Vec<u8> {
     let mut bytes = vec![0; HEADER];
     bytes[..4].copy_from_slice(&(HEADER as u32).to_le_bytes());
     bytes[16..20].copy_from_slice(&1u32.to_le_bytes());
@@ -183,7 +183,7 @@ fn encode(paths: &[PathBuf]) -> Vec<u8> {
 }
 
 /// `None` if it is damaged, or in the old format that is not Unicode.
-fn decode(bytes: &[u8]) -> Option<Vec<PathBuf>> {
+pub fn decode(bytes: &[u8]) -> Option<Vec<PathBuf>> {
     let number = |at: usize| -> Option<u32> {
         let part = bytes.get(at..at + 4)?;
         Some(u32::from_le_bytes(part.try_into().ok()?))

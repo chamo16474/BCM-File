@@ -6,14 +6,19 @@
 mod appearance;
 mod browser;
 mod clipboard;
+mod context;
 mod dialogs;
+mod drag;
 mod format;
 mod group;
 mod history;
 mod launch;
 mod operations;
+mod search;
 mod tab;
 mod ui;
+#[cfg(test)]
+mod window_tests;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

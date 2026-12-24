@@ -1,0 +1,598 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! The search window. Names come from the index at once. Contents, and folders that are not
+//! in the index, are searched while the first results are already shown.
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bcm_core::settings::SavedSearch;
+use bcm_fs::entry::now_and_midnight;
+use bcm_fs::listing::Cancel;
+use bcm_fs::places::{self, DriveKind};
+use bcm_search::content::{Line, search_files, walk};
+use bcm_search::{Found, Query, Service};
+use gpui::{
+    AnyElement, Context, Entity, MouseButton, MouseDownEvent, Role, ScrollStrategy, SharedString,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
+use gpui_component::ActiveTheme;
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement;
+
+use crate::browser::{Browser, Overlay, lock};
+use crate::context::About;
+use crate::format;
+use crate::launch;
+use crate::tab::name_of;
+use crate::ui::{button, icon, item_icon};
+
+const SHOWN: usize = 500;
+/// The most files whose content is searched when no folder is given.
+const CONTENT_FILES: usize = 50_000;
+/// Waits for the user to stop typing before the disk is used.
+const TYPING: Duration = Duration::from_millis(250);
+const LOOK: Duration = Duration::from_millis(100);
+
+const HELP: [(&str, &str); 7] = [
+    ("report 2026", "all words, in any order"),
+    ("*.pdf   ext:jpg,png", "file types"),
+    ("kind:image", "also video, audio, document, code, folder"),
+    ("size:>10mb   size:1mb..5mb", "size"),
+    ("modified:today   modified:>2026-01-31", "date"),
+    ("content:\"some text\"", "text inside files"),
+    (
+        "-draft   \"exact text\"   path:work   re:^a.*z",
+        "more filters",
+    ),
+];
+
+#[derive(Clone)]
+pub struct Match {
+    pub found: Found,
+    pub line: Option<Line>,
+}
+
+pub struct Finder {
+    pub input: Entity<InputState>,
+    /// Searches only here.
+    pub folder: Option<PathBuf>,
+    pub results: Vec<Match>,
+    pub total: usize,
+    pub chosen: usize,
+    pub problem: Option<String>,
+    pub running: bool,
+    pub service: Option<Arc<Service>>,
+    store: PathBuf,
+    cancel: Cancel,
+    scroll: UniformListScrollHandle,
+}
+
+/// What a search has found so far.
+#[derive(Default)]
+struct Progress {
+    results: Vec<Match>,
+    total: usize,
+    done: bool,
+}
+
+impl Finder {
+    pub fn new(input: Entity<InputState>, store: PathBuf) -> Self {
+        Self {
+            input,
+            folder: None,
+            results: Vec::new(),
+            total: 0,
+            chosen: 0,
+            problem: None,
+            running: false,
+            service: None,
+            store,
+            cancel: Cancel::default(),
+            scroll: UniformListScrollHandle::new(),
+        }
+    }
+}
+
+/// Runs on a background thread until everything is found or it is cancelled.
+fn search(
+    query: &Query,
+    folder: Option<&Path>,
+    service: Option<&Service>,
+    cancel: &Cancel,
+    progress: &Mutex<Progress>,
+) {
+    let add = |results: Vec<Match>| {
+        let mut progress = lock(progress);
+        progress.total += results.len();
+        let room = SHOWN.saturating_sub(progress.results.len());
+        progress.results.extend(results.into_iter().take(room));
+    };
+    let service = service.filter(|service| match folder {
+        Some(folder) => service.is_ready() && service.covers(folder),
+        None => true,
+    });
+    if let Some(service) = service {
+        let mut query = query.clone();
+        if let Some(folder) = folder {
+            query.within(folder);
+        }
+        let limit = match query.content {
+            Some(_) => CONTENT_FILES,
+            None => SHOWN,
+        };
+        let (found, total) = {
+            let index = service.index();
+            let hits = index.search(&query, limit);
+            let found = hits.best.iter().filter_map(|hit| index.found(hit.id.0));
+            (found.collect::<Vec<_>>(), hits.total)
+        };
+        match &query.content {
+            Some(pattern) => search_files(&found, pattern, cancel, |found, line| {
+                add(vec![Match {
+                    found: found.clone(),
+                    line: Some(line),
+                }]);
+            }),
+            None => {
+                add(found
+                    .into_iter()
+                    .map(|found| Match { found, line: None })
+                    .collect());
+                lock(progress).total = total;
+            }
+        }
+    } else if let Some(folder) = folder {
+        walk(folder, query, cancel, |found| {
+            add(found
+                .into_iter()
+                .map(|(found, line)| Match { found, line })
+                .collect());
+        });
+    }
+}
+
+impl Browser {
+    /// Prepares the instant search in the background.
+    pub fn start_index(&mut self, cx: &mut Context<Self>) {
+        let mut roots = self.settings.search_folders.clone();
+        let file = self.finder.store.join("names.bcmi");
+        cx.spawn(async move |this, cx| {
+            let work = async move {
+                if roots.is_empty() {
+                    let drives = places::drives().into_iter();
+                    let local = drives.filter(|drive| drive.kind == DriveKind::Local);
+                    roots = local.map(|drive| drive.root).collect();
+                }
+                Arc::new(Service::start(roots, file))
+            };
+            let service = cx.background_executor().spawn(work).await;
+            let _ = this.update(cx, |this, _| this.finder.service = Some(service));
+        })
+        .detach();
+    }
+
+    pub fn open_search(
+        &mut self,
+        folder: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finder.folder = folder;
+        self.overlay = Overlay::Search;
+        self.finder.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        self.start_search(cx);
+    }
+
+    pub fn stop_search(&mut self) {
+        self.finder.cancel.cancel();
+        self.finder.running = false;
+    }
+
+    pub fn on_search_input(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change if self.overlay == Overlay::Search => self.start_search(cx),
+            InputEvent::PressEnter { secondary, .. } => {
+                self.open_result(self.finder.chosen, *secondary, window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn start_search(&mut self, cx: &mut Context<Self>) {
+        self.stop_search();
+        cx.notify();
+        let text = self.finder.input.read(cx).value().to_string();
+        let (now, midnight) = now_and_midnight();
+        self.finder.problem = None;
+        let query = match Query::parse(&text, now, midnight) {
+            Ok(query) => query,
+            Err(error) => {
+                self.finder.problem = Some(error.to_string());
+                return;
+            }
+        };
+        if query.is_empty() {
+            self.finder.results.clear();
+            self.finder.total = 0;
+            self.finder.chosen = 0;
+            return;
+        }
+        let cancel = Cancel::default();
+        self.finder.cancel = cancel.clone();
+        self.finder.running = true;
+        let folder = self.finder.folder.clone();
+        let service = self.finder.service.clone();
+        let from_index = query.content.is_none()
+            && service.as_ref().is_some_and(|service| match &folder {
+                Some(folder) => service.is_ready() && service.covers(folder),
+                None => true,
+            });
+        let progress = Arc::new(Mutex::new(Progress::default()));
+        let place = progress.clone();
+        cx.spawn(async move |this, cx| {
+            if !from_index {
+                cx.background_executor().timer(TYPING).await;
+            }
+            if cancel.is_cancelled() {
+                return;
+            }
+            let stop = cancel.clone();
+            // Not on the shared threads: a slow share would keep them busy.
+            std::thread::spawn(move || {
+                search(&query, folder.as_deref(), service.as_deref(), &stop, &place);
+                lock(&place).done = true;
+            });
+            let mut first = true;
+            loop {
+                let pause = if first && from_index {
+                    Duration::from_millis(4)
+                } else {
+                    LOOK
+                };
+                cx.background_executor().timer(pause).await;
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let (results, total, done) = {
+                    let progress = lock(&progress);
+                    if from_index && !progress.done {
+                        // The old results stay for the moment, so nothing flickers.
+                        continue;
+                    }
+                    (progress.results.clone(), progress.total, progress.done)
+                };
+                let shown = this.update(cx, |this, cx| {
+                    let finder = &mut this.finder;
+                    if first {
+                        finder.chosen = 0;
+                        finder.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    }
+                    finder.results = results;
+                    finder.total = total;
+                    finder.running = !done;
+                    cx.notify();
+                });
+                first = false;
+                if done || shown.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The arrow keys, in the command palette and in the search window.
+    pub fn move_choice(&mut self, step: isize, cx: &mut Context<Self>) {
+        if self.overlay != Overlay::Search {
+            self.move_palette(step, cx);
+            return;
+        }
+        let count = self.finder.results.len();
+        if count > 0 {
+            let next = (self.finder.chosen as isize + step).rem_euclid(count as isize);
+            self.finder.chosen = next as usize;
+            self.finder
+                .scroll
+                .scroll_to_item(self.finder.chosen, ScrollStrategy::Nearest);
+            cx.notify();
+        }
+    }
+
+    /// Opens a result, or shows it in its folder.
+    fn open_result(
+        &mut self,
+        index: usize,
+        show: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(result) = self.finder.results.get(index).cloned() else {
+            return;
+        };
+        self.dismiss(window, cx);
+        let path = result.found.path;
+        if show {
+            self.show_item(&path, window, cx);
+        } else if result.found.entry.is_dir() {
+            self.navigate(path, window, cx);
+        } else {
+            self.start("Cannot open the file", cx, move || launch::open(&path));
+        }
+    }
+
+    /// Goes to the folder of an item and selects it.
+    pub fn show_item(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = path.parent() else {
+            return;
+        };
+        self.navigate(folder.to_owned(), window, cx);
+        self.tab_mut().reselect = path.file_name().map(|name| name.to_owned());
+    }
+
+    fn save_search(&mut self, cx: &mut Context<Self>) {
+        let search = SavedSearch {
+            text: self.finder.input.read(cx).value().trim().to_owned(),
+            folder: self.finder.folder.clone(),
+        };
+        let saved = &mut self.settings.saved_searches;
+        match saved.iter().position(|other| *other == search) {
+            Some(at) => drop(saved.remove(at)),
+            None if search.text.is_empty() => {}
+            None => saved.push(search),
+        }
+        self.save(cx);
+        cx.notify();
+    }
+
+    fn use_saved_search(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(search) = self.settings.saved_searches.get(index).cloned() else {
+            return;
+        };
+        self.finder.folder = search.folder;
+        self.finder.input.update(cx, |input, cx| {
+            input.set_value(search.text, window, cx);
+            input.focus(window, cx);
+        });
+        self.start_search(cx);
+    }
+
+    pub fn render_search(&self, cx: &mut Context<Self>) -> AnyElement {
+        let finder = &self.finder;
+        let muted = cx.theme().muted_foreground;
+        let text = finder.input.read(cx).value().trim().to_owned();
+        let place = match &finder.folder {
+            Some(folder) => format!("In {}", name_of(folder)),
+            None => "Everywhere".to_owned(),
+        };
+        let here = self.tab().path.clone();
+        let saved = self
+            .settings
+            .saved_searches
+            .iter()
+            .any(|search| search.text == text && search.folder == finder.folder);
+        let count = finder.results.len();
+        let status = match (&finder.problem, &finder.service) {
+            (Some(problem), _) => problem.clone(),
+            _ if text.is_empty() => String::new(),
+            (_, Some(service)) if finder.folder.is_none() && !service.is_ready() => {
+                let (found, known) = (service.scanned(), service.index().len());
+                match known {
+                    0 => format!("Reading the drives for the first time: {found} items so far"),
+                    _ => format!("{} found. The index is being updated.", finder.total),
+                }
+            }
+            _ if finder.running => format!("{} found, still searching...", finder.total),
+            _ if finder.total > count => format!("{} found, the best {count}", finder.total),
+            _ => format!("{} found", finder.total),
+        };
+        let content = if text.is_empty() {
+            self.render_search_help(cx)
+        } else {
+            let rows = uniform_list(
+                "results",
+                count,
+                cx.processor(|this, range: Range<usize>, _, cx| {
+                    range
+                        .filter_map(|index| this.render_result(index, cx))
+                        .collect::<Vec<_>>()
+                }),
+            );
+            div()
+                .flex_1()
+                .min_h_0()
+                .h(px(420.))
+                .relative()
+                .child(rows.track_scroll(&finder.scroll).size_full())
+                .vertical_scrollbar(&finder.scroll)
+                .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .p_2()
+                    .child(icon("\u{e721}").text_color(muted))
+                    .child(div().flex_1().child(Input::new(&finder.input)))
+                    .child(
+                        button("search-place", "Search here or everywhere", cx)
+                            .px_2()
+                            .h(px(30.))
+                            .text_sm()
+                            .border_color(cx.theme().border)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.finder.folder = match this.finder.folder {
+                                    Some(_) => None,
+                                    None => Some(here.clone()),
+                                };
+                                this.start_search(cx);
+                            }))
+                            .child(place),
+                    )
+                    .child(
+                        button("save-search", "Save this search, or remove it", cx)
+                            .size(px(30.))
+                            .on_click(cx.listener(|this, _, _, cx| this.save_search(cx)))
+                            .child(icon(if saved { "\u{e735}" } else { "\u{e734}" })),
+                    ),
+            )
+            .child(content)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_between()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(status)
+                    .child("Enter: open    Ctrl+Enter: show in its folder"),
+            )
+            .into_any_element()
+    }
+
+    fn render_search_help(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (hover, muted) = (cx.theme().list_hover, cx.theme().muted_foreground);
+        let searches = self.settings.saved_searches.iter().enumerate();
+        let saved: Vec<_> = searches
+            .map(|(index, search)| {
+                let place = match &search.folder {
+                    Some(folder) => format!("in {}", name_of(folder)),
+                    None => "everywhere".to_owned(),
+                };
+                div()
+                    .id(("saved", index))
+                    .role(Role::ListBoxOption)
+                    .aria_label(search.text.clone())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(32.))
+                    .px_2()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.use_saved_search(index, window, cx);
+                    }))
+                    .child(icon("\u{e735}").text_color(cx.theme().primary))
+                    .child(search.text.clone())
+                    .child(div().text_sm().text_color(muted).child(place))
+            })
+            .collect();
+        let help = HELP.iter().map(|(example, meaning)| {
+            div()
+                .flex()
+                .gap_3()
+                .px_2()
+                .text_sm()
+                .child(div().w(px(330.)).flex_none().child(*example))
+                .child(div().text_color(muted).child(*meaning))
+        });
+        div()
+            .id("search-help")
+            .px_2()
+            .pb_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .overflow_y_scroll()
+            .children(saved)
+            .children(help)
+            .into_any_element()
+    }
+
+    fn render_result(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Match { found, line } = self.finder.results.get(index)?;
+        let theme = cx.theme();
+        let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
+        let chosen = index == self.finder.chosen;
+        let (glyph, color) = item_icon(&found.entry, cx);
+        let name: SharedString = found.entry.name.to_string_lossy().into_owned().into();
+        let folder = found.path.parent().unwrap_or(&found.path);
+        let below = match line {
+            Some(line) => format!("{}: {}", line.number, line.text),
+            None => folder.to_string_lossy().into_owned(),
+        };
+        let path = found.path.clone();
+        let about = if found.entry.is_dir() {
+            About::Place
+        } else {
+            About::FoundFile
+        };
+        Some(
+            div()
+                .id(("result", index))
+                .debug_selector(|| format!("result-{index}"))
+                .role(Role::ListBoxOption)
+                .aria_label(name.clone())
+                .aria_description(folder.to_string_lossy().into_owned())
+                .aria_selected(chosen)
+                .when(chosen, |row| row.aria_active_descendant().bg(active))
+                .when(!chosen, |row| row.hover(move |style| style.bg(hover)))
+                .flex()
+                .items_center()
+                .gap_3()
+                .h(px(46.))
+                .mx_2()
+                .px_2()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        this.open_result(index, event.modifiers().control, window, cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.dismiss(window, cx);
+                        this.open_menu(about, Some(&path), event.position, window, cx);
+                    }),
+                )
+                .child(icon(glyph).text_size(px(20.)).text_color(color))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().child(name))
+                        .child(div().truncate().text_xs().text_color(muted).child(below)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(format::date(found.entry.modified)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(70.))
+                        .text_xs()
+                        .text_color(muted)
+                        .child(format::size(&found.entry)),
+                )
+                .into_any_element(),
+        )
+    }
+}
