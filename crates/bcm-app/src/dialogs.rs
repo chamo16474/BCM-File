@@ -36,7 +36,8 @@ impl Browser {
             &self.name_input,
             &self.finder.input,
         ]
-        .iter()
+        .into_iter()
+        .chain(self.page.inputs())
         .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 

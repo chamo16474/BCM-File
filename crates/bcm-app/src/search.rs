@@ -410,9 +410,8 @@ impl Browser {
                 }),
             );
             div()
-                .flex_1()
-                .min_h_0()
-                .h(px(420.))
+                .flex_none()
+                .h(px(430.))
                 .relative()
                 .child(rows.track_scroll(&finder.scroll).size_full())
                 .vertical_scrollbar(&finder.scroll)

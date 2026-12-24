@@ -16,7 +16,7 @@ use bcm_core::settings::{
 use bcm_fs::arrange::{Arrangement, arrange};
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::{Cancel, ListError, list};
-use bcm_fs::places::{self, CloudAccount, Drive};
+use bcm_fs::places::{self, CloudAccount, Drive, Known};
 use bcm_fs::watch::Watcher;
 use bcm_fs::worker::Workers;
 use bcm_ops::cloud::Keep;
@@ -35,9 +35,10 @@ use crate::context::{self, ContextMenu};
 use crate::group::{Order, Shown};
 use crate::history::{self, History, Shell};
 use crate::launch;
-use crate::operations::{Naming, Rate};
+use crate::operations::{Confirmation, Naming, Rate};
 use crate::preview::{Preview, Thumbnails};
 use crate::search::Finder;
+use crate::settings_page::SettingsPage;
 use crate::tab::{LoadState, Pick, Tab};
 
 /// How often to look for changed Windows settings and drives.
@@ -73,6 +74,9 @@ pub enum Overlay {
     Search,
     /// The large preview of the selected item.
     Preview,
+    Settings,
+    /// Asks what `confirmation` says.
+    Confirm,
 }
 
 /// One visible line of the folder tree.
@@ -153,6 +157,12 @@ pub struct Browser {
     /// Released with the next frame, which frees their memory on the graphics card.
     pub unused_images: Vec<Arc<RenderImage>>,
     pub resizing_preview: bool,
+    pub page: SettingsPage,
+    pub confirmation: Option<Confirmation>,
+    /// For our own files that belong to this computer.
+    pub data_folder: PathBuf,
+    /// Desktop, Documents and so on.
+    pub known: Vec<(Known, PathBuf)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -201,6 +211,7 @@ impl Browser {
                 this.apply_theme(window, cx);
             }),
         ];
+        let page = SettingsPage::new(&settings, window, cx);
         let mut this = Self {
             latest: Arc::new(Mutex::new(settings.clone())),
             settings,
@@ -257,6 +268,10 @@ impl Browser {
             thumbnails: RefCell::new(Thumbnails::new()),
             unused_images: Vec::new(),
             resizing_preview: false,
+            page,
+            confirmation: None,
+            data_folder: journals.parent().map(Path::to_owned).unwrap_or_default(),
+            known: Vec::new(),
             _subscriptions: subscriptions,
         };
         this.restore_session(folder, cx);
@@ -580,7 +595,7 @@ impl Browser {
         .detach();
     }
 
-    fn rearrange_all(&mut self, cx: &mut Context<Self>) {
+    pub fn rearrange_all(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<u64> = self
             .panes
             .iter()
@@ -598,10 +613,16 @@ impl Browser {
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn(async { (places::drives(), places::onedrive_accounts()) })
+                .spawn(async {
+                    (
+                        places::drives(),
+                        places::onedrive_accounts(),
+                        places::known_folders(),
+                    )
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                (this.drives, this.accounts) = found;
+                (this.drives, this.accounts, this.known) = found;
                 cx.notify();
             });
         })
@@ -618,11 +639,12 @@ impl Browser {
             self.add_tree_row(account.folder.clone(), account.name.clone(), 0, &mut rows);
         }
         for drive in &self.drives {
-            let label = drive
-                .root
-                .to_string_lossy()
-                .trim_end_matches('\\')
-                .to_owned();
+            let letter = drive.root.to_string_lossy();
+            let letter = letter.trim_end_matches('\\');
+            let label = match drive.label.as_str() {
+                "" => letter.to_owned(),
+                label => format!("{label} ({letter})"),
+            };
             self.add_tree_row(drive.root.clone(), label, 0, &mut rows);
         }
         rows
@@ -980,6 +1002,7 @@ impl Browser {
             self.overlay = Overlay::None;
             self.naming = None;
             self.pending = None;
+            self.confirmation = None;
             self.context = None;
             self.stop_search();
         } else if self.editing_path {
@@ -994,13 +1017,16 @@ impl Browser {
 
     // ---- Settings ----
 
-    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.settings.theme {
             ThemeChoice::System => Theme::sync_system_appearance(Some(window), cx),
             ThemeChoice::Light => Theme::change(ThemeMode::Light, Some(window), cx),
             ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
         }
         let dark = Theme::global(cx).mode.is_dark();
+        if !self.conditions.high_contrast {
+            appearance::use_windows_colors(dark, cx);
+        }
         if let Err(error) = appearance::set_dark_frame(window, dark) {
             tracing::warn!("title bar theme: {error}");
         }
@@ -1016,7 +1042,7 @@ impl Browser {
                 theme.list_active = accent.opacity(0.25);
             });
         }
-        self.mica = self.conditions.allow_mica();
+        self.mica = self.conditions.allow_mica() && self.settings.translucency > 0;
         window.set_background_appearance(if self.mica {
             WindowBackgroundAppearance::MicaBackdrop
         } else {
@@ -1143,6 +1169,13 @@ impl Browser {
                 let folder = self.tab().path.clone();
                 self.open_search(Some(folder), window, cx);
             }
+            Command::OpenSettings => self.open_settings(window, cx),
+            Command::ExportProfile => self.export_profile(cx),
+            Command::ImportProfile => match self.targets().pop() {
+                Some(path) => self.import_profile(path, window, cx),
+                None => self.message = Some("Select a profile file first.".into()),
+            },
+            Command::ResetSettings => self.reset_settings(window, cx),
             Command::About => {
                 self.overlay = Overlay::About;
                 self.about_focus.focus(window, cx);
@@ -1330,7 +1363,7 @@ impl Browser {
         cx.notify();
     }
 
-    fn set_theme(&mut self, theme: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_theme(&mut self, theme: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.theme = theme;
         self.apply_theme(window, cx);
         self.save(cx);

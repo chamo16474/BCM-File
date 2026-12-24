@@ -2,13 +2,23 @@
 
 //! Finds drives and OneDrive folders. Reads the registry and drive types only.
 
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
     RegOpenKeyExW,
+};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Videos, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
 };
 use windows::core::{HSTRING, PWSTR};
 
@@ -24,6 +34,75 @@ pub enum DriveKind {
 pub struct Drive {
     pub root: PathBuf,
     pub kind: DriveKind,
+    /// Its name. Empty for network drives, because asking could take long.
+    pub label: String,
+    pub space: Option<Space>,
+}
+
+/// In bytes. Rounded, so that it does not change all the time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Space {
+    pub free: u64,
+    pub total: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Known {
+    Desktop,
+    Downloads,
+    Documents,
+    Pictures,
+    Music,
+    Videos,
+}
+
+/// The user's own folders, wherever they are. Does not look at their contents.
+pub fn known_folders() -> Vec<(Known, PathBuf)> {
+    let folders = [
+        (Known::Desktop, FOLDERID_Desktop),
+        (Known::Downloads, FOLDERID_Downloads),
+        (Known::Documents, FOLDERID_Documents),
+        (Known::Pictures, FOLDERID_Pictures),
+        (Known::Music, FOLDERID_Music),
+        (Known::Videos, FOLDERID_Videos),
+    ];
+    let find = |id| {
+        // SAFETY: `id` is a constant. The text is ours afterwards, and freed once.
+        unsafe {
+            let text = SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None).ok()?;
+            let path = OsString::from_wide(text.as_wide());
+            CoTaskMemFree(Some(text.as_ptr().cast()));
+            Some(PathBuf::from(path))
+        }
+    };
+    let found = folders.into_iter();
+    found
+        .filter_map(|(kind, id)| Some((kind, find(id)?)))
+        .collect()
+}
+
+/// Only for drives of this computer, which answer at once.
+fn describe(root: &Path) -> (String, Option<Space>) {
+    const STEP: u64 = 64 << 20;
+    let root = HSTRING::from(root);
+    let mut name = [0u16; 261];
+    let (mut free, mut total) = (0, 0);
+    // SAFETY: the root is null-terminated, and all out pointers are valid. The mode is only
+    // changed for this thread: an empty card reader must not show an error window.
+    unsafe {
+        let _ = SetThreadErrorMode(SEM_FAILCRITICALERRORS, None);
+        let named = GetVolumeInformationW(&root, Some(&mut name), None, None, None, None);
+        if named.is_err() {
+            return (String::new(), None);
+        }
+        let read = GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None);
+        let length = name.iter().position(|unit| *unit == 0).unwrap_or(0);
+        let space = read.is_ok().then_some(Space {
+            free: free / STEP * STEP,
+            total,
+        });
+        (String::from_utf16_lossy(&name[..length]), space)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,9 +128,16 @@ pub fn drives() -> Vec<Drive> {
                 5 => DriveKind::Optical,
                 _ => return None,
             };
+            let root = PathBuf::from(root);
+            let (label, space) = match kind {
+                DriveKind::Local | DriveKind::Removable => describe(&root),
+                DriveKind::Network | DriveKind::Optical => Default::default(),
+            };
             Some(Drive {
-                root: root.into(),
+                root,
                 kind,
+                label,
+                space,
             })
         })
         .collect();
@@ -61,6 +147,8 @@ pub fn drives() -> Vec<Drive> {
             drives.push(Drive {
                 root,
                 kind: DriveKind::Network,
+                label: String::new(),
+                space: None,
             });
         }
     }
@@ -168,7 +256,11 @@ mod tests {
     fn finds_the_system_drive_and_network_paths() {
         let drives = drives();
         let system = drives.iter().find(|d| d.root == Path::new(r"C:\"));
-        assert_eq!(system.unwrap().kind, DriveKind::Local);
+        let system = system.unwrap();
+        assert_eq!(system.kind, DriveKind::Local);
+        let space = system.space.unwrap();
+        assert!(space.free <= space.total && space.total > 0);
+        assert!(known_folders().iter().all(|(_, path)| path.is_absolute()));
         assert!(!is_network(Path::new(r"C:\x"), &drives));
         assert!(is_network(Path::new(r"\\server\share\x"), &drives));
     }

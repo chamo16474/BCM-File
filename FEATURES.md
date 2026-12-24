@@ -146,17 +146,17 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Toolbar layout from settings file
 
-\- \[ ] P3 Translucency slider with off option
+\- \[x] P3 Translucency slider with off option
 
-\- \[ ] P3 Drag-and-drop toolbar editor
+\- \[x] P3 Drag-and-drop toolbar editor
 
-\- \[ ] P3 Toolbar size, position, labels and single-row mode
+\- \[x] P3 Toolbar size, position, labels and single-row mode
 
-\- \[ ] P3 Smart toolbar that follows the selection
+\- \[x] P3 Smart toolbar that follows the selection
 
-\- \[ ] P3 Profiles: save, import, export, reset
+\- \[x] P3 Profiles: save, import, export, reset
 
-\- \[ ] P4 Custom buttons for apps, folders and scripts
+\- \[x] P4 Custom buttons for apps, folders and scripts
 
 
 

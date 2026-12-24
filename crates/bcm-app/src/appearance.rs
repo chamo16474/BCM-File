@@ -2,7 +2,8 @@
 
 //! Reads the accent color and whether Mica may be used. Never changes a Windows setting.
 
-use gpui::{Hsla, Window};
+use gpui::{App, Hsla, Window};
+use gpui_component::Theme;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
@@ -78,6 +79,23 @@ impl Conditions {
             && !self.high_contrast
             && !self.battery_saver
     }
+}
+
+/// The grays of Windows 11. The library's own dark theme is almost black.
+pub fn use_windows_colors(dark: bool, cx: &mut App) {
+    let color = |rgb: u32| -> Hsla { gpui::rgb(rgb).into() };
+    let (back, base, raised, line, hover) = match dark {
+        true => (0x27_2727, 0x20_2020, 0x2c_2c2c, 0x3d_3d3d, 0x38_3838),
+        false => (0xff_ffff, 0xf3_f3f3, 0xfc_fcfc, 0xe0_e0e0, 0xf0_f0f0),
+    };
+    Theme::update(cx, |theme| {
+        theme.background = color(back);
+        theme.secondary = color(base);
+        theme.popover = color(raised);
+        theme.border = color(line);
+        theme.input = color(line);
+        theme.list_hover = color(hover);
+    });
 }
 
 /// Matches the title bar and Mica to the app theme. GPUI follows only the Windows theme.

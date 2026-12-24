@@ -102,6 +102,46 @@ impl FolderView {
     }
 }
 
+/// Where the toolbar is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Place {
+    #[default]
+    Top,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToolSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+/// A toolbar entry that is only a line.
+pub const SEPARATOR: &str = "separator";
+
+/// A toolbar button that starts a program.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct CustomButton {
+    pub name: String,
+    pub program: String,
+    /// `{files}` becomes the selected files, and `{folder}` the open folder.
+    pub arguments: Vec<String>,
+    /// The user has allowed it. Never taken over from a profile.
+    pub confirmed: bool,
+}
+
+impl CustomButton {
+    /// Its name in the list of toolbar entries.
+    pub fn id(&self) -> String {
+        format!("button:{}", self.name)
+    }
+}
+
 /// Open folders, restored at the next start.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -137,13 +177,23 @@ pub struct Settings {
     pub show_preview: bool,
     pub preview_width: u32,
     pub show_thumbnails: bool,
+    /// How much of the wallpaper shines through, in percent. Zero switches it off.
+    pub translucency: u32,
     /// Compares every copy with its original.
     pub verify_copies: bool,
     /// Folders for the instant search. Empty means all local drives.
     pub search_folders: Vec<PathBuf>,
     pub saved_searches: Vec<SavedSearch>,
-    /// Command IDs shown in the toolbar, in order.
+    /// Command IDs, separators and own buttons, in order.
     pub toolbar: Vec<String>,
+    pub toolbar_size: ToolSize,
+    pub toolbar_place: Place,
+    pub toolbar_labels: bool,
+    /// The toolbar stands beside the path.
+    pub single_row: bool,
+    /// Adds buttons that fit the selected files.
+    pub smart_toolbar: bool,
+    pub buttons: Vec<CustomButton>,
     pub favorites: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
     /// Command ID to key list. Replaces the default keys of that command.
@@ -157,12 +207,24 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let toolbar = [
-            Command::Back,
-            Command::Forward,
-            Command::Up,
-            Command::Refresh,
-            Command::ToggleDualPane,
-            Command::CommandPalette,
+            Some(Command::NewFolder),
+            None,
+            Some(Command::Cut),
+            Some(Command::Copy),
+            Some(Command::Paste),
+            Some(Command::Rename),
+            Some(Command::Delete),
+            None,
+            Some(Command::Undo),
+            None,
+            Some(Command::ViewDetails),
+            Some(Command::ViewList),
+            Some(Command::ViewGrid),
+            None,
+            Some(Command::TogglePreview),
+            Some(Command::ToggleDualPane),
+            Some(Command::OpenTerminal),
+            Some(Command::CommandPalette),
         ];
         Self {
             theme: ThemeChoice::default(),
@@ -174,10 +236,20 @@ impl Default for Settings {
             show_preview: false,
             preview_width: 340,
             show_thumbnails: true,
+            translucency: 80,
             verify_copies: false,
             search_folders: Vec::new(),
             saved_searches: Vec::new(),
-            toolbar: toolbar.iter().map(|c| c.id().to_owned()).collect(),
+            toolbar: toolbar
+                .iter()
+                .map(|tool| tool.map_or(SEPARATOR, Command::id).to_owned())
+                .collect(),
+            toolbar_size: ToolSize::default(),
+            toolbar_place: Place::default(),
+            toolbar_labels: false,
+            single_row: false,
+            smart_toolbar: true,
+            buttons: Vec::new(),
             favorites: Vec::new(),
             recent: Vec::new(),
             shortcuts: BTreeMap::new(),
@@ -196,6 +268,32 @@ impl Settings {
             Some(keys) => keys.clone(),
             None => command.default_keys().iter().map(|k| (*k).into()).collect(),
         }
+    }
+
+    /// Only what describes the look and the keys. No folder or file names.
+    pub fn as_profile(&self) -> Self {
+        let mut profile = Self::default();
+        profile.use_profile(self.clone());
+        profile
+    }
+
+    /// Takes over the look and the keys, and keeps the user's folders and searches. Buttons
+    /// that start programs have to be allowed again.
+    pub fn use_profile(&mut self, mut profile: Self) {
+        for button in &mut profile.buttons {
+            button.confirmed = false;
+        }
+        profile.search_folders = std::mem::take(&mut self.search_folders);
+        profile.saved_searches = std::mem::take(&mut self.saved_searches);
+        profile.favorites = std::mem::take(&mut self.favorites);
+        profile.recent = std::mem::take(&mut self.recent);
+        profile.folder_views = std::mem::take(&mut self.folder_views);
+        profile.session = std::mem::take(&mut self.session);
+        *self = profile;
+    }
+
+    pub fn to_text(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
     }
 
     pub fn visit(&mut self, folder: &Path) {
@@ -265,7 +363,7 @@ impl SettingsFile {
         if self.protected {
             return Err(SettingsError::Protected(self.path.clone()));
         }
-        let text = toml::to_string_pretty(settings)?;
+        let text = settings.to_text()?;
         let temporary = self
             .path
             .with_extension(format!("{}.tmp", std::process::id()));
@@ -348,6 +446,34 @@ mod tests {
         assert!(settings.show_hidden && settings.show_extensions);
         assert_eq!(settings.keys(Command::Back), ["ctrl-["]);
         assert_eq!(settings.keys(Command::NewTab), ["ctrl-t"]);
+    }
+
+    #[test]
+    fn a_profile_has_no_folders_and_no_permissions() {
+        let mut mine = Settings {
+            theme: ThemeChoice::Dark,
+            buttons: vec![CustomButton {
+                name: "x".into(),
+                program: "x.exe".into(),
+                arguments: Vec::new(),
+                confirmed: true,
+            }],
+            ..Default::default()
+        };
+        mine.visit(Path::new(r"C:\private"));
+        let profile = mine.as_profile();
+        assert_eq!(profile.theme, ThemeChoice::Dark);
+        assert!(!profile.to_text().unwrap().contains("private"));
+        assert!(!profile.buttons[0].confirmed);
+
+        // A file could claim that the user has allowed a button.
+        let mut hostile = profile;
+        hostile.buttons[0].confirmed = true;
+        hostile.theme = ThemeChoice::Light;
+        mine.use_profile(hostile);
+        assert_eq!(mine.theme, ThemeChoice::Light);
+        assert_eq!(mine.recent, [Path::new(r"C:\private")]);
+        assert!(!mine.buttons[0].confirmed);
     }
 
     #[test]

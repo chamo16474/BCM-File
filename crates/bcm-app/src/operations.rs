@@ -43,6 +43,8 @@ pub enum Reply {
     /// Switches "do this for all" on or off.
     ForAll,
     Delete,
+    /// Does what was asked with `Browser::confirm`.
+    Yes,
     StopAndClose,
     Close,
 }
@@ -52,6 +54,17 @@ pub struct Dialog {
     pub lines: Vec<String>,
     /// The first one has the focus, so it must be harmless.
     pub buttons: Vec<(&'static str, Reply)>,
+}
+
+/// What happens after the user agrees.
+type Then = Box<dyn FnOnce(&mut Browser, &mut Window, &mut Context<Browser>)>;
+
+/// A question that is not about a running operation.
+pub struct Confirmation {
+    title: String,
+    lines: Vec<String>,
+    yes: &'static str,
+    then: Then,
 }
 
 /// Measures the speed of a job between two looks at it.
@@ -515,6 +528,26 @@ impl Browser {
         cx.notify();
     }
 
+    /// Asks, and runs `then` only if the user agrees.
+    #[allow(clippy::too_many_arguments, reason = "each is used once by name")]
+    pub fn confirm(
+        &mut self,
+        title: String,
+        lines: Vec<String>,
+        yes: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.confirmation = Some(Confirmation {
+            title,
+            lines,
+            yes,
+            then: Box::new(then),
+        });
+        self.open_dialog(Overlay::Confirm, window, cx);
+    }
+
     pub fn dialog(&self) -> Option<Dialog> {
         let close = ("Cancel", Reply::Close);
         Some(match self.overlay {
@@ -566,6 +599,14 @@ impl Browser {
                     buttons,
                 }
             }
+            Overlay::Confirm => {
+                let question = self.confirmation.as_ref()?;
+                Dialog {
+                    title: question.title.clone(),
+                    lines: question.lines.clone(),
+                    buttons: vec![close, (question.yes, Reply::Yes)],
+                }
+            }
             Overlay::Quit => Dialog {
                 title: "Operations are still running".to_owned(),
                 lines: vec!["Stopping them leaves no incomplete files behind.".to_owned()],
@@ -599,6 +640,11 @@ impl Browser {
                     self.add_operation(operation, window, cx);
                 }
             }
+            Reply::Yes => {
+                if let Some(question) = self.confirmation.take() {
+                    (question.then)(self, window, cx);
+                }
+            }
             Reply::StopAndClose => {
                 self.quitting = true;
                 for job in self.queue.jobs() {
@@ -607,7 +653,10 @@ impl Browser {
                 // Closes the window once the jobs have cleaned up.
                 self.follow_jobs(window, cx);
             }
-            Reply::Close | Reply::ForAll => self.pending = None,
+            Reply::Close | Reply::ForAll => {
+                self.pending = None;
+                self.confirmation = None;
+            }
         }
     }
 

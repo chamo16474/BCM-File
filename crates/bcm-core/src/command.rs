@@ -94,10 +94,37 @@ commands! {
     DisconnectDrive, "network.disconnect", "Disconnect this network drive", [];
     ToggleFavorite, "favorite.toggle", "Add or remove this folder in favorites", ["ctrl-d"];
     OpenTerminal, "tools.terminal", "Open terminal here", ["ctrl-shift-t"];
+    OpenSettings, "app.settings", "Settings", ["ctrl-,"];
+    ExportProfile, "profile.export", "Export the settings as a profile to this folder", [];
+    ImportProfile, "profile.import", "Import the selected profile", [];
+    ResetSettings, "profile.reset", "Go back to the original settings", [];
     About, "app.about", "About BCM Files", ["f1"];
 }
 
 impl Command {
+    /// For the text beside a toolbar icon.
+    pub fn short_title(self) -> &'static str {
+        match self {
+            Self::NewFolder => "New",
+            Self::Delete => "Delete",
+            Self::ViewDetails => "Details",
+            Self::ViewList => "List",
+            Self::ViewGrid => "Grid",
+            Self::TogglePreview => "Preview",
+            Self::ToggleDualPane => "Two panes",
+            Self::OpenTerminal => "Terminal",
+            Self::CommandPalette => "Commands",
+            Self::CopyPath => "Copy path",
+            Self::OpenInNewTab => "New tab",
+            Self::OpenWith => "Open with",
+            Self::ToggleFavorite => "Favorite",
+            Self::QuickPreview => "Look",
+            Self::KeepOnDevice => "Keep",
+            Self::FreeUpSpace => "Free up",
+            other => other.title(),
+        }
+    }
+
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|command| command.id() == id)
     }

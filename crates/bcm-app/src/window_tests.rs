@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bcm_core::command::Command;
-use bcm_core::settings::{PaneSession, Session, Settings, SettingsFile};
+use bcm_core::settings::{Density, PaneSession, Session, Settings, SettingsFile, ThemeChoice};
 use bcm_shell_host::ShellClient;
 use gpui::{
     AppContext as _, Bounds, Entity, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke,
@@ -398,6 +398,12 @@ fn search_finds_names_and_contents_and_remembers(cx: &mut TestAppContext) {
         // Until the first scan is complete, nothing may be found yet.
         !browser.finder.running && names(browser) == ["annual report.txt"]
     });
+    window.run_until_parked();
+    let row = window.debug_bounds("result-0").unwrap();
+    assert!(
+        row.size.height > px(20.) && row.size.width > px(200.),
+        "{row:?}"
+    );
     // Goes to the folder and selects the file.
     window.simulate_keystrokes("ctrl-enter");
     assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
@@ -417,4 +423,81 @@ fn search_finds_names_and_contents_and_remembers(cx: &mut TestAppContext) {
     let saved = window.read(|browser| browser.settings.saved_searches.clone());
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].text, "content:\"text of top\"");
+}
+
+#[gpui::test]
+fn the_toolbar_follows_the_settings_and_the_selection(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    assert!(window.debug_bounds("smart-item.open-with").is_none());
+    window.select("a.txt");
+    assert!(window.debug_bounds("smart-item.open-with").is_some());
+
+    window.simulate_keystrokes("ctrl-,");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Settings);
+    window.run_until_parked();
+    // The first entry goes to the third place.
+    let before = window.read(|browser| browser.settings.toolbar.clone());
+    let from = window.debug_bounds("tool-0").unwrap().center();
+    let to = window.debug_bounds("tool-3").unwrap().center();
+    window.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(
+        from + point(px(9.), px(3.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    window.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+    window.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+    let after = window.read(|browser| browser.settings.toolbar.clone());
+    assert_eq!(after[2], before[0]);
+    assert_eq!(after.len(), before.len());
+    window.simulate_keystrokes("escape");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+
+    let browser = window.browser.clone();
+    window.update(|_, cx| browser.update(cx, |browser, _| browser.settings.single_row = true));
+    window.run(Command::ToggleDensity);
+    assert!(window.debug_bounds("toolbar").is_none());
+}
+
+#[gpui::test]
+fn profiles_are_exported_and_imported_after_a_question(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    window.run(Command::ThemeDark);
+    window.run(Command::ToggleDensity);
+    window.run(Command::ExportProfile);
+    let file = window.root.join("from/BCM Files profile.toml");
+    window.wait_for_file(&file, true);
+    window.run(Command::ThemeLight);
+    window.run(Command::ResetSettings);
+    window.simulate_keystrokes("tab enter");
+    window.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    window.run_until_parked();
+    let theme = window.read(|browser| browser.settings.theme);
+    assert_eq!(theme, ThemeChoice::System);
+
+    window.select("BCM Files profile.toml");
+    window.run(Command::ImportProfile);
+    window.wait("the question", |browser| {
+        browser.overlay == Overlay::Confirm
+    });
+    let theme = window.read(|browser| browser.settings.theme);
+    assert_eq!(
+        theme,
+        ThemeChoice::System,
+        "nothing changes before the answer"
+    );
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| browser.reply(Reply::Yes, window, cx));
+    });
+    window.read(|browser| {
+        assert_eq!(browser.settings.theme, ThemeChoice::Dark);
+        assert_eq!(browser.settings.density, Density::Compact);
+        // The folders of the user stay.
+        assert_eq!(browser.settings.search_folders.len(), 1);
+    });
 }

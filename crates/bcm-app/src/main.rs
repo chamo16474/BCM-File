@@ -17,7 +17,9 @@ mod operations;
 mod picture;
 mod preview;
 mod search;
+mod settings_page;
 mod tab;
+mod toolbar;
 mod ui;
 #[cfg(test)]
 mod window_tests;

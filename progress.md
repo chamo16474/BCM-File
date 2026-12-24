@@ -7,6 +7,11 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+- **03:30, look and settings:** app icon, Windows 11 grays, sidebar with Desktop, Downloads and so on,
+  drive names with a bar for the used space, toolbar with an editor (drag and drop), settings page
+  (Ctrl+,), translucency slider, profiles, own buttons that ask before their first start.
+- **Fixed on the way:** a photo of the real window showed that search results were invisible although
+  the tests passed. The test now also checks that the rows have a size.
 - **03:00, previews:** preview pane (Alt+P), large preview with Space, thumbnails in the grid. Pictures,
   PDF pages, Markdown, code and text work and are tested. Office files, video, music and fonts use
   the pictures that Windows has for them, which is not tested yet.

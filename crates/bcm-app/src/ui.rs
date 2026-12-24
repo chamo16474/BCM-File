@@ -7,9 +7,9 @@ use std::path::{Component, Path, PathBuf};
 
 use bcm_core::category::Category;
 use bcm_core::command::Command;
-use bcm_core::settings::{Column, Density, Settings, SortKey, ViewMode};
+use bcm_core::settings::{Column, Density, Place as ToolPlace, Settings, SortKey, ViewMode};
 use bcm_fs::entry::{CloudState, Entry};
-use bcm_fs::places::DriveKind;
+use bcm_fs::places::{DriveKind, Known};
 use gpui::{
     Action, AnyElement, App, Context, Div, ExternalPaths, Hsla, ImageSource, KeyBinding,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit,
@@ -84,6 +84,20 @@ pub fn bind_keys(settings: &Settings, cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
+/// Takes the shortcuts of commands away. Later bindings win over earlier ones.
+pub fn release_keys(settings: &Settings, cx: &mut App) {
+    let keys = Command::ALL
+        .iter()
+        .flat_map(|command| settings.keys(*command));
+    let released = keys.filter_map(|keys| {
+        let context = gpui::KeyBindingContextPredicate::parse("Browser").ok();
+        let context = context.map(Into::into);
+        KeyBinding::load(&keys, Box::new(gpui::NoAction {}), context, false, None, cx).ok()
+    });
+    let released: Vec<_> = released.collect();
+    cx.bind_keys(released);
+}
+
 pub fn icon(glyph: &'static str) -> Div {
     div().font_family(ICON_FONT).flex_none().child(glyph)
 }
@@ -95,12 +109,25 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::Up => "\u{e74a}",
         Command::Refresh => "\u{e72c}",
         Command::ToggleDualPane => "\u{e89f}",
-        Command::CommandPalette => "\u{e721}",
+        Command::CommandPalette => "\u{e756}",
+        Command::OpenSettings => "\u{e713}",
+        Command::TogglePreview => "\u{e8a1}",
+        Command::QuickPreview => "\u{e7b3}",
+        Command::ToggleGroups => "\u{f168}",
+        Command::ToggleHidden => "\u{ed1a}",
+        Command::ToggleSidebar => "\u{e90c}",
+        Command::DeletePermanently => "\u{e74d}",
+        Command::KeepOnDevice => "\u{e896}",
+        Command::FreeUpSpace => CLOUD,
+        Command::MapDrive => NETWORK_DRIVE,
+        Command::ShowInFolder => "\u{e838}",
+        Command::ThemeLight => "\u{e706}",
+        Command::ThemeDark => "\u{e708}",
         Command::Search | Command::SearchHere => "\u{e721}",
         Command::NewTab => ADD,
         Command::Filter => "\u{e71c}",
         Command::ToggleFavorite => STAR,
-        Command::OpenTerminal => "\u{e756}",
+        Command::OpenTerminal => "\u{e7ef}",
         Command::ViewDetails => "\u{e8fd}",
         Command::ViewGrid => "\u{e80a}",
         Command::ViewList => "\u{ea37}",
@@ -124,15 +151,18 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
     })
 }
 
-/// The picture and color for a kind of file.
-pub fn item_icon(entry: &Entry, cx: &App) -> (&'static str, Hsla) {
-    let theme = cx.theme();
-    let category = match entry.extension().and_then(|extension| extension.to_str()) {
+pub fn category_of(entry: &Entry) -> Category {
+    match entry.extension().and_then(|extension| extension.to_str()) {
         _ if entry.is_dir() => Category::Folder,
         Some(extension) => Category::of(extension),
         None => Category::Other,
-    };
-    match category {
+    }
+}
+
+/// The picture and color for a kind of file.
+pub fn item_icon(entry: &Entry, cx: &App) -> (&'static str, Hsla) {
+    let theme = cx.theme();
+    match category_of(entry) {
         Category::Folder => ("\u{e8d5}", theme.primary),
         Category::Image => ("\u{e91b}", theme.green),
         Category::Video => ("\u{e714}", theme.magenta),
@@ -182,6 +212,8 @@ struct Place {
     depth: usize,
     /// `None` for places that are not in the tree.
     expanded: Option<bool>,
+    /// The used part of a drive, from zero to one, and the free space in words.
+    used: Option<(f32, String)>,
 }
 
 fn row_height(settings: &Settings) -> Pixels {
@@ -374,47 +406,7 @@ impl Browser {
 
     // ---- Toolbar and tabs ----
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = self.tab();
-        let commands = self
-            .settings
-            .toolbar
-            .iter()
-            .filter_map(|id| Command::from_id(id));
-        let buttons = commands.map(|command| {
-            let enabled = match command {
-                Command::Back => tab.can_go_back(),
-                Command::Forward => tab.can_go_forward(),
-                Command::Up => tab.path.parent().is_some(),
-                _ => true,
-            };
-            let content = match command_icon(command) {
-                Some(glyph) => icon(glyph),
-                None => div().text_sm().child(command.title()),
-            };
-            let label = match self.settings.keys(command).first() {
-                Some(keys) => format!("{} ({keys})", command.title()),
-                None => command.title().to_owned(),
-            };
-            button(command.id(), label, cx)
-                .h(px(32.))
-                .min_w(px(32.))
-                .px_2()
-                .when(!enabled, |button| button.opacity(0.4))
-                .on_click(cx.listener(move |this, _, window, cx| this.run(command, window, cx)))
-                .child(content)
-        });
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .p_1()
-            .children(buttons)
-            .child(self.render_path(cx))
-    }
-
-    fn render_path(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_path(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.editing_path {
             return div()
                 .flex_1()
@@ -546,7 +538,26 @@ impl Browser {
             ("Favorites", STAR, &self.settings.favorites[..]),
             ("Recent", CLOCK, recent),
         ];
-        let mut places = Vec::new();
+        let known = self.known.iter().enumerate();
+        let mut places: Vec<Place> = known
+            .map(|(index, (kind, path))| Place {
+                section: "Home",
+                index,
+                glyph: match kind {
+                    Known::Desktop => "\u{e7f4}",
+                    Known::Documents => DOCUMENT,
+                    Known::Downloads => "\u{e896}",
+                    Known::Pictures => "\u{e91b}",
+                    Known::Music => "\u{e8d6}",
+                    Known::Videos => "\u{e714}",
+                },
+                label: name_of(path),
+                path: path.clone(),
+                depth: 0,
+                expanded: None,
+                used: None,
+            })
+            .collect();
         for (section, glyph, paths) in groups {
             places.extend(paths.iter().enumerate().map(|(index, path)| Place {
                 section,
@@ -556,6 +567,7 @@ impl Browser {
                 path: path.clone(),
                 depth: 0,
                 expanded: None,
+                used: None,
             }));
         }
         for (index, row) in self.tree_rows().into_iter().enumerate() {
@@ -574,6 +586,14 @@ impl Browser {
                 path: row.path,
                 depth: row.depth,
                 expanded: Some(row.expanded),
+                used: drive.and_then(|drive| drive.space).map(|space| {
+                    let free = format!(
+                        "{} free of {}",
+                        format::bytes(space.free),
+                        format::bytes(space.total)
+                    );
+                    (1. - space.free as f32 / space.total.max(1) as f32, free)
+                }),
             });
         }
         places.retain(|place| filter.is_empty() || place.label.to_lowercase().contains(&filter));
@@ -682,7 +702,24 @@ impl Browser {
     ) -> AnyElement {
         let theme = cx.theme();
         let (hover, active, ring) = (theme.list_hover, theme.list_active, theme.ring);
-        let full_path: SharedString = place.path.to_string_lossy().into_owned().into();
+        let mut full_path = place.path.to_string_lossy().into_owned();
+        if let Some((_, free)) = &place.used {
+            full_path += &format!("  ({free})");
+        }
+        let full_path = SharedString::from(full_path);
+        let bar = place.used.map(|(used, _)| {
+            let full = used > 0.9;
+            let color = if full { theme.danger } else { theme.primary };
+            div()
+                .absolute()
+                .bottom(px(2.))
+                .left(px(24.))
+                .right(px(8.))
+                .h(px(3.))
+                .rounded(px(2.))
+                .bg(theme.border)
+                .child(div().h_full().w(relative(used)).rounded(px(2.)).bg(color))
+        });
         let here = self.tab().path == place.path;
         let (open, toggle, menu) = (place.path.clone(), place.path.clone(), place.path.clone());
         let (inside, outside) = (place.path.clone(), place.path);
@@ -741,6 +778,8 @@ impl Browser {
                 this.navigate(open.clone(), window, cx);
                 this.focus_list(window, cx);
             }))
+            .relative()
+            .children(bar)
             .children(arrow)
             .child(icon(place.glyph).text_color(cx.theme().primary))
             .child(div().min_w_0().truncate().text_sm().child(place.label))
@@ -1234,8 +1273,11 @@ impl Browser {
             Overlay::Preview => return Some(self.render_quick_preview(cx)),
             Overlay::Palette => self.render_palette(cx),
             Overlay::Search => self.render_search(cx),
+            Overlay::Settings => self.render_settings(cx),
             Overlay::Name => self.render_name(cx),
-            Overlay::Delete | Overlay::Question(_) | Overlay::Quit => self.render_dialog(cx)?,
+            Overlay::Delete | Overlay::Question(_) | Overlay::Quit | Overlay::Confirm => {
+                self.render_dialog(cx)?
+            }
             Overlay::About => div()
                 .p_6()
                 .flex()
@@ -1261,7 +1303,12 @@ impl Browser {
                 )
                 .into_any_element(),
         };
-        let searching = self.overlay == Overlay::Search;
+        let large = matches!(self.overlay, Overlay::Search | Overlay::Settings);
+        let top = if self.overlay == Overlay::Settings {
+            40.
+        } else {
+            80.
+        };
         Some(
             div()
                 .absolute()
@@ -1269,7 +1316,7 @@ impl Browser {
                 .flex()
                 .justify_center()
                 .items_start()
-                .pt(px(80.))
+                .pt(px(top))
                 .occlude()
                 .bg(Hsla {
                     a: 0.25,
@@ -1283,14 +1330,18 @@ impl Browser {
                             Overlay::About => "About BCM Files".to_owned(),
                             Overlay::Name => "Name".to_owned(),
                             Overlay::Search => "Search".to_owned(),
+                            Overlay::Settings => "Settings".to_owned(),
                             _ => self
                                 .dialog()
                                 .map_or("Command palette".to_owned(), |dialog| dialog.title),
                         })
                         .key_context("Palette")
-                        .w(px(if searching { 820. } else { 560. }))
+                        .w(px(if large { 820. } else { 560. }))
                         .max_w(relative(0.94))
-                        .max_h(px(if searching { 560. } else { 440. }))
+                        .max_h(match self.overlay {
+                            Overlay::Settings => relative(0.92),
+                            _ => px(if large { 560. } else { 440. }).into(),
+                        })
                         .flex()
                         .flex_col()
                         .rounded(px(8.))
@@ -1504,7 +1555,13 @@ impl Render for Browser {
             .flex()
             .flex_col()
             .text_color(cx.theme().foreground)
-            .when(!self.mica, |root| root.bg(cx.theme().secondary))
+            .bg(match self.mica {
+                true => {
+                    let solid = 1. - self.settings.translucency.min(100) as f32 / 100.;
+                    cx.theme().secondary.opacity(solid)
+                }
+                false => cx.theme().secondary,
+            })
             .on_action(cx.listener(|this, run: &Run, window, cx| {
                 // A dialog has to be closed first.
                 if this.overlay == Overlay::None
@@ -1560,7 +1617,12 @@ impl Render for Browser {
                     }
                 }),
             )
-            .child(self.render_toolbar(cx))
+            .child(self.render_navigation(cx))
+            .children(
+                (self.settings.toolbar_place == ToolPlace::Top)
+                    .then(|| self.render_toolbar(cx))
+                    .flatten(),
+            )
             .when(self.filtering, |root| {
                 root.child(
                     div()
@@ -1590,6 +1652,11 @@ impl Render for Browser {
                     .children(preview),
             )
             .children(self.render_jobs(cx))
+            .children(
+                (self.settings.toolbar_place == ToolPlace::Bottom)
+                    .then(|| self.render_toolbar(cx))
+                    .flatten(),
+            )
             .children(self.render_overlay(cx))
     }
 }
