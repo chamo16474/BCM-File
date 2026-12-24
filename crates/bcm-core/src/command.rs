@@ -1,0 +1,83 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Every user action, defined once. Menus, shortcuts and the command palette all read this.
+
+macro_rules! commands {
+    ($($name:ident, $id:literal, $title:literal, [$($key:literal),*];)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Command { $($name),* }
+
+        impl Command {
+            pub const ALL: &[Self] = &[$(Self::$name),*];
+
+            /// Stable name used in the settings file.
+            pub const fn id(self) -> &'static str {
+                match self { $(Self::$name => $id),* }
+            }
+
+            pub const fn title(self) -> &'static str {
+                match self { $(Self::$name => $title),* }
+            }
+
+            pub const fn default_keys(self) -> &'static [&'static str] {
+                match self { $(Self::$name => &[$($key),*]),* }
+            }
+        }
+    };
+}
+
+commands! {
+    CommandPalette, "palette.open", "Command palette", ["ctrl-shift-p"];
+    NewTab, "tab.new", "New tab", ["ctrl-t"];
+    CloseTab, "tab.close", "Close tab", ["ctrl-w"];
+    NextTab, "tab.next", "Next tab", ["ctrl-tab"];
+    PreviousTab, "tab.previous", "Previous tab", ["ctrl-shift-tab"];
+    ToggleDualPane, "view.dual-pane", "Toggle dual pane", ["f3"];
+    SwitchPane, "pane.switch", "Switch pane", ["f6"];
+    Back, "go.back", "Back", ["alt-left"];
+    Forward, "go.forward", "Forward", ["alt-right"];
+    Up, "go.up", "Up one folder", ["alt-up"];
+    Refresh, "go.refresh", "Refresh", ["f5", "ctrl-r"];
+    EditPath, "go.edit-path", "Edit path", ["ctrl-l", "alt-d"];
+    Filter, "view.filter", "Filter this folder", ["ctrl-f"];
+    ViewDetails, "view.details", "Details view", ["ctrl-shift-6"];
+    ViewList, "view.list", "List view", ["ctrl-shift-5"];
+    ViewGrid, "view.grid", "Grid view", ["ctrl-shift-2"];
+    SortByName, "sort.name", "Sort by name", [];
+    SortByModified, "sort.modified", "Sort by date modified", [];
+    SortByType, "sort.type", "Sort by type", [];
+    SortBySize, "sort.size", "Sort by size", [];
+    ToggleHidden, "view.hidden", "Show or hide hidden files", ["ctrl-h"];
+    ToggleExtensions, "view.extensions", "Show or hide file extensions", [];
+    ToggleSidebar, "view.sidebar", "Show or hide the sidebar", ["ctrl-b"];
+    ToggleDensity, "view.density", "Switch compact or comfortable", [];
+    ThemeLight, "theme.light", "Light theme", [];
+    ThemeDark, "theme.dark", "Dark theme", [];
+    ThemeSystem, "theme.system", "Follow the Windows theme", [];
+    ToggleFavorite, "favorite.toggle", "Add or remove this folder in favorites", ["ctrl-d"];
+    OpenTerminal, "tools.terminal", "Open terminal here", ["ctrl-shift-t"];
+    About, "app.about", "About BCM Files", ["f1"];
+}
+
+impl Command {
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|command| command.id() == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn ids_and_default_keys_are_unique() {
+        let ids: HashSet<_> = Command::ALL.iter().map(|c| c.id()).collect();
+        assert_eq!(ids.len(), Command::ALL.len());
+        let keys: Vec<_> = Command::ALL.iter().flat_map(|c| c.default_keys()).collect();
+        assert_eq!(keys.iter().collect::<HashSet<_>>().len(), keys.len());
+        assert_eq!(Command::from_id("go.back"), Some(Command::Back));
+        assert_eq!(Command::from_id("nope"), None);
+    }
+}

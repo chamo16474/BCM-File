@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/bcm-core", "crates/bcm-app", "prototypes", "xtask"]
+members = ["crates/*", "prototypes", "xtask"]
 
 [workspace.package]
 version = "0.0.1"
@@ -12,12 +12,19 @@ publish = false
 
 [workspace.dependencies]
 bcm-core = { path = "crates/bcm-core" }
+bcm-fs = { path = "crates/bcm-fs" }
 gpui = "=0.3.0"
 gpui-component = "=1.1.0"
 gpui_platform = "=0.3.0"
 rpassword = "7"
+raw-window-handle = "0.6.2"
+serde = { version = "1.0.230", features = ["derive"] }
 sha2 = "0.11.3"
 tempfile = "3.27.0"
+thiserror = "2.0.18"
+toml = "1.1"
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 # Same version as GPUI, so both share one set of bindings.
 windows = "0.62"
 winresource = "0.1.34"

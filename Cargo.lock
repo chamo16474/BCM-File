@@ -440,6 +440,21 @@ dependencies = [
 [[package]]
 name = "bcm-core"
 version = "0.0.1"
+dependencies = [
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "bcm-fs"
+version = "0.0.1"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "windows 0.62.2",
+]
 
 [[package]]
 name = "bcm-prototypes"

@@ -20,3 +20,14 @@ Limits of this test:
 - The cause of the single 145 ms frame in run 1 is unknown. Measure again in Phase 1.
 - GPUI limits unfocused windows to 30 fps by default. The benchmark turns that off, because
   its window does not take the focus. The normal app keeps the limit.
+
+## Phase 1 folder reading, 2026-12-24, machine A
+100,000 empty files in one new local folder, five runs, just created and therefore cached.
+
+| Measure | Target | Result |
+|---|---|---|
+| First batch of entries | under 100 ms | 41 to 62 ms, one run 127 ms |
+| Full listing | under 300 ms | 157 to 192 ms, one run 253 ms |
+| Sorting by name, in memory | none | 105 to 145 ms (was about 300 ms before precomputed keys) |
+
+This measures reading only. Drawing the rows is measured with the main window.

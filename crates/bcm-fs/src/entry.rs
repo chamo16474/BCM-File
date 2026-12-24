@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_PINNED,
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM,
+};
+
+const TAG_MOUNT_POINT: u32 = 0xa000_0003;
+const TAG_SYMLINK: u32 = 0xa000_000c;
+
+/// One item, exactly as the folder listing reported it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: OsString,
+    pub attributes: u32,
+    /// Zero unless the item is a reparse point.
+    pub reparse_tag: u32,
+    pub size: u64,
+    /// Windows file times: 100 ns steps since 1601.
+    pub modified: i64,
+    pub created: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudState {
+    /// Contents are online. Reading them would start a download.
+    OnlineOnly,
+    /// "Always keep on this device".
+    AlwaysKept,
+    OnThisDevice,
+}
+
+impl Entry {
+    fn has(&self, flags: u32) -> bool {
+        self.attributes & flags != 0
+    }
+
+    pub fn is_dir(&self) -> bool {
+        self.has(FILE_ATTRIBUTE_DIRECTORY.0)
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.has(FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0)
+    }
+
+    pub fn is_link(&self) -> bool {
+        self.has(FILE_ATTRIBUTE_REPARSE_POINT.0)
+            && matches!(self.reparse_tag, TAG_MOUNT_POINT | TAG_SYMLINK)
+    }
+
+    /// True if reading the contents would download them. Check before any read.
+    pub fn is_online_only(&self) -> bool {
+        self.has(
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0
+                | FILE_ATTRIBUTE_RECALL_ON_OPEN.0
+                | FILE_ATTRIBUTE_OFFLINE.0,
+        )
+    }
+
+    /// Meaningful only inside a cloud sync folder.
+    pub fn cloud_state(&self) -> CloudState {
+        if self.is_online_only() {
+            CloudState::OnlineOnly
+        } else if self.has(FILE_ATTRIBUTE_PINNED.0) {
+            CloudState::AlwaysKept
+        } else {
+            CloudState::OnThisDevice
+        }
+    }
+
+    pub fn extension(&self) -> Option<&OsStr> {
+        if self.is_dir() {
+            return None;
+        }
+        Path::new(&self.name).extension()
+    }
+}
+
+/// `None` for the zero time that some servers report.
+pub fn system_time(file_time: i64) -> Option<SystemTime> {
+    const UNIX_EPOCH_AS_FILE_TIME: i64 = 116_444_736_000_000_000;
+    const PER_SECOND: u64 = 10_000_000;
+    if file_time <= 0 {
+        return None;
+    }
+    let steps = file_time - UNIX_EPOCH_AS_FILE_TIME;
+    let size = steps.unsigned_abs();
+    let distance = Duration::new(size / PER_SECOND, (size % PER_SECOND) as u32 * 100);
+    if steps >= 0 {
+        UNIX_EPOCH.checked_add(distance)
+    } else {
+        UNIX_EPOCH.checked_sub(distance)
+    }
+}
