@@ -2,6 +2,7 @@
 
 //! Models and services shared by every BCM Files process. Contains no UI code.
 
+pub mod category;
 pub mod command;
 pub mod file_header;
 pub mod provenance;

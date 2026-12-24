@@ -11,6 +11,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM,
 };
 
+use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 
 const TAG_MOUNT_POINT: u32 = 0xa000_0003;
@@ -99,6 +100,17 @@ pub fn system_time(file_time: i64) -> Option<SystemTime> {
     } else {
         UNIX_EPOCH.checked_sub(distance)
     }
+}
+
+/// The current time and the last midnight of the user, as Windows file times.
+pub fn now_and_midnight() -> (i64, i64) {
+    const MINUTE: i64 = 60 * 10_000_000;
+    // SAFETY: takes no arguments.
+    let time = unsafe { GetSystemTimeAsFileTime() };
+    let now = (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime);
+    let [_, _, _, hour, minute] = local_time(now).unwrap_or_default();
+    let today = (i64::from(hour) * 60 + i64::from(minute)) * MINUTE;
+    (now, now - now.rem_euclid(MINUTE) - today)
 }
 
 /// Year, month, day, hour and minute in the user's time zone.

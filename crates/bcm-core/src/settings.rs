@@ -117,6 +117,14 @@ pub struct PaneSession {
     pub tabs: Vec<PathBuf>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct SavedSearch {
+    pub text: String,
+    /// `None` searches everywhere.
+    pub folder: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
@@ -126,6 +134,11 @@ pub struct Settings {
     pub show_extensions: bool,
     pub show_sidebar: bool,
     pub sidebar_width: u32,
+    /// Compares every copy with its original.
+    pub verify_copies: bool,
+    /// Folders for the instant search. Empty means all local drives.
+    pub search_folders: Vec<PathBuf>,
+    pub saved_searches: Vec<SavedSearch>,
     /// Command IDs shown in the toolbar, in order.
     pub toolbar: Vec<String>,
     pub favorites: Vec<PathBuf>,
@@ -155,6 +168,9 @@ impl Default for Settings {
             show_extensions: true,
             show_sidebar: true,
             sidebar_width: 240,
+            verify_copies: false,
+            search_folders: Vec::new(),
+            saved_searches: Vec::new(),
             toolbar: toolbar.iter().map(|c| c.id().to_owned()).collect(),
             favorites: Vec::new(),
             recent: Vec::new(),

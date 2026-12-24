@@ -28,6 +28,8 @@ macro_rules! commands {
 
 commands! {
     CommandPalette, "palette.open", "Command palette", ["ctrl-shift-p"];
+    Search, "search.everywhere", "Search files and folders", ["ctrl-p", "ctrl-shift-f"];
+    SearchHere, "search.here", "Search in this folder", ["ctrl-e"];
     NewTab, "tab.new", "New tab", ["ctrl-t"];
     CloseTab, "tab.close", "Close tab", ["ctrl-w"];
     NextTab, "tab.next", "Next tab", ["ctrl-tab"];
@@ -60,6 +62,13 @@ commands! {
     ThemeLight, "theme.light", "Light theme", [];
     ThemeDark, "theme.dark", "Dark theme", [];
     ThemeSystem, "theme.system", "Follow the Windows theme", [];
+    Open, "item.open", "Open", [];
+    OpenInNewTab, "item.open-tab", "Open in new tab", ["ctrl-enter"];
+    ShowInFolder, "item.show", "Show in its folder", [];
+    OpenWith, "item.open-with", "Open with...", [];
+    Properties, "item.properties", "Properties", ["alt-enter"];
+    ContextMenu, "menu.show", "Show the right-click menu", ["shift-f10", "menu"];
+    CopyPath, "edit.copy-path", "Copy as path", ["ctrl-shift-c"];
     Cut, "edit.cut", "Cut", ["ctrl-x"];
     Copy, "edit.copy", "Copy", ["ctrl-c"];
     Paste, "edit.paste", "Paste", ["ctrl-v"];
@@ -74,6 +83,12 @@ commands! {
     InvertSelection, "edit.invert-selection", "Invert selection", [];
     NewFolder, "new.folder", "New folder", ["ctrl-shift-n"];
     NewFile, "new.file", "New file", [];
+    VerifyCopies, "edit.verify-copies", "Verify copies by checksum, on or off", [];
+    KeepOnDevice, "cloud.keep", "Always keep on this device", [];
+    FreeUpSpace, "cloud.free", "Free up space", [];
+    MapDrive, "network.map", "Map a network drive...", [];
+    ReconnectDrive, "network.reconnect", "Reconnect this network drive", [];
+    DisconnectDrive, "network.disconnect", "Disconnect this network drive", [];
     ToggleFavorite, "favorite.toggle", "Add or remove this folder in favorites", ["ctrl-d"];
     OpenTerminal, "tools.terminal", "Open terminal here", ["ctrl-shift-t"];
     About, "app.about", "About BCM Files", ["f1"];

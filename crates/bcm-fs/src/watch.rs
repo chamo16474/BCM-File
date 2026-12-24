@@ -2,7 +2,9 @@
 
 //! Reports that something in a folder changed. The caller then lists the folder again.
 
-use std::path::Path;
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
@@ -53,11 +55,28 @@ impl Watcher {
     /// `changed` runs on the watcher's thread. Watching ends when the folder is no longer
     /// available, for example after it was deleted. `changed` is called once more then.
     pub fn new(path: &Path, changed: impl Fn() + Send + 'static) -> Result<Self, ListError> {
+        Self::start(path, false, move |_| changed())
+    }
+
+    /// Also watches everything below the folder, and names what changed, relative to it.
+    /// `None` means that there were too many changes to name them, or that watching ended.
+    pub fn recursive(
+        path: &Path,
+        changed: impl Fn(Option<Vec<PathBuf>>) + Send + 'static,
+    ) -> Result<Self, ListError> {
+        Self::start(path, true, move |bytes| changed(bytes.and_then(names)))
+    }
+
+    fn start(
+        path: &Path,
+        recursive: bool,
+        changed: impl Fn(Option<&[u32]>) + Send + 'static,
+    ) -> Result<Self, ListError> {
         let folder = Folder::open(path, FILE_FLAG_OVERLAPPED)?;
         let stop = Arc::new(Event::new(true)?);
         let ready = Event::new(false)?;
         let thread_stop = stop.clone();
-        std::thread::spawn(move || run(folder, &thread_stop, &ready, changed));
+        std::thread::spawn(move || run(folder, &thread_stop, &ready, recursive, changed));
         Ok(Self { stop })
     }
 }
@@ -69,7 +88,35 @@ impl Drop for Watcher {
     }
 }
 
-fn run(folder: Folder, stop: &Event, ready: &Event, changed: impl Fn()) {
+/// Reads a list of `FILE_NOTIFY_INFORMATION`: the distance to the next one, the action, the
+/// length of the name in bytes, and the name in UTF-16.
+fn names(buffer: &[u32]) -> Option<Vec<PathBuf>> {
+    const HEADER: usize = 3;
+    let mut names = Vec::new();
+    let mut rest = buffer;
+    loop {
+        let (next, length) = (*rest.first()? as usize, *rest.get(2)? as usize);
+        let units: Vec<u16> = rest[HEADER..]
+            .iter()
+            .flat_map(|pair| [*pair as u16, (*pair >> 16) as u16])
+            .take(length / 2)
+            .collect();
+        names.push(OsString::from_wide(&units).into());
+        if next == 0 {
+            return Some(names);
+        }
+        // Windows aligns every entry to four bytes.
+        rest = rest.get(next / size_of::<u32>()..)?;
+    }
+}
+
+fn run(
+    folder: Folder,
+    stop: &Event,
+    ready: &Event,
+    recursive: bool,
+    changed: impl Fn(Option<&[u32]>),
+) {
     let filter = FILE_NOTIFY_CHANGE_FILE_NAME
         | FILE_NOTIFY_CHANGE_DIR_NAME
         | FILE_NOTIFY_CHANGE_ATTRIBUTES
@@ -88,7 +135,7 @@ fn run(folder: Folder, stop: &Event, ready: &Event, changed: impl Fn()) {
                 folder.0,
                 buffer.as_mut_ptr().cast(),
                 BUFFER_BYTES as u32,
-                false,
+                recursive,
                 filter,
                 None,
                 Some(&mut request),
@@ -96,7 +143,7 @@ fn run(folder: Folder, stop: &Event, ready: &Event, changed: impl Fn()) {
             )
         };
         if started.is_err() {
-            changed();
+            changed(None);
             return;
         }
         // SAFETY: both events are open.
@@ -115,7 +162,8 @@ fn run(folder: Folder, stop: &Event, ready: &Event, changed: impl Fn()) {
             return;
         }
         // Zero bytes means too many changes to list, which still means "changed".
-        changed();
+        let units = (bytes as usize).div_ceil(size_of::<u32>());
+        changed((result.is_ok() && bytes > 0).then(|| &buffer[..units]));
         if result.is_err() {
             return;
         }

@@ -10,6 +10,18 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+};
+
+/// Lowers the priority of this thread for the processor, the disk and the memory, so that
+/// long work in the background does not slow down the user.
+pub fn use_background_priority() {
+    // SAFETY: a handle of the current thread is always valid. Fails harmlessly if the thread
+    // already has this priority.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+}
+
 type Job = Box<dyn FnOnce() + Send>;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
