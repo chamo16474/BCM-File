@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bcm_archive::Format;
+use bcm_core::category::Category;
 use bcm_core::command::Command;
 use bcm_fs::places::DriveKind;
+use bcm_ops::split::first_part;
 use bcm_shell_host::{MenuItem, Request, Response, ShellClient};
 use gpui::{
     AnyElement, Context, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Role,
@@ -40,6 +42,14 @@ const ITEM: &[&[Command]] = &[
         Command::TestArchive,
     ],
     &[Command::Rename, Command::Delete, Command::Compress],
+    &[
+        Command::ConvertImages,
+        Command::JoinParts,
+        Command::CompareFiles,
+        Command::CompareFolders,
+        Command::MeasureSpace,
+        Command::Checksums,
+    ],
     &[Command::KeepOnDevice, Command::FreeUpSpace],
     &[Command::Properties],
 ];
@@ -54,6 +64,7 @@ const FOLDER: &[&[Command]] = &[
     &[Command::Paste, Command::NewFolder, Command::NewFile],
     &[Command::ViewDetails, Command::ViewList, Command::ViewGrid],
     &[Command::SelectAll, Command::Refresh, Command::Undo],
+    &[Command::MeasureSpace, Command::FindDuplicates],
     &[
         Command::ToggleFavorite,
         Command::OpenTerminal,
@@ -226,6 +237,15 @@ impl Browser {
             Command::ExtractToOtherPane => archives && two_panes,
             Command::TestArchive => archives && paths.len() == 1,
             Command::Delete => about != About::Folder,
+            Command::MeasureSpace => folders && paths.len() == 1,
+            Command::CompareFolders => folders && paths.len() == 2,
+            Command::CompareFiles => !folders && paths.len() == 2,
+            Command::Checksums => !folders,
+            Command::JoinParts => paths.len() == 1 && first_part(&paths[0]).is_some(),
+            Command::ConvertImages => paths.iter().all(|path| {
+                let ending = path.extension().and_then(|ending| ending.to_str());
+                ending.is_some_and(|ending| Category::of(ending) == Category::Image)
+            }),
             Command::OpenInNewTab => folders,
             Command::OpenTerminal => folders && paths.len() == 1,
             Command::OpenWith => !folders && paths.len() == 1,

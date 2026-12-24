@@ -23,6 +23,7 @@ use tempfile::TempDir;
 use crate::browser::{Browser, Overlay};
 use crate::context::{Line, Windows};
 use crate::operations::Reply;
+use crate::pages::Page;
 use crate::picture::Content;
 use crate::ui::Run;
 
@@ -643,4 +644,191 @@ fn many_items_are_renamed_at_once_and_undone(cx: &mut TestAppContext) {
     window.run(Command::Undo);
     window.wait_for_file(&window.root.join("from/IMG_2.txt"), true);
     window.wait_for_file(&renamed, false);
+}
+
+impl Fixture<'_> {
+    /// Clicks something that is drawn, by its selector.
+    fn click(&mut self, selector: &str) {
+        self.run_until_parked();
+        let known: &'static str = selector.to_owned().leak();
+        let bounds = self.debug_bounds(known);
+        let bounds = bounds.unwrap_or_else(|| panic!("{selector} is not on the screen"));
+        self.simulate_click(bounds.center(), Modifiers::none());
+        self.run_until_parked();
+    }
+
+    fn select_too(&mut self, name: &str) {
+        let place = self.bounds(name).center();
+        self.simulate_click(place, Modifiers::control());
+        self.run_until_parked();
+    }
+
+    fn wait_for_page(&mut self) {
+        self.wait("the page", |browser| browser.overlay == Overlay::Page);
+        self.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn checksums_are_shown_and_compared(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["one.txt"]);
+    fs::write(window.root.join("from/one.txt"), "abc").unwrap();
+    window.select("one.txt");
+    window.run(Command::Checksums);
+    let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    window.fill(&[&sum.to_uppercase()]);
+    window.wait_for_page();
+    let lines = window.read(|browser| match &browser.results {
+        Some(Page::Lines(page)) => page.lines.iter().map(|line| line.0.clone()).collect(),
+        _ => Vec::new(),
+    });
+    assert_eq!(
+        lines,
+        [
+            format!("{sum}  one.txt"),
+            "This is the expected checksum.".to_owned()
+        ]
+    );
+    window.click("button-Close");
+    assert!(window.read(|browser| browser.results.is_none()));
+}
+
+#[gpui::test]
+fn files_are_split_and_joined(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["big.bin"]);
+    let content: Vec<u8> = (0..2_500_000_u32).map(|n| (n % 251) as u8).collect();
+    let file = window.root.join("from/big.bin");
+    fs::write(&file, &content).unwrap();
+    window.select("big.bin");
+    window.run(Command::SplitFile);
+    window.fill(&["much"]);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Form);
+    window.fill(&["1"]);
+    assert_eq!(window.wait_for_tasks(), "Written and checked: 3 parts.");
+    fs::remove_file(&file).unwrap();
+    window.select("big.bin.001");
+    window.run(Command::JoinParts);
+    assert_eq!(window.wait_for_tasks(), "Joined as big.bin.");
+    assert!(fs::read(&file).unwrap() == content);
+}
+
+#[gpui::test]
+fn duplicates_are_found_and_one_always_stays(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["p/x.txt", "q/y.txt", "q/other.txt"]);
+    for name in ["p/x.txt", "q/y.txt"] {
+        fs::write(window.root.join("from").join(name), "the same").unwrap();
+    }
+    window.run(Command::FindDuplicates);
+    let browser = window.browser.clone();
+    window.update(|_, cx| browser.update(cx, |this, cx| this.change_field(0, 0, cx)));
+    window.fill(&[]);
+    window.wait_for_page();
+    window.click("duplicate-1");
+    // The other one cannot be chosen too.
+    window.click("duplicate-2");
+    window.click("button-Move 1 item (8 B) to the Recycle Bin");
+    // Tests have no Recycle Bin, so nothing may disappear.
+    window.wait("an answer", |browser| {
+        let message = browser.message.as_deref().unwrap_or_default();
+        !message.is_empty() && !message.starts_with("Deleting")
+    });
+    for name in ["p/x.txt", "q/y.txt"] {
+        assert!(window.root.join("from").join(name).exists());
+    }
+}
+
+#[gpui::test]
+fn folders_are_compared_and_made_equal(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["new.txt", "deep/both.txt"]);
+    let root = window.root.clone();
+    fs::create_dir(root.join("to/deep")).unwrap();
+    fs::copy(
+        root.join("from/deep/both.txt"),
+        root.join("to/deep/both.txt"),
+    )
+    .unwrap();
+    fs::write(root.join("to/theirs.txt"), "theirs").unwrap();
+    window.run(Command::CompareFolders);
+    window.fill(&[]);
+    window.wait_for_page();
+    window.click("button-Start with 2 items");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Confirm);
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| browser.reply(Reply::Yes, window, cx));
+    });
+    window.wait_for_file(&root.join("from/theirs.txt"), true);
+    window.wait_for_page();
+    assert_eq!(
+        fs::read_to_string(root.join("to/new.txt")).unwrap(),
+        "text of new.txt"
+    );
+    // The folders were compared again, and are equal now.
+    window.read(|browser| match &browser.results {
+        Some(Page::Compare(page)) => assert!(page.actions().is_empty()),
+        _ => panic!("no comparison"),
+    });
+}
+
+#[gpui::test]
+fn two_files_are_compared(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "b.txt", "c.bin", "d.bin"]);
+    let from = window.root.join("from");
+    fs::write(from.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    fs::write(from.join("b.txt"), "one\n2\nthree\n").unwrap();
+    fs::write(from.join("c.bin"), [0, 1, 2, 3]).unwrap();
+    fs::write(from.join("d.bin"), [0, 1, 9, 3]).unwrap();
+    window.select("a.txt");
+    window.select_too("b.txt");
+    window.run(Command::CompareFiles);
+    window.wait_for_page();
+    window.read(|browser| match &browser.results {
+        Some(Page::Diff(page)) => {
+            let same: Vec<bool> = page.pairs.iter().map(|pair| pair.same).collect();
+            assert_eq!(same, [true, false, true]);
+        }
+        _ => panic!("no comparison"),
+    });
+    window.click("button-Next difference");
+    window.click("button-Close");
+    window.select("c.bin");
+    window.select_too("d.bin");
+    window.run(Command::CompareFiles);
+    assert_eq!(window.wait_for_tasks(), "The files differ from byte 3 on.");
+}
+
+#[gpui::test]
+fn used_space_leads_to_folders_and_files(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["films/old/long.mp4", "small.txt"]);
+    let film = window.root.join("from/films/old/long.mp4");
+    fs::write(&film, vec![1; 4096]).unwrap();
+    window.run(Command::MeasureSpace);
+    window.wait_for_page();
+    window.click("button-films, 4.0 KB");
+    window.click("button-old, 4.0 KB");
+    window.click("button-long.mp4, 4.0 KB");
+    window.wait("the folder of the file", |browser| {
+        browser.tab().path.ends_with("films/old") && position(browser, "long.mp4").is_some()
+    });
+}
+
+#[gpui::test]
+fn pictures_are_changed_into_new_files(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["sun.png"]);
+    let from = window.root.join("from");
+    image::RgbImage::new(40, 20)
+        .save(from.join("sun.png"))
+        .unwrap();
+    window.select("sun.png");
+    window.run(Command::ConvertImages);
+    window.fill(&["", "90"]);
+    // Nothing was chosen.
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Form);
+    let browser = window.browser.clone();
+    window.update(|_, cx| browser.update(cx, |this, cx| this.change_field(0, 1, cx)));
+    window.fill(&["10", "90"]);
+    assert_eq!(window.wait_for_tasks(), "Wrote 1 item.");
+    let made = image::open(from.join("sun.jpg")).unwrap();
+    assert_eq!((made.width(), made.height()), (10, 5));
+    assert!(from.join("sun.png").exists());
 }

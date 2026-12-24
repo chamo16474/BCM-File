@@ -90,6 +90,14 @@ commands! {
     ExtractToOtherPane, "archive.extract-to-pane", "Extract to the other pane", [];
     Compress, "archive.create", "Compress to an archive...", [];
     TestArchive, "archive.test", "Test this archive for damage", [];
+    Checksums, "tools.checksums", "Checksums...", [];
+    SplitFile, "tools.split", "Split this file into parts...", [];
+    JoinParts, "tools.join", "Join the parts of a file", [];
+    FindDuplicates, "tools.duplicates", "Find duplicate files...", [];
+    MeasureSpace, "tools.space", "Show what uses the space here", [];
+    CompareFolders, "tools.compare-folders", "Compare and synchronize folders...", [];
+    CompareFiles, "tools.compare-files", "Compare two files", [];
+    ConvertImages, "tools.images", "Convert, resize or rotate pictures...", [];
     VerifyCopies, "edit.verify-copies", "Verify copies by checksum, on or off", [];
     KeepOnDevice, "cloud.keep", "Always keep on this device", [];
     FreeUpSpace, "cloud.free", "Free up space", [];
@@ -127,6 +135,11 @@ impl Command {
             Self::FreeUpSpace => "Free up",
             Self::ExtractHere => "Extract",
             Self::Compress => "Compress",
+            Self::FindDuplicates => "Duplicates",
+            Self::MeasureSpace => "Space",
+            Self::CompareFolders => "Compare",
+            Self::ConvertImages => "Convert",
+            Self::Checksums => "Checksums",
             other => other.title(),
         }
     }

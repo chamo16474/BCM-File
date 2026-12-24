@@ -1,0 +1,143 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Splits a file into numbered parts and joins them again. The parts are named like those of
+//! 7-Zip and HJSplit: `film.mp4.001`, `film.mp4.002` and so on.
+
+use std::fs::{self, File};
+use std::io::{self, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+
+use crate::Control;
+use crate::hash::feed;
+use crate::items::move_to_free_name;
+
+const MOST: u64 = 999;
+
+fn bad(text: impl Into<String>) -> io::Error {
+    io::Error::other(text.into())
+}
+
+/// Removes unfinished files again.
+struct Unfinished(Vec<PathBuf>);
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn part(path: &Path, number: u64) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{number:03}"));
+    name.into()
+}
+
+/// Writes the parts beside the file and reads them back. Returns their number, or `None` if it
+/// was cancelled. The file itself stays.
+pub fn split(path: &Path, size: u64, control: &Control) -> io::Result<Option<u64>> {
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    let count = length.div_ceil(size.max(1));
+    if size == 0 || count < 2 {
+        return Err(bad("the file is not larger than one part"));
+    }
+    if count > MOST {
+        return Err(bad(format!(
+            "that would be {count} parts. At most {MOST} are possible"
+        )));
+    }
+    if let Some(taken) = (1..=count)
+        .map(|n| part(path, n))
+        .find(|part| part.exists())
+    {
+        return Err(bad(format!("{} exists already", taken.display())));
+    }
+    let mut made = Unfinished(Vec::new());
+    let mut before = blake3::Hasher::new();
+    for number in 1..=count {
+        let target = part(path, number);
+        let mut to = File::create_new(&target)?;
+        made.0.push(target);
+        let done = feed(&mut (&mut file).take(size), control, |bytes| {
+            before.update(bytes);
+            to.write_all(bytes)
+        })?;
+        if done.is_none() {
+            return Ok(None);
+        }
+        to.sync_all()?;
+    }
+    let mut after = blake3::Hasher::new();
+    for path in &made.0 {
+        // Counted once only, for the progress.
+        let mut reader = BufReader::new(File::open(path)?);
+        after.update_reader(&mut reader)?;
+        if control.is_cancelled() {
+            return Ok(None);
+        }
+    }
+    if before.finalize() != after.finalize() {
+        return Err(bad("the parts differ from the file after writing"));
+    }
+    made.0.clear();
+    Ok(Some(count))
+}
+
+/// The file name without the number, if this is a first part.
+pub fn first_part(path: &Path) -> Option<&str> {
+    path.file_name()?.to_str()?.strip_suffix(".001")
+}
+
+/// Joins all parts that follow the first one into a new file beside them.
+pub fn join(first: &Path, control: &Control) -> io::Result<Option<PathBuf>> {
+    let name = first_part(first).ok_or_else(|| bad("select the part that ends with .001"))?;
+    let folder = first.parent().unwrap_or(first);
+    let whole = folder.join(name);
+    let parts: Vec<PathBuf> = (1..=MOST)
+        .map(|number| part(&whole, number))
+        .take_while(|part| part.exists())
+        .collect();
+    let temporary = folder.join(format!(".bcm-j{:x}.part", std::process::id()));
+    let mut to = File::create_new(&temporary)?;
+    let _unfinished = Unfinished(vec![temporary.clone()]);
+    for path in parts {
+        let done = feed(&mut File::open(path)?, control, |bytes| to.write_all(bytes))?;
+        if done.is_none() {
+            return Ok(None);
+        }
+    }
+    to.sync_all()?;
+    drop(to);
+    let made = move_to_free_name(&temporary, folder, name.as_ref());
+    Ok(Some(made.map_err(|error| bad(error.to_string()))?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_join_to_the_same_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("ශ්‍රී.bin");
+        let data: Vec<u8> = (0..250_000_u32).map(|n| (n % 251) as u8).collect();
+        fs::write(&file, &data).unwrap();
+        let none = Control::default();
+        assert!(split(&file, 300_000, &none).is_err());
+        assert!(split(&file, 100, &none).is_err());
+        assert_eq!(split(&file, 100_000, &none).unwrap(), Some(3));
+        assert_eq!(fs::metadata(part(&file, 3)).unwrap().len(), 50_000);
+        // Existing parts are never replaced.
+        assert!(split(&file, 100_000, &none).is_err());
+        let joined = join(&part(&file, 1), &none).unwrap().unwrap();
+        assert_eq!(joined, folder.path().join("ශ්‍රී (2).bin"));
+        assert_eq!(fs::read(joined).unwrap(), data);
+        assert!(join(&file, &none).is_err());
+        let control = Control::default();
+        control.cancel();
+        assert_eq!(join(&part(&file, 1), &control).unwrap(), None);
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 5);
+    }
+}

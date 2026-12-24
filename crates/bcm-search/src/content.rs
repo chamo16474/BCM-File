@@ -5,12 +5,11 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
 
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::{Cancel, list};
 use bcm_fs::path::open_without_download;
+use bcm_fs::walk::Work;
 use regex::bytes::Regex;
 
 use crate::index::{Found, Index};
@@ -111,50 +110,6 @@ pub fn search_files(
     });
 }
 
-/// The folders that wait, and how many are being read at the moment.
-pub(crate) struct Work<T>(Mutex<(Vec<T>, usize)>);
-
-impl<T> Work<T> {
-    pub fn new(first: Vec<T>) -> Self {
-        Self(Mutex::new((first, 0)))
-    }
-
-    /// Runs `read` for every folder and for all folders that it returns, on several threads.
-    pub fn run(&self, threads: usize, stop: &Cancel, read: impl Fn(T) -> Vec<T> + Sync)
-    where
-        T: Send,
-    {
-        let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        std::thread::scope(|scope| {
-            for _ in 0..threads {
-                scope.spawn(|| {
-                    while !stop.is_cancelled() {
-                        let next = {
-                            let mut work = lock();
-                            let next = work.0.pop();
-                            if next.is_none() && work.1 == 0 {
-                                return;
-                            }
-                            work.1 += usize::from(next.is_some());
-                            next
-                        };
-                        match next {
-                            Some(next) => {
-                                let more = read(next);
-                                let mut work = lock();
-                                work.0.extend(more);
-                                work.1 -= 1;
-                            }
-                            // Other threads may still find more folders.
-                            None => std::thread::sleep(Duration::from_millis(2)),
-                        }
-                    }
-                });
-            }
-        });
-    }
-}
-
 /// Searches below a folder without the index. Works everywhere, also on a share. `on_found`
 /// is called for every folder with matches, from several threads. Links are not followed.
 pub fn walk(
@@ -196,11 +151,13 @@ pub fn walk(
         }
         folders
     };
-    Work::new(vec![folder.to_owned()]).run(THREADS, cancel, read);
+    Work::new(vec![folder.to_owned()]).run(THREADS, || cancel.is_cancelled(), read);
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
     #[test]

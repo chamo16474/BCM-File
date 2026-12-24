@@ -25,8 +25,8 @@ use bcm_ops::{Kind, Operation, Queue};
 use bcm_shell_host::{NetworkAction, Request};
 use gpui::{
     AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Pixels, RenderImage,
-    ScrollHandle, ScrollStrategy, SharedString, Subscription, WeakEntity, Window,
-    WindowBackgroundAppearance, px,
+    ScrollHandle, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, WeakEntity,
+    Window, WindowBackgroundAppearance, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
@@ -39,6 +39,7 @@ use crate::group::{Order, Shown};
 use crate::history::{self, History, Shell};
 use crate::launch;
 use crate::operations::{Confirmation, Naming, Rate};
+use crate::pages::Page;
 use crate::preview::{Preview, Thumbnails};
 use crate::search::Finder;
 use crate::settings_page::SettingsPage;
@@ -83,6 +84,8 @@ pub enum Overlay {
     Confirm,
     /// The questions of a tool.
     Form,
+    /// What a tool has found.
+    Page,
 }
 
 /// One visible line of the folder tree.
@@ -169,6 +172,8 @@ pub struct Browser {
     pub confirmation: Option<Confirmation>,
     pub form: Option<Form>,
     pub tasks: Vec<Task>,
+    pub results: Option<Page>,
+    pub results_scroll: UniformListScrollHandle,
     pub archives: Archives,
     window: AnyWindowHandle,
     /// For our own files that belong to this computer.
@@ -288,6 +293,8 @@ impl Browser {
             confirmation: None,
             form: None,
             tasks: Vec::new(),
+            results: None,
+            results_scroll: UniformListScrollHandle::new(),
             archives: Archives::default(),
             window: window.window_handle(),
             data_folder: journals.parent().map(Path::to_owned).unwrap_or_default(),
@@ -1096,6 +1103,7 @@ impl Browser {
             self.pending = None;
             self.confirmation = None;
             self.form = None;
+            self.results = None;
             self.context = None;
             self.stop_search();
         } else if self.editing_path {
@@ -1418,6 +1426,14 @@ impl Browser {
             },
             Command::Compress => self.ask_to_compress(window, cx),
             Command::TestArchive => self.test_archives(window, cx),
+            Command::Checksums => self.ask_checksums(window, cx),
+            Command::SplitFile => self.ask_split(window, cx),
+            Command::JoinParts => self.join_parts(window, cx),
+            Command::FindDuplicates => self.ask_duplicates(window, cx),
+            Command::MeasureSpace => self.measure_space(window, cx),
+            Command::CompareFolders => self.ask_compare_folders(window, cx),
+            Command::CompareFiles => self.compare_files(window, cx),
+            Command::ConvertImages => self.ask_images(window, cx),
             Command::Undo => self.undo(false, window, cx),
             Command::Redo => self.undo(true, window, cx),
             Command::Delete | Command::DeletePermanently if self.tab().archive.is_some() => {
@@ -1504,6 +1520,14 @@ fn works_in_archives(command: Command) -> bool {
             | Command::ImportProfile
             | Command::KeepOnDevice
             | Command::FreeUpSpace
+            | Command::Checksums
+            | Command::SplitFile
+            | Command::JoinParts
+            | Command::FindDuplicates
+            | Command::MeasureSpace
+            | Command::CompareFolders
+            | Command::CompareFiles
+            | Command::ConvertImages
     )
 }
 

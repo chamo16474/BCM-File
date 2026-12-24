@@ -514,6 +514,7 @@ dependencies = [
  "bcm-fs",
  "blake3",
  "regex",
+ "sha2",
  "tempfile",
  "thiserror 2.0.24",
  "windows 0.62.2",

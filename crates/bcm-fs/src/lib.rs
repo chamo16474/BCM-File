@@ -8,5 +8,6 @@ pub mod entry;
 pub mod listing;
 pub mod path;
 pub mod places;
+pub mod walk;
 pub mod watch;
 pub mod worker;

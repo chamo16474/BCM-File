@@ -4,11 +4,17 @@
 
 pub mod batch;
 pub mod cloud;
+pub mod compare;
 pub mod control;
+pub mod diff;
+pub mod duplicates;
 pub mod engine;
+pub mod hash;
 pub mod items;
 pub mod journal;
 pub mod queue;
+pub mod sizes;
+pub mod split;
 mod undo;
 pub mod users;
 mod verify;

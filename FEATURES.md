@@ -174,17 +174,17 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P4 Batch rename with live preview
 
-\- \[ ] P4 Duplicate finder
+\- \[x] P4 Duplicate finder
 
-\- \[ ] P4 Folder compare and sync
+\- \[x] P4 Folder compare and sync
 
-\- \[ ] P4 File compare
+\- \[x] P4 File compare
 
-\- \[ ] P4 Disk usage treemap and low space helper
+\- \[x] P4 Disk usage treemap and low space helper
 
-\- \[ ] P4 File hashes, split and join
+\- \[x] P4 File hashes, split and join
 
-\- \[ ] P4 Image convert, resize and rotate
+\- \[x] P4 Image convert, resize and rotate
 
 
 

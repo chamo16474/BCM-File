@@ -125,6 +125,10 @@ impl Browser {
             self.message = Some("Select something first.".into());
             return;
         }
+        self.recycle(sources, window, cx);
+    }
+
+    pub fn recycle(&mut self, sources: Vec<PathBuf>, window: &Window, cx: &mut Context<Self>) {
         self.message = Some(format!("Deleting {}...", items_text(sources.len())).into());
         let shell = self.shell.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -142,6 +146,12 @@ impl Browser {
         let (no_bin, refused): (Vec<_>, Vec<_>) =
             outcome.refused.into_iter().partition(|item| item.no_bin);
         let count = outcome.recycled.len();
+        let gone: Vec<PathBuf> = outcome
+            .recycled
+            .iter()
+            .map(|(_, from)| from.clone())
+            .collect();
+        self.forget_in_page(&gone);
         let done = (count > 0).then(|| format!("Moved {} to the Recycle Bin.", items_text(count)));
         let problem = problem_text("Not deleted", &refused, outcome.error.as_ref());
         self.message = problem.or(done).map(Into::into);

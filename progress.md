@@ -7,6 +7,11 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+- **03:43, file tools:** checksums (SHA-256, SHA-512, BLAKE3) with comparison, split and join with
+  a built-in check, duplicate finder, comparing and synchronizing two folders, comparing two files line by
+  line, a map of the used space, and converting, resizing and rotating pictures. All are in the right-click
+  menu or the command palette (Ctrl+Shift+P). One file of every duplicate group always stays, removing goes to the
+  Recycle Bin, and picture tools never change the original.
 - **04:00, archives:** ZIP, 7z, TAR, RAR, ISO and CAB open like folders. Extract, test, passwords,
   create, add to and delete from ZIP and 7z. Names from archives cannot leave the destination, and
   nothing is replaced. RAR files with a password cannot be opened (Windows does not support them).

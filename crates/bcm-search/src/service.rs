@@ -11,10 +11,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockRead
 use std::time::{Duration, Instant};
 
 use bcm_fs::listing::{Cancel, list};
+use bcm_fs::walk::Work;
 use bcm_fs::watch::Watcher;
 use bcm_fs::worker::use_background_priority;
 
-use crate::content::Work;
 use crate::index::Index;
 
 const THREADS: usize = 4;
@@ -177,25 +177,29 @@ impl Shared {
             .map(|root| (index.add_root(root), root.clone()))
             .collect();
         let index = Mutex::new(index);
-        Work::new(roots).run(THREADS, &self.stop, |(id, path)| {
-            use_background_priority();
-            let mut entries = Vec::new();
-            // Folders without permission are left out.
-            let _ = list(&path, &self.stop, |batch| entries.extend(batch));
-            self.scanned.fetch_add(entries.len(), Ordering::Relaxed);
-            let mut index = lock(&index);
-            let mut folders = Vec::new();
-            for entry in &entries {
-                // Following a link could run in a circle.
-                if let Some(id) = index.add(id, entry)
-                    && entry.is_dir()
-                    && !entry.is_link()
-                {
-                    folders.push((id, path.join(&entry.name)));
+        Work::new(roots).run(
+            THREADS,
+            || self.stop.is_cancelled(),
+            |(id, path)| {
+                use_background_priority();
+                let mut entries = Vec::new();
+                // Folders without permission are left out.
+                let _ = list(&path, &self.stop, |batch| entries.extend(batch));
+                self.scanned.fetch_add(entries.len(), Ordering::Relaxed);
+                let mut index = lock(&index);
+                let mut folders = Vec::new();
+                for entry in &entries {
+                    // Following a link could run in a circle.
+                    if let Some(id) = index.add(id, entry)
+                        && entry.is_dir()
+                        && !entry.is_link()
+                    {
+                        folders.push((id, path.join(&entry.name)));
+                    }
                 }
-            }
-            folders
-        });
+                folders
+            },
+        );
         if self.stop.is_cancelled() {
             return;
         }

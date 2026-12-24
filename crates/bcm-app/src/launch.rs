@@ -19,6 +19,14 @@ pub fn open(file: &Path) -> Result<()> {
         .map(drop)
 }
 
+/// Opens the page of the Windows settings that removes temporary files.
+pub fn storage_settings() -> Result<()> {
+    Command::new(windows_folder()?.join("explorer.exe"))
+        .arg("ms-settings:storagesense")
+        .spawn()
+        .map(drop)
+}
+
 /// Opens Windows Terminal in a folder, or PowerShell if Terminal is not installed.
 pub fn terminal(folder: &Path) -> Result<()> {
     // The folder is passed as the working directory, because Windows Terminal gives some

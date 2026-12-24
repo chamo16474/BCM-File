@@ -150,6 +150,11 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::ExtractHere | Command::ExtractToOtherPane => "\u{e8b5}",
         Command::Compress => "\u{f012}",
         Command::TestArchive => "\u{e9d5}",
+        Command::FindDuplicates => "\u{f413}",
+        Command::MeasureSpace => "\u{eb05}",
+        Command::CompareFolders | Command::CompareFiles => "\u{e9d9}",
+        Command::ConvertImages => "\u{e91b}",
+        Command::Checksums => "\u{e928}",
         _ => return None,
     })
 }
@@ -186,8 +191,10 @@ pub fn button(
 ) -> Stateful<Div> {
     let label = label.into();
     let (hover, ring) = (cx.theme().list_hover, cx.theme().ring);
+    let selector = label.clone();
     div()
         .id(id)
+        .debug_selector(move || format!("button-{selector}"))
         .tab_index(0)
         .border_1()
         .border_color(transparent_black())
@@ -1279,6 +1286,7 @@ impl Browser {
             Overlay::Settings => self.render_settings(cx),
             Overlay::Name => self.render_name(cx),
             Overlay::Form => self.render_form(cx)?,
+            Overlay::Page => self.render_page(cx)?,
             Overlay::Delete | Overlay::Question(_) | Overlay::Quit | Overlay::Confirm => {
                 self.render_dialog(cx)?
             }
@@ -1310,7 +1318,8 @@ impl Browser {
         let wide_form =
             self.overlay == Overlay::Form && self.form.as_ref().is_some_and(|form| form.is_wide());
         let large = wide_form || matches!(self.overlay, Overlay::Search | Overlay::Settings);
-        let top = if self.overlay == Overlay::Settings {
+        let page = self.overlay == Overlay::Page;
+        let top = if page || self.overlay == Overlay::Settings {
             40.
         } else {
             80.
@@ -1339,6 +1348,7 @@ impl Browser {
                                 .form
                                 .as_ref()
                                 .map_or(String::new(), |form| form.title.clone()),
+                            Overlay::Page => self.page_title(),
                             Overlay::Search => "Search".to_owned(),
                             Overlay::Settings => "Settings".to_owned(),
                             _ => self
@@ -1348,7 +1358,10 @@ impl Browser {
                         .key_context("Palette")
                         .w(px(if large { 820. } else { 560. }))
                         .max_w(relative(0.94))
+                        // A page uses the whole window, because it shows much.
+                        .when(page, |dialog| dialog.w(relative(0.94)).h(relative(0.92)))
                         .max_h(match self.overlay {
+                            Overlay::Page => relative(0.92),
                             Overlay::Settings => relative(0.92),
                             Overlay::Form => relative(0.8),
                             _ => px(if large { 560. } else { 440. }).into(),
