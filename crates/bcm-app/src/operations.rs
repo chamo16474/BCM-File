@@ -101,7 +101,7 @@ impl Browser {
         .detach();
     }
 
-    fn look_at_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn look_at_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.overlay, Overlay::Question(_)) && self.dialog().is_none() {
             self.overlay = Overlay::None;
             self.focus_list(window, cx);

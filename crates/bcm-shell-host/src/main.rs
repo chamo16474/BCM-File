@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod document;
 mod menu;
 mod network;
 mod recycle;
@@ -96,6 +97,18 @@ fn handle(request: Request) {
         Request::Invoke { paths, id, text } => menu::invoke(paths, id, text),
         Request::Properties(paths) => menu::properties(paths),
         Request::OpenWith(path) => menu::open_with(path),
+        // On its own thread, because it waits, and this one has to handle messages.
+        Request::Page(path, page, size) => {
+            let work = std::thread::spawn(move || document::page(&path, page, size));
+            match work.join() {
+                Ok(Ok((pages, picture))) => {
+                    send(&Response::Pages(pages));
+                    send(&Response::Picture(picture));
+                }
+                Ok(Err(error)) => send(&Response::Failed(error.message())),
+                Err(_) => send(&Response::Failed("it is damaged".to_owned())),
+            }
+        }
         Request::Thumbnail(path, size) => match thumbnail::read(&path, size) {
             Ok(picture) => send(&Response::Picture(picture)),
             Err(error) => send(&Response::Failed(error.message())),

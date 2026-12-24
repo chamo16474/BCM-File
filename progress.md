@@ -7,6 +7,12 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+- **03:00, previews:** preview pane (Alt+P), large preview with Space, thumbnails in the grid. Pictures,
+  PDF pages, Markdown, code and text work and are tested. Office files, video, music and fonts use
+  the pictures that Windows has for them, which is not tested yet.
+- **Fixed on the way:** Ctrl+Z right after a copy could undo the action before it.
+- **CI:** the run of 02:30 failed in one test. The reason is only visible after signing in, so CI now
+  publishes the names of failed tests.
 - **02:05, power:** the laptop runs on battery (19 %, about 30 minutes left), and Windows has halved
   the processor speed. If the work stops early in the night, this is why. All files are on disk.
   Until power is back, checking and saving what is written comes before new features.

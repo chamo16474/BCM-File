@@ -11,9 +11,10 @@ use bcm_core::settings::{Column, Density, Settings, SortKey, ViewMode};
 use bcm_fs::entry::{CloudState, Entry};
 use bcm_fs::places::DriveKind;
 use gpui::{
-    Action, AnyElement, App, Context, Div, ExternalPaths, Hsla, KeyBinding, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, Role, SharedString,
-    Stateful, Window, actions, div, prelude::*, px, relative, transparent_black, uniform_list,
+    Action, AnyElement, App, Context, Div, ExternalPaths, Hsla, ImageSource, KeyBinding,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit,
+    Pixels, Role, SharedString, Stateful, Window, actions, div, img, prelude::*, px, relative,
+    transparent_black, uniform_list,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
@@ -53,8 +54,9 @@ const RIGHT: &str = "\u{e76c}";
 const DOWN: &str = "\u{e70d}";
 
 const LIST_WIDTH: f32 = 280.;
-const GRID_WIDTH: f32 = 116.;
-const GRID_HEIGHT: f32 = 100.;
+const GRID_WIDTH: f32 = 132.;
+const GRID_HEIGHT: f32 = 128.;
+const PICTURE_SIZE: f32 = 88.;
 const RECENT_SHOWN: usize = 5;
 
 pub fn bind_keys(settings: &Settings, cx: &mut App) {
@@ -257,8 +259,13 @@ impl Browser {
         } else {
             0.
         };
+        let preview = match self.settings.show_preview {
+            true => self.settings.preview_width as f32 + 8.,
+            false => 0.,
+        };
         // Leaves room for the borders and the scrollbar.
-        (f32::from(window.viewport_size().width) - sidebar) / self.panes.len() as f32 - 24.
+        (f32::from(window.viewport_size().width) - sidebar - preview) / self.panes.len() as f32
+            - 24.
     }
 
     /// The number of items side by side in a pane.
@@ -275,6 +282,15 @@ impl Browser {
     fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         const PAGE: usize = 15;
         let modifiers = event.keystroke.modifiers;
+        let turn = match event.keystroke.key.as_str() {
+            "left" => -1,
+            "right" => 1,
+            _ => 0,
+        };
+        if turn != 0 && self.overlay == Overlay::Preview && self.turn_page(turn, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if modifiers.alt || modifiers.platform {
             return;
         }
@@ -307,7 +323,15 @@ impl Browser {
                 return;
             }
             _ if modifiers.control => return,
+            "space" => {
+                self.toggle_quick_preview(window, cx);
+                cx.stop_propagation();
+                return;
+            }
             "enter" => {
+                if self.overlay == Overlay::Preview {
+                    self.dismiss(window, cx);
+                }
                 if let Some(selected) = current {
                     self.open_item(selected, window, cx);
                 }
@@ -928,13 +952,15 @@ impl Browser {
                         let tab = &this.panes[pane].tabs[this.panes[pane].active];
                         let rows = Rows::new(&tab.shown, length);
                         let columns = fitting_columns(&tab.view.columns, this.pane_width(window));
-                        range
+                        let drawn = range
                             .filter(|&row| row < rows.count)
                             .map(|row| match rows.row(row) {
                                 Row::Title(group) => this.render_group(pane, group, cx),
                                 Row::Items(items) => this.render_row(pane, items, &columns, cx),
                             })
-                            .collect::<Vec<_>>()
+                            .collect::<Vec<_>>();
+                        this.follow_thumbnails(cx);
+                        drawn
                     }),
                 )
                 .track_scroll(&scroll)
@@ -1094,7 +1120,26 @@ impl Browser {
                 .gap_1()
                 .w(px(GRID_WIDTH))
                 .h(px(GRID_HEIGHT))
-                .child(icon(glyph).text_size(px(36.)).text_color(color))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .size(px(PICTURE_SIZE))
+                        .items_center()
+                        .justify_center()
+                        .map(|frame| match self.thumbnail(&tab.path, entry) {
+                            Some(image) => frame.child(
+                                img(ImageSource::Render(image))
+                                    .debug_selector(|| {
+                                        format!("thumbnail-{}", entry.name.to_string_lossy())
+                                    })
+                                    .size_full()
+                                    .object_fit(ObjectFit::ScaleDown)
+                                    .rounded(px(4.)),
+                            ),
+                            None => frame.child(icon(glyph).text_size(px(48.)).text_color(color)),
+                        }),
+                )
                 .child(
                     div()
                         .w_full()
@@ -1186,6 +1231,7 @@ impl Browser {
         let content = match self.overlay {
             Overlay::None => return None,
             Overlay::Menu => return self.render_menu(cx),
+            Overlay::Preview => return Some(self.render_quick_preview(cx)),
             Overlay::Palette => self.render_palette(cx),
             Overlay::Search => self.render_search(cx),
             Overlay::Name => self.render_name(cx),
@@ -1259,6 +1305,36 @@ impl Browser {
                 )
                 .into_any_element(),
         )
+    }
+
+    fn render_quick_preview(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("quick-preview")
+            .absolute()
+            .inset_0()
+            .p(relative(0.05))
+            .occlude()
+            .bg(Hsla {
+                a: 0.35,
+                ..gpui::black()
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+            )
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(self.render_preview(true, cx)),
+            )
+            .into_any_element()
     }
 
     fn render_palette(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1347,6 +1423,7 @@ fn changes_files(command: Command) -> bool {
             | Command::CopyPath
             | Command::OpenInNewTab
             | Command::Properties
+            | Command::QuickPreview
     )
 }
 
@@ -1377,6 +1454,7 @@ fn cloud_status(position: usize, entry: &Entry, cx: &App) -> impl IntoElement {
 
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_selection(window, cx);
         let panes: Vec<_> = (0..self.panes.len())
             .map(|pane| self.render_pane(pane, window, cx).into_any_element())
             .collect();
@@ -1390,6 +1468,35 @@ impl Render for Browser {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.resizing_sidebar = true),
             );
+        let preview = self.settings.show_preview.then(|| {
+            let resizer = div()
+                .id("resize-preview")
+                .flex_none()
+                .w(px(5.))
+                .h_full()
+                .cursor_col_resize()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.resizing_preview = true),
+                );
+            div()
+                .flex()
+                .flex_none()
+                .h_full()
+                .pb_1()
+                .child(resizer)
+                .child(
+                    div()
+                        .w(px(self.settings.preview_width as f32))
+                        .h_full()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().background)
+                        .overflow_hidden()
+                        .child(self.render_preview(false, cx)),
+                )
+        });
         div()
             .key_context("Browser")
             .size_full()
@@ -1433,15 +1540,22 @@ impl Render for Browser {
                 cx.listener(|this, _, window, cx| this.run(Command::Forward, window, cx)),
             )
             .on_drag_move(cx.listener(Self::on_drag_move))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if this.resizing_sidebar && event.pressed_button == Some(MouseButton::Left) {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    return;
+                }
+                if this.resizing_sidebar {
                     this.set_sidebar_width(event.position.x, cx);
+                } else if this.resizing_preview {
+                    let width = window.viewport_size().width - event.position.x;
+                    this.set_preview_width(width, cx);
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if std::mem::take(&mut this.resizing_sidebar) {
+                    let sidebar = std::mem::take(&mut this.resizing_sidebar);
+                    if std::mem::take(&mut this.resizing_preview) || sidebar {
                         this.save(cx);
                     }
                 }),
@@ -1472,7 +1586,8 @@ impl Render for Browser {
                             .gap_1()
                             .pr_1()
                             .children(panes),
-                    ),
+                    )
+                    .children(preview),
             )
             .children(self.render_jobs(cx))
             .children(self.render_overlay(cx))

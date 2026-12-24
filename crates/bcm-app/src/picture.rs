@@ -1,0 +1,368 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Turns files into something to look at. Runs on background threads only.
+//!
+//! Common picture formats are decoded here, by decoders written in safe Rust. Everything that
+//! needs Windows or an installed program goes to the shell host, which may crash.
+
+use std::io::{BufReader, Error, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+
+use bcm_core::category::Category;
+use bcm_fs::entry::Entry;
+use bcm_fs::path::open_without_download;
+use bcm_search::content::read_text;
+use bcm_shell_host::{Picture, Request, Response};
+use gpui::{RenderImage, SharedString};
+use image::{DynamicImage, Frame, ImageDecoder, ImageReader, Limits, RgbaImage};
+use smallvec::smallvec;
+
+use crate::browser::lock;
+use crate::history::Shell;
+
+/// A damaged or hostile picture can claim any size.
+const MOST_MEMORY: u64 = 256 << 20;
+const MOST_TEXT: u64 = 2 << 20;
+const MOST_LINES: usize = 50_000;
+const MOST_LETTERS: usize = 2_000;
+
+/// Which way leads to a picture of the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Decode,
+    Pages,
+    /// Windows, or a program that knows the type.
+    Windows,
+    Markdown,
+    Text,
+    /// Text if it looks like it.
+    Unknown,
+}
+
+pub fn way(entry: &Entry) -> Way {
+    let extension = entry.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let extension = extension.to_ascii_lowercase();
+    match extension.as_str() {
+        "bmp" | "gif" | "ico" | "jfif" | "jpeg" | "jpg" | "png" | "tga" | "tif" | "tiff"
+        | "webp" => Way::Decode,
+        "pdf" => Way::Pages,
+        "md" | "markdown" => Way::Markdown,
+        // Drawing it could load other files, so its text is shown.
+        "svg" => Way::Text,
+        "csv" | "log" | "txt" => Way::Text,
+        "otf" | "ttc" | "ttf" | "lnk" => Way::Windows,
+        other => match Category::of(other) {
+            Category::Code => Way::Text,
+            Category::Other | Category::Folder => Way::Unknown,
+            _ => Way::Windows,
+        },
+    }
+}
+
+#[derive(Clone)]
+pub enum Content {
+    /// Nothing is selected, or it is still being read.
+    Empty,
+    Picture {
+        image: Arc<RenderImage>,
+        /// Width and height of the original, if known.
+        size: Option<(u32, u32)>,
+        /// The number of pages, for documents.
+        pages: Option<u32>,
+    },
+    Text(Arc<Vec<SharedString>>),
+    Markdown(SharedString),
+    Note(String),
+}
+
+fn render_image(width: u32, height: u32, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
+    let picture = RgbaImage::from_raw(width, height, bytes)?;
+    let frames: smallvec::SmallVec<[Frame; 1]> = smallvec![Frame::new(picture)];
+    Some(Arc::new(RenderImage::new(frames)))
+}
+
+/// Not larger than `largest` in both directions. Also returns the original size.
+pub fn decode(path: &Path, largest: u32) -> Result<(Picture, (u32, u32)), Error> {
+    let bad = |error: image::ImageError| Error::new(ErrorKind::InvalidData, error.to_string());
+    let file = open_without_download(path)?;
+    let mut reader = ImageReader::new(BufReader::new(file)).with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(MOST_MEMORY);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(bad)?;
+    let orientation = decoder.orientation().map_err(bad)?;
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(bad)?;
+    picture.apply_orientation(orientation);
+    let original = (picture.width(), picture.height());
+    if original.0 > largest || original.1 > largest {
+        picture = picture.thumbnail(largest, largest);
+    }
+    let mut pixels = picture.into_rgba8();
+    // GPUI wants blue first.
+    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    let (width, height) = pixels.dimensions();
+    let bytes = pixels.into_raw();
+    Ok((
+        Picture {
+            width,
+            height,
+            bytes,
+        },
+        original,
+    ))
+}
+
+/// Asks the shell host. Returns the picture and the number of pages.
+fn ask(shell: &Shell, request: &Request) -> Result<(Picture, Option<u32>), String> {
+    let (mut picture, mut pages, mut problem) = (None, None, None);
+    let result = lock(shell).call(request, |answer| match answer {
+        Response::Picture(answer) => picture = Some(answer),
+        Response::Pages(count) => pages = Some(count),
+        Response::Failed(message) => problem = Some(message),
+        _ => {}
+    });
+    if let Err(error) = result {
+        return Err(error.to_string());
+    }
+    let picture = picture.ok_or_else(|| problem.unwrap_or_else(|| "no picture".to_owned()))?;
+    Ok((picture, pages))
+}
+
+fn drawn(picture: Picture, size: Option<(u32, u32)>, pages: Option<u32>) -> Content {
+    match render_image(picture.width, picture.height, picture.bytes) {
+        Some(image) => Content::Picture { image, size, pages },
+        None => Content::Note("This picture is damaged.".to_owned()),
+    }
+}
+
+fn lines(text: &str) -> Content {
+    let lines = text.lines().take(MOST_LINES).map(|line| {
+        let end = line.char_indices().nth(MOST_LETTERS);
+        let line = end.map_or(line, |(at, _)| &line[..at]);
+        // The font has no width for tabs.
+        SharedString::from(line.replace('\t', "    "))
+    });
+    Content::Text(Arc::new(lines.collect()))
+}
+
+/// Everything for the preview pane. The caller must not ask for online-only files.
+pub fn preview(path: &Path, entry: &Entry, page: u32, largest: u32, shell: &Shell) -> Content {
+    let text = |markdown: bool| match read_text(path, MOST_TEXT) {
+        Ok(Some(text)) if text.is_empty() => Content::Note("This file is empty.".to_owned()),
+        Ok(Some(text)) if markdown => Content::Markdown(text.into()),
+        Ok(Some(text)) => lines(&text),
+        Ok(None) => Content::Note("There is no preview for this type.".to_owned()),
+        Err(error) => Content::Note(error.to_string()),
+    };
+    match way(entry) {
+        Way::Decode => match decode(path, largest) {
+            Ok((picture, size)) => drawn(picture, Some(size), None),
+            Err(error) => Content::Note(format!("This picture cannot be shown: {error}")),
+        },
+        Way::Pages => {
+            let request = Request::Page(path.to_owned(), page, largest);
+            match ask(shell, &request) {
+                Ok((picture, pages)) => drawn(picture, None, pages),
+                Err(error) => Content::Note(format!("This document cannot be shown: {error}")),
+            }
+        }
+        Way::Windows => match ask(shell, &Request::Thumbnail(path.to_owned(), largest)) {
+            Ok((picture, _)) => drawn(picture, None, None),
+            Err(_) => Content::Note("There is no preview for this type.".to_owned()),
+        },
+        Way::Markdown => text(true),
+        Way::Text | Way::Unknown => text(false),
+    }
+}
+
+/// `None` if the file has no picture.
+fn thumbnail(want: &Want, largest: u32, shell: &Shell) -> Option<Arc<RenderImage>> {
+    let path = &want.key.path;
+    let picture = match want.way {
+        Way::Decode => decode(path, largest).ok()?.0,
+        Way::Pages => ask(shell, &Request::Page(path.clone(), 0, largest)).ok()?.0,
+        Way::Windows => {
+            ask(shell, &Request::Thumbnail(path.clone(), largest))
+                .ok()?
+                .0
+        }
+        Way::Markdown | Way::Text | Way::Unknown => return None,
+    };
+    render_image(picture.width, picture.height, picture.bytes)
+}
+
+/// Names one version of a file, so that a changed file gets a new picture.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub path: PathBuf,
+    pub modified: i64,
+    pub size: u64,
+}
+
+impl Key {
+    pub fn new(folder: &Path, entry: &Entry) -> Self {
+        Self {
+            path: folder.join(&entry.name),
+            modified: entry.modified,
+            size: entry.size,
+        }
+    }
+}
+
+pub struct Want {
+    pub key: Key,
+    pub way: Way,
+}
+
+/// A thumbnail that was made, or `None` if the file has no picture.
+pub type Made = (Key, Option<Arc<RenderImage>>);
+
+#[derive(Default)]
+struct Line {
+    /// The newest is made first, because it is what the user looks at now.
+    waiting: Vec<Want>,
+    done: Vec<Made>,
+    /// Given up, because too much newer work came.
+    dropped: Vec<Key>,
+    closed: bool,
+}
+
+/// Makes thumbnails on its own threads. They end when it is dropped.
+pub struct Studio {
+    line: Arc<(Mutex<Line>, Condvar)>,
+    shell: Shell,
+    threads: usize,
+    started: bool,
+}
+
+/// More than any window shows at once.
+const MOST_WAITING: usize = 400;
+pub const THUMBNAIL_SIZE: u32 = 192;
+
+impl Studio {
+    pub fn new(threads: usize, shell: Shell) -> Self {
+        Self {
+            line: Arc::default(),
+            shell,
+            threads,
+            started: false,
+        }
+    }
+
+    pub fn order(&mut self, want: Want) {
+        if !std::mem::replace(&mut self.started, true) {
+            for _ in 0..self.threads {
+                let (line, shell) = (self.line.clone(), self.shell.clone());
+                std::thread::spawn(move || work(&line, &shell));
+            }
+        }
+        let mut line = lock(&self.line.0);
+        line.waiting.push(want);
+        if line.waiting.len() > MOST_WAITING {
+            let old = line.waiting.remove(0);
+            line.dropped.push(old.key);
+        }
+        self.line.1.notify_one();
+    }
+
+    /// What was finished since the last call, and what was given up.
+    pub fn collect(&self) -> (Vec<Made>, Vec<Key>) {
+        let mut line = lock(&self.line.0);
+        (
+            std::mem::take(&mut line.done),
+            std::mem::take(&mut line.dropped),
+        )
+    }
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        lock(&self.line.0).closed = true;
+        self.line.1.notify_all();
+    }
+}
+
+fn work(line: &(Mutex<Line>, Condvar), shell: &Shell) {
+    loop {
+        let want = {
+            let mut line_now = line
+                .1
+                .wait_while(lock(&line.0), |line| {
+                    line.waiting.is_empty() && !line.closed
+                })
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if line_now.closed {
+                return;
+            }
+            line_now.waiting.pop()
+        };
+        let Some(want) = want else { continue };
+        // A decoder that panics must not end this thread.
+        let make = std::panic::AssertUnwindSafe(|| thumbnail(&want, THUMBNAIL_SIZE, shell));
+        let picture = std::panic::catch_unwind(make).unwrap_or_default();
+        lock(&line.0).done.push((want.key, picture));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str) -> Entry {
+        Entry {
+            name: name.into(),
+            attributes: 0,
+            reparse_tag: 0,
+            size: 1,
+            modified: 0,
+            created: 0,
+        }
+    }
+
+    #[test]
+    fn every_type_has_a_way() {
+        assert_eq!(way(&entry("a.JPG")), Way::Decode);
+        assert_eq!(way(&entry("a.pdf")), Way::Pages);
+        assert_eq!(way(&entry("a.mp4")), Way::Windows);
+        assert_eq!(way(&entry("README.md")), Way::Markdown);
+        assert_eq!(way(&entry("a.rs")), Way::Text);
+        assert_eq!(way(&entry("LICENSE")), Way::Unknown);
+    }
+
+    #[test]
+    fn pictures_are_scaled_and_have_blue_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.png");
+        let red = image::Rgb([200u8, 10, 5]);
+        image::RgbImage::from_pixel(400, 100, red)
+            .save(&path)
+            .unwrap();
+        let (picture, original) = decode(&path, 100).unwrap();
+        assert_eq!(original, (400, 100));
+        assert_eq!((picture.width, picture.height), (100, 25));
+        assert_eq!(picture.bytes[..4], [5, 10, 200, 255]);
+
+        // The content decides, not the name.
+        std::fs::write(&path, "not a picture").unwrap();
+        assert!(decode(&path, 100).is_err());
+    }
+
+    #[test]
+    fn a_picture_that_claims_a_huge_size_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.bmp");
+        let mut bytes = Vec::new();
+        bytes.extend(b"BM");
+        bytes.extend(54u32.to_le_bytes());
+        bytes.extend([0; 4]);
+        bytes.extend(54u32.to_le_bytes());
+        bytes.extend(40u32.to_le_bytes());
+        bytes.extend(60_000i32.to_le_bytes());
+        bytes.extend(60_000i32.to_le_bytes());
+        bytes.extend([1, 0, 24, 0]);
+        bytes.extend([0; 24]);
+        std::fs::write(&path, bytes).unwrap();
+        assert!(decode(&path, 100).is_err());
+    }
+}

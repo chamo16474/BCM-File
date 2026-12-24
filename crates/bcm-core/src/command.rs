@@ -57,6 +57,9 @@ commands! {
     ColumnCreated, "column.created", "Show or hide the date created column", [];
     ToggleHidden, "view.hidden", "Show or hide hidden files", ["ctrl-h"];
     ToggleExtensions, "view.extensions", "Show or hide file extensions", [];
+    TogglePreview, "view.preview", "Show or hide the preview pane", ["alt-p"];
+    QuickPreview, "item.preview", "Quick preview (Space)", [];
+    ToggleThumbnails, "view.thumbnails", "Show or hide thumbnails", [];
     ToggleSidebar, "view.sidebar", "Show or hide the sidebar", ["ctrl-b"];
     ToggleDensity, "view.density", "Switch compact or comfortable", [];
     ThemeLight, "theme.light", "Light theme", [];

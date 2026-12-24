@@ -85,7 +85,7 @@ fn ask_shell(shell: &Mutex<ShellClient>, request: &Request) -> Outcome {
         Response::Recycled { original, bin } => outcome.recycled.push((bin, original)),
         Response::Restored(path) => outcome.restored.push(path),
         Response::Refused(refusal) => outcome.refused.push(refusal),
-        Response::Item(_) | Response::Picture(_) | Response::Failed(_) | Response::Done => {}
+        _ => {}
     });
     outcome.error = result.err().map(|error| error.to_string());
     outcome
@@ -165,7 +165,9 @@ impl Browser {
     }
 
     /// Takes back the last action, or the last undo if `redo` is set.
-    pub fn undo(&mut self, redo: bool, window: &Window, cx: &mut Context<Self>) {
+    pub fn undo(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // An operation that has just ended is the last action, even if nobody has looked yet.
+        self.look_at_jobs(window, cx);
         let (stack, nothing) = match redo {
             true => (&mut self.history.redo, "There is nothing to redo."),
             false => (&mut self.history.undo, "There is nothing to undo."),

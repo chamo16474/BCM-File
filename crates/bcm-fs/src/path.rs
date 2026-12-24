@@ -6,7 +6,20 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, Prefix};
 
+use std::fs::File;
+
+use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_NO_RECALL;
 use windows::core::HSTRING;
+
+/// Opens a file for reading. Fails instead of downloading a file that is only online.
+pub fn open_without_download(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let long = verbatim(path).ok_or(std::io::ErrorKind::InvalidInput)?;
+    File::options()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_NO_RECALL.0)
+        .open(OsString::from(&long))
+}
 
 /// Returns `None` unless the path is absolute on a drive or a network share.
 pub fn verbatim(path: &Path) -> Option<HSTRING> {

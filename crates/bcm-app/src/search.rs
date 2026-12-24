@@ -448,6 +448,7 @@ impl Browser {
                     )
                     .child(
                         button("save-search", "Save this search, or remove it", cx)
+                            .debug_selector(|| "save-search".to_owned())
                             .size(px(30.))
                             .on_click(cx.listener(|this, _, _, cx| this.save_search(cx)))
                             .child(icon(if saved { "\u{e735}" } else { "\u{e734}" })),

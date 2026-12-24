@@ -14,6 +14,8 @@ mod group;
 mod history;
 mod launch;
 mod operations;
+mod picture;
+mod preview;
 mod search;
 mod tab;
 mod ui;

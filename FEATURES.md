@@ -112,21 +112,21 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P3 Instant name search on local NTFS drives
 
-\- \[ ] P3 Fuzzy, wildcard and regex search
+\- \[x] P3 Fuzzy, wildcard and regex search
 
-\- \[ ] P3 Filters for size, date and type
+\- \[x] P3 Filters for size, date and type
 
-\- \[ ] P3 File content search
+\- \[x] P3 File content search
 
-\- \[ ] P3 Saved searches and smart folders
+\- \[x] P3 Saved searches and smart folders
 
 
 
 \## Preview and metadata
 
-\- \[ ] P3 Thumbnails and preview pane
+\- \[x] P3 Thumbnails and preview pane
 
-\- \[ ] P3 Quick preview with Space
+\- \[x] P3 Quick preview with Space
 
 \- \[ ] P3 Images, video, audio, PDF, Office, code, Markdown, fonts
 

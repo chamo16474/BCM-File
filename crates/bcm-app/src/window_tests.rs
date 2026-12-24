@@ -23,6 +23,7 @@ use tempfile::TempDir;
 use crate::browser::{Browser, Overlay};
 use crate::context::{Line, Windows};
 use crate::operations::Reply;
+use crate::picture::Content;
 use crate::ui::Run;
 
 pub struct Fixture<'a> {
@@ -327,4 +328,93 @@ fn permanent_deletion_asks_first(cx: &mut TestAppContext) {
     });
     window.wait_for_file(&file, false);
     assert!(window.root.join("from/b.txt").exists());
+}
+
+#[gpui::test]
+fn previews_and_thumbnails_appear(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["b.md", "c.rs"]);
+    let folder = window.root.join("from");
+    let green = image::Rgb([0u8, 200, 0]);
+    let picture = image::RgbImage::from_pixel(640, 480, green);
+    picture.save(folder.join("a.png")).unwrap();
+    fs::write(folder.join("c.rs"), "fn main() {\n\tone();\n}\n").unwrap();
+    window.run(Command::ViewGrid);
+    window.wait("the picture in the list", |browser| {
+        position(browser, "a.png").is_some()
+    });
+    let entry = window.read(|browser| {
+        let at = position(browser, "a.png").unwrap();
+        browser.tab().entry(at).unwrap().clone()
+    });
+    window.wait("the thumbnail", |browser| {
+        browser.thumbnail(&folder, &entry).is_some()
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("thumbnail-a.png").is_some());
+
+    // The pane follows the selection.
+    window.run(Command::TogglePreview);
+    window.select("a.png");
+    window.wait("the picture", |browser| {
+        let size = Some((640, 480));
+        matches!(browser.preview.content(), Content::Picture { size: shown, .. } if *shown == size)
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("preview-picture").is_some());
+    window.select("c.rs");
+    window.wait("the text", |browser| match browser.preview.content() {
+        Content::Text(lines) => lines[1] == "    one();" && lines.len() == 3,
+        _ => false,
+    });
+    window.run(Command::TogglePreview);
+    window.run_until_parked();
+    assert!(window.debug_bounds("preview").is_none());
+
+    // Space opens the large preview, and the arrow keys go on to the next file.
+    window.select("c.rs");
+    window.simulate_keystrokes("space");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Preview);
+    window.simulate_keystrokes("left");
+    window.wait("the Markdown file", |browser| {
+        matches!(browser.preview.content(), Content::Markdown(text) if text == "text of b.md")
+    });
+    window.simulate_keystrokes("space");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+}
+
+#[gpui::test]
+fn search_finds_names_and_contents_and_remembers(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["deep/annual report.txt", "deep/other.txt", "top.txt"]);
+    window.simulate_keystrokes("ctrl-p");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Search);
+    window.simulate_input("anrep");
+    let names = |browser: &Browser| -> Vec<String> {
+        let results = browser.finder.results.iter();
+        results
+            .map(|result| result.found.entry.name.to_string_lossy().into_owned())
+            .collect()
+    };
+    window.wait("the fuzzy match", |browser| {
+        // Until the first scan is complete, nothing may be found yet.
+        !browser.finder.running && names(browser) == ["annual report.txt"]
+    });
+    // Goes to the folder and selects the file.
+    window.simulate_keystrokes("ctrl-enter");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+    window.wait("the selected file", |browser| {
+        browser.tab().selected_name() == Some("annual report.txt".into())
+    });
+
+    window.simulate_keystrokes("ctrl-p ctrl-a");
+    window.simulate_input("content:\"text of top\"");
+    window.wait("the text inside a file", |browser| {
+        !browser.finder.running && names(browser) == ["top.txt"]
+    });
+    let line = window.read(|browser| browser.finder.results[0].line.clone());
+    assert_eq!(line.unwrap().text, "text of top.txt");
+    let bounds = window.debug_bounds("save-search").unwrap();
+    window.simulate_click(bounds.center(), Modifiers::none());
+    let saved = window.read(|browser| browser.settings.saved_searches.clone());
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].text, "content:\"text of top\"");
 }

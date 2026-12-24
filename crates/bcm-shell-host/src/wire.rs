@@ -28,6 +28,8 @@ pub enum Request {
     Network(NetworkAction, PathBuf),
     /// A picture of the content, at least this wide or high if there is one of that size.
     Thumbnail(PathBuf, u32),
+    /// A page of a document, counted from zero, with the length of its longer side.
+    Page(PathBuf, u32, u32),
 }
 
 /// Rows from top to bottom, four bytes per pixel: blue, green, red and opacity.
@@ -74,6 +76,8 @@ pub enum Response {
     Refused(Refusal),
     Item(MenuItem),
     Picture(Picture),
+    /// How many pages the document has.
+    Pages(u32),
     /// The whole request failed.
     Failed(String),
     Done,
@@ -111,6 +115,7 @@ impl Request {
                 };
                 (word.to_owned(), vec![drive])
             }
+            Self::Page(path, page, size) => (format!("page {page} {size}"), vec![path]),
             Self::Thumbnail(path, size) => (format!("thumbnail {size}"), vec![path]),
         };
         for path in paths {
@@ -129,6 +134,10 @@ impl Request {
                 text: text(words.next()?)?,
                 paths: words.map(path).collect::<Option<_>>()?,
             });
+        }
+        if word == "page" {
+            let (page, size) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+            return Some(Self::Page(path(words.next()?)?, page, size));
         }
         if word == "thumbnail" {
             let size = words.next()?.parse().ok()?;
@@ -182,6 +191,7 @@ impl Response {
                 u8::from(item.submenu),
                 word(OsStr::new(&item.text))
             ),
+            Self::Pages(count) => format!("pages {count}"),
             Self::Picture(picture) => {
                 const DIGITS: &[u8; 16] = b"0123456789abcdef";
                 let mut line = format!("picture {} {} ", picture.width, picture.height);
@@ -237,6 +247,7 @@ impl Response {
                     bytes,
                 })
             }
+            ["pages", count] => Self::Pages(count.parse().ok()?),
             ["failed", message] => Self::Failed(text(message)?),
             ["done"] => Self::Done,
             _ => return None,
@@ -300,6 +311,7 @@ mod tests {
             Request::Properties(vec![odd.clone()]),
             Request::OpenWith(odd.clone()),
             Request::Thumbnail(odd.clone(), 256),
+            Request::Page(odd.clone(), 3, 900),
             Request::Network(NetworkAction::Map, PathBuf::new()),
             Request::Network(NetworkAction::Reconnect, "Z:".into()),
             Request::Network(NetworkAction::Disconnect, "Z:".into()),
@@ -332,6 +344,7 @@ mod tests {
                 text: "සිංහල".into(),
             }),
             Response::Failed("no".into()),
+            Response::Pages(12),
             Response::Picture(Picture {
                 width: 2,
                 height: 1,

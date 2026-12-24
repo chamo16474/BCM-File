@@ -2,6 +2,7 @@
 
 //! The main window's state and what every command does. Drawing is in `ui`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,8 +24,8 @@ use bcm_ops::journal::Recovered;
 use bcm_ops::{Kind, Operation, Queue};
 use bcm_shell_host::{NetworkAction, Request};
 use gpui::{
-    AppContext as _, AsyncApp, Context, Entity, FocusHandle, Pixels, ScrollHandle, ScrollStrategy,
-    SharedString, Subscription, WeakEntity, Window, WindowBackgroundAppearance, px,
+    AppContext as _, AsyncApp, Context, Entity, FocusHandle, Pixels, RenderImage, ScrollHandle,
+    ScrollStrategy, SharedString, Subscription, WeakEntity, Window, WindowBackgroundAppearance, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
@@ -35,6 +36,7 @@ use crate::group::{Order, Shown};
 use crate::history::{self, History, Shell};
 use crate::launch;
 use crate::operations::{Naming, Rate};
+use crate::preview::{Preview, Thumbnails};
 use crate::search::Finder;
 use crate::tab::{LoadState, Pick, Tab};
 
@@ -69,6 +71,8 @@ pub enum Overlay {
     /// The right-click menu.
     Menu,
     Search,
+    /// The large preview of the selected item.
+    Preview,
 }
 
 /// One visible line of the folder tree.
@@ -144,6 +148,11 @@ pub struct Browser {
     pub for_all: bool,
     pub dialog_focus: [FocusHandle; 5],
     pub finder: Finder,
+    pub preview: Preview,
+    pub thumbnails: RefCell<Thumbnails>,
+    /// Released with the next frame, which frees their memory on the graphics card.
+    pub unused_images: Vec<Arc<RenderImage>>,
+    pub resizing_preview: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -244,6 +253,10 @@ impl Browser {
             for_all: false,
             dialog_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             finder: Finder::new(search_input, journals.with_file_name("Search")),
+            preview: Preview::new(),
+            thumbnails: RefCell::new(Thumbnails::new()),
+            unused_images: Vec::new(),
+            resizing_preview: false,
             _subscriptions: subscriptions,
         };
         this.restore_session(folder, cx);
@@ -1212,6 +1225,15 @@ impl Browser {
             }
             Command::ToggleExtensions => {
                 self.settings.show_extensions = !self.settings.show_extensions;
+                self.save(cx);
+            }
+            Command::TogglePreview => {
+                self.settings.show_preview = !self.settings.show_preview;
+                self.save(cx);
+            }
+            Command::QuickPreview => self.toggle_quick_preview(window, cx),
+            Command::ToggleThumbnails => {
+                self.settings.show_thumbnails = !self.settings.show_thumbnails;
                 self.save(cx);
             }
             Command::ToggleSidebar => {

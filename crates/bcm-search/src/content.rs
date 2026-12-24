@@ -2,10 +2,7 @@
 
 //! Searches inside files, and walks folders that are not in the index, such as shares.
 
-use std::ffi::OsString;
-use std::fs::File;
 use std::io::{self, Read};
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -13,7 +10,7 @@ use std::time::Duration;
 
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::{Cancel, list};
-use bcm_fs::path::verbatim;
+use bcm_fs::path::open_without_download;
 use regex::bytes::Regex;
 
 use crate::index::{Found, Index};
@@ -32,12 +29,7 @@ pub struct Line {
 
 /// The first line that matches. `None` also for files that are not text.
 pub fn first_match(path: &Path, pattern: &Regex) -> io::Result<Option<Line>> {
-    const NO_RECALL: u32 = 0x0010_0000; // FILE_FLAG_OPEN_NO_RECALL
-    let long = verbatim(path).ok_or(io::ErrorKind::InvalidInput)?;
-    let file = File::options()
-        .read(true)
-        .custom_flags(NO_RECALL)
-        .open(OsString::from(&long))?;
+    let file = open_without_download(path)?;
     let mut bytes = Vec::new();
     file.take(LARGEST).read_to_end(&mut bytes)?;
     let Some(text) = text_of(bytes) else {
@@ -53,6 +45,17 @@ pub fn first_match(path: &Path, pattern: &Regex) -> io::Result<Option<Line>> {
         let text = String::from_utf8_lossy(part).trim().to_owned();
         Line { number, text }
     }))
+}
+
+/// The start of a text file. `None` if it is not text.
+pub fn read_text(path: &Path, most: u64) -> io::Result<Option<String>> {
+    let mut bytes = Vec::new();
+    open_without_download(path)?
+        .take(most)
+        .read_to_end(&mut bytes)?;
+    let text = text_of(bytes).map(|text| String::from_utf8_lossy(&text).into_owned());
+    // Some programs put a mark at the start of UTF-8 files.
+    Ok(text.map(|text| text.trim_start_matches('\u{feff}').to_owned()))
 }
 
 /// UTF-8, or UTF-16 with its mark at the start. `None` if it looks like binary data.

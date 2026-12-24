@@ -12,11 +12,12 @@ use windows::Win32::Graphics::Gdi::{
     DeleteObject, GetDIBits, GetObjectW, HBITMAP,
 };
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SIIGBF_THUMBNAILONLY,
 };
 use windows::core::{HSTRING, Result};
 
-/// Fails if there is no picture. A plain icon is not one. The caller must not ask for files
+/// Fails if there is no picture. An icon counts only for programs, which have their own. The caller must not ask for files
 /// that are only online, because reading them would download them.
 pub fn read(path: &Path, size: u32) -> Result<Picture> {
     let size = i32::try_from(size.min(1024)).unwrap_or(256);
@@ -24,7 +25,13 @@ pub fn read(path: &Path, size: u32) -> Result<Picture> {
     // this thread.
     let bitmap = unsafe {
         let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
-        let flags = SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK;
+        let program = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+        let flags = match program {
+            true => SIIGBF_ICONONLY,
+            false => SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
+        };
         item.GetImage(SIZE { cx: size, cy: size }, flags)?
     };
     let picture = pixels(bitmap);

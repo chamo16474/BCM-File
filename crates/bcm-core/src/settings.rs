@@ -134,6 +134,9 @@ pub struct Settings {
     pub show_extensions: bool,
     pub show_sidebar: bool,
     pub sidebar_width: u32,
+    pub show_preview: bool,
+    pub preview_width: u32,
+    pub show_thumbnails: bool,
     /// Compares every copy with its original.
     pub verify_copies: bool,
     /// Folders for the instant search. Empty means all local drives.
@@ -168,6 +171,9 @@ impl Default for Settings {
             show_extensions: true,
             show_sidebar: true,
             sidebar_width: 240,
+            show_preview: false,
+            preview_width: 340,
+            show_thumbnails: true,
             verify_copies: false,
             search_folders: Vec::new(),
             saved_searches: Vec::new(),
