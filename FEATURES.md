@@ -6,7 +6,7 @@ P1-P5 = the phase in which the feature is built.
 
 \## Navigation
 
-\- \[ ] P1 Tabs, dual pane, folder tree
+\- \[x] P1 Tabs, dual pane, folder tree
 
 \- \[ ] P1 Breadcrumbs with editable path
 
@@ -18,7 +18,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P1 Full keyboard control and custom shortcuts
 
-\- \[ ] P1 Command palette
+\- \[x] P1 Command palette
 
 \- \[ ] P3 Fuzzy jump to any folder
 
@@ -30,11 +30,11 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P1 Details, list and grid views
 
-\- \[ ] P1 Sort, group and live filter
+\- \[x] P1 Sort, group and live filter
 
 \- \[ ] P1 Custom columns and per-folder settings
 
-\- \[ ] P1 Hidden files and file extensions
+\- \[x] P1 Hidden files and file extensions
 
 \- \[ ] P1 High-DPI and multi-monitor support
 
@@ -142,7 +142,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P1 Mica, Acrylic and rounded corners
 
-\- \[ ] P1 Compact and comfortable density
+\- \[x] P1 Compact and comfortable density
 
 \- \[ ] P1 Toolbar layout from settings file
 
@@ -230,7 +230,7 @@ P1-P5 = the phase in which the feature is built.
 
 \## Quality and release
 
-\- \[ ] P1 Author signature and About window
+\- \[x] P1 Author signature and About window
 
 \- \[ ] P1 Keyboard access and screen reader labels
 

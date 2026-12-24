@@ -30,6 +30,9 @@ use crate::group::{Order, Shown};
 use crate::launch;
 use crate::tab::{LoadState, Tab};
 
+/// How often to look for changed Windows settings and drives.
+const POLL_WINDOWS: Duration = Duration::from_secs(2);
+
 /// After this time a silent location is shown as not responding.
 const SLOW: Duration = Duration::from_secs(5);
 const POLL_LOADING: Duration = Duration::from_millis(8);
@@ -72,6 +75,7 @@ pub struct Browser {
     expanded: HashSet<PathBuf>,
     children: HashMap<PathBuf, Vec<String>>,
     pub mica: bool,
+    conditions: Conditions,
     pub overlay: Overlay,
     pub palette_selected: usize,
     pub editing_path: bool,
@@ -139,6 +143,7 @@ impl Browser {
             expanded: HashSet::new(),
             children: HashMap::new(),
             mica: false,
+            conditions: Conditions::read(),
             overlay: Overlay::None,
             palette_selected: 0,
             editing_path: false,
@@ -155,6 +160,7 @@ impl Browser {
         this.restore_session(folder, cx);
         this.apply_theme(window, cx);
         this.find_places(cx);
+        this.follow_windows(window, cx);
         this.focus_list(window, cx);
         this
     }
@@ -811,13 +817,53 @@ impl Browser {
         if let Err(error) = appearance::set_dark_frame(window, dark) {
             tracing::warn!("title bar theme: {error}");
         }
-        self.mica = Conditions::read().allow_mica();
+        if let Some(accent) = self
+            .conditions
+            .accent
+            .filter(|_| !self.conditions.high_contrast)
+        {
+            let accent = accent.color(dark);
+            Theme::update(cx, |theme| {
+                theme.primary = accent;
+                theme.ring = accent;
+                theme.list_active = accent.opacity(0.25);
+            });
+        }
+        self.mica = self.conditions.allow_mica();
         window.set_background_appearance(if self.mica {
             WindowBackgroundAppearance::MicaBackdrop
         } else {
             WindowBackgroundAppearance::Opaque
         });
         cx.notify();
+    }
+
+    /// Notices new drives, and changes to the accent color, transparency, contrast and battery
+    /// saver.
+    fn follow_windows(&self, window: &Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL_WINDOWS).await;
+                let read = cx
+                    .background_executor()
+                    .spawn(async { (Conditions::read(), places::drives()) });
+                let (conditions, drives) = read.await;
+                let alive = this.update_in(cx, |this, window, cx| {
+                    if this.conditions != conditions {
+                        this.conditions = conditions;
+                        this.apply_theme(window, cx);
+                    }
+                    if this.drives != drives {
+                        this.drives = drives;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn set_sidebar_width(&mut self, width: Pixels, cx: &mut Context<Self>) {

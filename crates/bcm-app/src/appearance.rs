@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! Decides whether Mica may be used. Reads settings only, never writes them.
+//! Reads the accent color and whether Mica may be used. Never changes a Windows setting.
 
-use gpui::Window;
+use gpui::{Hsla, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -20,9 +21,35 @@ use windows::core::{BOOL, PCWSTR, Result, w};
 /// First build that supports `DWMWA_SYSTEMBACKDROP_TYPE`.
 const MICA_MIN_BUILD: u32 = 22_621;
 
-/// Everything that decides between Mica and solid colors.
-#[derive(Clone, Copy, Debug)]
+/// The accent color as RRGGBB, in the shades Windows uses on light and dark backgrounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Accent {
+    light: u32,
+    dark: u32,
+}
+
+impl Accent {
+    fn read() -> Result<Self> {
+        let settings = UISettings::new()?;
+        let color = |kind| -> Result<u32> {
+            let color = settings.GetColorValue(kind)?;
+            Ok(u32::from_be_bytes([0, color.R, color.G, color.B]))
+        };
+        Ok(Self {
+            light: color(UIColorType::AccentDark1)?,
+            dark: color(UIColorType::AccentLight2)?,
+        })
+    }
+
+    pub fn color(self, dark: bool) -> Hsla {
+        gpui::rgb(if dark { self.dark } else { self.light }).into()
+    }
+}
+
+/// Everything in Windows that decides how the window looks, apart from the theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Conditions {
+    pub accent: Option<Accent>,
     pub build: u32,
     pub transparency: bool,
     pub high_contrast: bool,
@@ -37,6 +64,7 @@ impl Conditions {
             w!("CurrentBuildNumber"),
         );
         Self {
+            accent: Accent::read().ok(),
             build: build.and_then(|text| text.parse().ok()).unwrap_or(0),
             transparency: transparency_enabled(),
             high_contrast: high_contrast_on(),
@@ -145,6 +173,7 @@ mod tests {
     #[test]
     fn any_single_condition_turns_mica_off() {
         let good = Conditions {
+            accent: None,
             build: MICA_MIN_BUILD,
             transparency: true,
             high_contrast: false,
@@ -180,6 +209,12 @@ mod tests {
             Conditions::read();
             drop(vec![vec![1u8; 24]; 64]);
         }
+    }
+
+    #[test]
+    fn accent_colors_are_read() {
+        let accent = Accent::read().unwrap();
+        assert!(accent.light <= 0xff_ffff && accent.dark <= 0xff_ffff);
     }
 
     #[test]

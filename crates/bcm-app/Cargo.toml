@@ -24,6 +24,7 @@ raw-window-handle.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 windows = { workspace = true, features = [
+    "UI_ViewManagement",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_System_Console",

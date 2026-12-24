@@ -31,3 +31,19 @@ Limits of this test:
 | Sorting by name, in memory | none | 105 to 145 ms (was about 300 ms before precomputed keys) |
 
 This measures reading only. Drawing the rows is measured with the main window.
+
+## App start, 2026-12-24
+
+Release build, 12 starts of each version in turn, from process start until the main window
+exists. Target: under 500 ms.
+
+| Version | Median | Range |
+|---|---|---|
+| Before: component library checks for a missing font | 357 ms | 318 to 413 ms |
+| After: code font named before the library starts | 189 ms | 139 to 210 ms, first start 1,503 ms |
+
+- The first start of a newly built program is slower. The cause was not examined; a virus scan
+  is likely.
+- Times vary with the load on the computer: the "before" version had medians of 744 and 761 ms
+  in two earlier runs on the same evening.
+- This does not yet measure when the first rows are drawn.

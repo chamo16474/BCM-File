@@ -20,7 +20,7 @@ use gpui::{
     App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
     transparent_black,
 };
-use gpui_component::Root;
+use gpui_component::{Root, Theme, ThemeRegistry};
 
 use crate::browser::Browser;
 
@@ -88,7 +88,7 @@ fn main() -> ExitCode {
     gpui_platform::application()
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            gpui_component::init(cx);
+            init_components(cx);
             ui::bind_keys(&settings, cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -111,6 +111,25 @@ fn main() -> ExitCode {
             .detach_and_log_err(cx);
         });
     ExitCode::SUCCESS
+}
+
+/// The component library checks at every start whether its default code font "Consolas" is
+/// installed, by asking for a font that does not exist. Windows then reads all fonts again,
+/// which takes a third of a second. Naming the font first skips that check. The library
+/// compares names exactly, and Windows ignores case. Consolas is part of Windows.
+fn init_components(cx: &mut App) {
+    let mut theme = Theme::default();
+    theme.mono_font_family = "consolas".into();
+    cx.set_global(theme);
+    gpui_component::init(cx);
+    // The library sets these only when it creates the theme itself.
+    let registry = ThemeRegistry::global(cx);
+    let light = registry.default_light_theme().clone();
+    let dark = registry.default_dark_theme().clone();
+    Theme::update(cx, |theme| {
+        theme.light_theme = light;
+        theme.dark_theme = dark;
+    });
 }
 
 fn default_settings_path() -> Option<PathBuf> {
