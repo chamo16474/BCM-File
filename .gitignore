@@ -4,3 +4,4 @@
 
 # Private work area of the coding agent: tools, temporary files, package cache.
 /.work/
+/test.log
