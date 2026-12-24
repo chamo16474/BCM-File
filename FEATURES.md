@@ -8,11 +8,11 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Tabs, dual pane, folder tree
 
-\- \[ ] P1 Breadcrumbs with editable path
+\- \[x] P1 Breadcrumbs with editable path
 
-\- \[ ] P1 Back, forward, up, refresh, history
+\- \[x] P1 Back, forward, up, refresh, history
 
-\- \[ ] P1 Favorites, recent folders, saved sessions
+\- \[x] P1 Favorites, recent folders, saved sessions
 
 \- \[ ] P1 Resizable sidebar with filter and full names on hover
 
@@ -28,7 +28,7 @@ P1-P5 = the phase in which the feature is built.
 
 \## Views
 
-\- \[ ] P1 Details, list and grid views
+\- \[x] P1 Details, list and grid views
 
 \- \[x] P1 Sort, group and live filter
 
@@ -138,13 +138,13 @@ P1-P5 = the phase in which the feature is built.
 
 \## Customization and design
 
-\- \[ ] P1 Light, dark and system themes
+\- \[x] P1 Light, dark and system themes
 
 \- \[ ] P1 Mica, Acrylic and rounded corners
 
 \- \[x] P1 Compact and comfortable density
 
-\- \[ ] P1 Toolbar layout from settings file
+\- \[x] P1 Toolbar layout from settings file
 
 \- \[ ] P3 Translucency slider with off option
 
