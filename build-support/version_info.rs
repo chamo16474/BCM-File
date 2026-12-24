@@ -15,7 +15,14 @@ pub fn embed(description: &str) {
         "Copyright (c) 2026 {}. All rights reserved.",
         provenance::AUTHOR
     );
+    // From the folder of every crate that has an executable.
+    let icon = ["../../assets/icon.ico", "../assets/icon.ico"]
+        .into_iter()
+        .find(|path| std::path::Path::new(path).exists())
+        .expect("assets/icon.ico is missing");
+    println!("cargo::rerun-if-changed={icon}");
     winresource::WindowsResource::new()
+        .set_icon(icon)
         .set("CompanyName", provenance::AUTHOR)
         .set("LegalCopyright", &copyright)
         .set("ProductName", "BCM Files")
