@@ -132,7 +132,7 @@ fn ftp(stream: TcpStream, files: Files, modern: bool) {
                     let kind = if data.is_none() { "dir" } else { "file" };
                     let size = data.map_or(0, |data| data.len());
                     say(&format!(
-                        "250-Here\r\n type={kind};size={size}; {path}\r\n250 End"
+                        "250-Here\r\n type={kind};size={size}; {path}\r\n250 End MLST."
                     ))
                 }
                 None => say("550 No such file"),

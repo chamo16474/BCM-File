@@ -196,11 +196,11 @@ impl Ftp {
             };
             client.control = BufReader::new(security.wrap(stream)?);
         }
-        client.log_in(user, password)?;
+        client.log_in(user, password, at_once)?;
         Ok(client)
     }
 
-    fn log_in(&mut self, user: &str, password: &str) -> Result<()> {
+    fn log_in(&mut self, user: &str, password: &str, at_once: bool) -> Result<()> {
         let mut reply = self.ask(&format!("USER {user}"))?;
         if reply.code == 331 {
             reply = self.ask(&format!("PASS {password}"))?;
@@ -209,8 +209,14 @@ impl Ftp {
             return Err(refused(reply));
         }
         if self.security.is_some() {
-            self.act("PBSZ 0")?;
-            self.act("PROT P")?;
+            // Both only matter after "AUTH TLS", and some servers refuse them otherwise. Every
+            // connection for data is encrypted here in any case, or it fails.
+            for command in ["PBSZ 0", "PROT P"] {
+                let reply = self.ask(command)?;
+                if reply.code >= 400 && !at_once {
+                    return Err(refused(reply));
+                }
+            }
         }
         if let Ok(features) = self.act("FEAT") {
             let features = features.text.to_uppercase();
@@ -398,6 +404,10 @@ fn passive_port(text: &str) -> Option<u16> {
 /// `type=file;size=12;modify=20260131235959; name`
 fn facts(line: &str) -> Option<Item> {
     let (facts, name) = line.split_once(' ')?;
+    // Otherwise it is only a sentence, such as "End MLST.".
+    if !facts.contains('=') {
+        return None;
+    }
     let mut item = Item::file(name, 0, None);
     item.kind = Kind::Other;
     for fact in facts.split(';') {
@@ -652,6 +662,7 @@ mod tests {
             Kind::Link
         );
         assert_eq!(facts("type=cdir; ."), None);
+        assert_eq!(facts("End MLST."), None);
     }
 
     #[test]

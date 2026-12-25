@@ -162,8 +162,19 @@ impl Fixture<'_> {
 
     pub fn bounds(&mut self, name: &str) -> Bounds<Pixels> {
         let selector: &'static str = format!("item-{name}").leak();
-        let bounds = self.cx.debug_bounds(selector);
-        bounds.unwrap_or_else(|| panic!("{name} is not on the screen"))
+        // The item can be known a moment before it is drawn. This only waits: a forced drawing
+        // would hide that the program forgot to draw.
+        let started = Instant::now();
+        loop {
+            if let Some(bounds) = self.cx.debug_bounds(selector) {
+                return bounds;
+            }
+            let late = started.elapsed() > Duration::from_secs(10);
+            assert!(!late, "{name} is not on the screen");
+            self.cx.executor().advance_clock(Duration::from_millis(20));
+            self.cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     fn drag(&mut self, name: &str, to: gpui::Point<Pixels>, modifiers: Modifiers) {
@@ -1467,6 +1478,47 @@ fn the_language_changes_at_once_and_english_commands_still_work(cx: &mut TestApp
         let theme = window.read(|browser| browser.settings.theme);
         assert_eq!(theme, ThemeChoice::Dark, "{text}");
     }
+}
+
+#[gpui::test]
+fn a_script_of_the_user_is_started_after_one_question(cx: &mut TestAppContext) {
+    let button = bcm_core::settings::CustomButton {
+        name: "Copy it".into(),
+        program: "cmd.exe".into(),
+        arguments: ["/c", "copy", "{files}", "made.txt"]
+            .map(str::to_owned)
+            .into(),
+        ..Default::default()
+    };
+    let settings = Settings {
+        buttons: vec![button],
+        ..Default::default()
+    };
+    let mut window = open_with(cx, &["a.txt"], settings);
+    let made = window.root.join("from/made.txt");
+    let browser = window.browser.clone();
+    let press = |window: &mut Fixture| {
+        window.update(|window, cx| {
+            browser.update(cx, |this, cx| this.run_custom(0, window, cx));
+        });
+    };
+    window.select("a.txt");
+    press(&mut window);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Confirm);
+    assert!(!made.exists());
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| browser.reply(Reply::Yes, window, cx));
+    });
+    window.wait_for_file(&made, true);
+    window.wait("the copied text", |_| {
+        fs::read_to_string(&made).is_ok_and(|text| text == "text of a.txt")
+    });
+    // The next time, it starts at once.
+    fs::remove_file(&made).unwrap();
+    window.select("a.txt");
+    press(&mut window);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+    window.wait_for_file(&made, true);
 }
 
 #[gpui::test]

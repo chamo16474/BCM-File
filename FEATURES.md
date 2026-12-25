@@ -212,7 +212,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P5 WSL locations
 
-\- \[ ] P5 Scripting and sandboxed plugins
+\- \[x] P5 Scripting and sandboxed plugins
 
 
 
@@ -242,5 +242,5 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P3 Opt-in crash reports
 
-\- \[ ] P5 Right-to-left layout
+\- \[x] P5 Right-to-left layout
 

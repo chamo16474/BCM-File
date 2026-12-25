@@ -7,7 +7,7 @@ only when they work and were tested.
 
 ## For the owner: start here
 
-76 of 91 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
+78 of 91 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
 or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 **Only you can do or decide these**
