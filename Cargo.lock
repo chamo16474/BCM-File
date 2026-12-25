@@ -565,6 +565,7 @@ dependencies = [
  "image",
  "little_exif",
  "lofty",
+ "quick-xml 0.41.0",
  "raw-window-handle",
  "smallvec",
  "tempfile",
@@ -573,6 +574,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-registry",
  "winresource",
+ "zip",
 ]
 
 [[package]]

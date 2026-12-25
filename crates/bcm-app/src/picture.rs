@@ -5,7 +5,7 @@
 //! Common picture formats are decoded here, by decoders written in safe Rust. Everything that
 //! needs Windows or an installed program goes to the shell host, which may crash.
 
-use std::io::{BufReader, Error, ErrorKind};
+use std::io::{BufRead, BufReader, Cursor, Error, ErrorKind, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -20,6 +20,8 @@ use smallvec::smallvec;
 
 use crate::browser::lock;
 use crate::history::Shell;
+use crate::media;
+use crate::office::{self, is_office};
 
 /// A damaged or hostile picture can claim any size.
 const MOST_MEMORY: u64 = 256 << 20;
@@ -36,6 +38,10 @@ pub enum Way {
     Windows,
     Markdown,
     Text,
+    /// The text of an office document. Its thumbnail comes from Windows.
+    Office,
+    /// Title, length and so on, with the cover.
+    Music,
     /// Text if it looks like it.
     Unknown,
 }
@@ -51,9 +57,11 @@ pub fn way(entry: &Entry) -> Way {
         // Drawing it could load other files, so its text is shown.
         "svg" => Way::Text,
         "csv" | "log" | "txt" => Way::Text,
+        office if is_office(office) => Way::Office,
         "otf" | "ttc" | "ttf" | "lnk" => Way::Windows,
         other => match Category::of(other) {
             Category::Code => Way::Text,
+            Category::Audio => Way::Music,
             Category::Other | Category::Folder => Way::Unknown,
             _ => Way::Windows,
         },
@@ -73,6 +81,8 @@ pub enum Content {
     },
     Text(Arc<Vec<SharedString>>),
     Markdown(SharedString),
+    /// What is known about music, and its cover.
+    Facts(Option<Arc<RenderImage>>, Vec<(&'static str, SharedString)>),
     Note(String),
 }
 
@@ -84,9 +94,12 @@ fn render_image(width: u32, height: u32, bytes: Vec<u8>) -> Option<Arc<RenderIma
 
 /// Not larger than `largest` in both directions. Also returns the original size.
 pub fn decode(path: &Path, largest: u32) -> Result<(Picture, (u32, u32)), Error> {
+    decode_from(BufReader::new(open_without_download(path)?), largest)
+}
+
+fn decode_from(from: impl BufRead + Seek, largest: u32) -> Result<(Picture, (u32, u32)), Error> {
     let bad = |error: image::ImageError| Error::new(ErrorKind::InvalidData, error.to_string());
-    let file = open_without_download(path)?;
-    let mut reader = ImageReader::new(BufReader::new(file)).with_guessed_format()?;
+    let mut reader = ImageReader::new(from).with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(MOST_MEMORY);
     reader.limits(limits);
@@ -136,6 +149,18 @@ fn drawn(picture: Picture, size: Option<(u32, u32)>, pages: Option<u32>) -> Cont
     }
 }
 
+fn music(path: &Path, largest: u32) -> Content {
+    match media::facts(path) {
+        Ok((facts, cover)) => {
+            let cover = cover.and_then(|bytes| decode_from(Cursor::new(bytes), largest).ok());
+            let cover = cover.and_then(|(p, _)| render_image(p.width, p.height, p.bytes));
+            let facts = facts.into_iter().map(|(name, text)| (name, text.into()));
+            Content::Facts(cover, facts.collect())
+        }
+        Err(error) => Content::Note(format!("This music cannot be read: {error}")),
+    }
+}
+
 fn lines(text: &str) -> Content {
     let lines = text.lines().take(MOST_LINES).map(|line| {
         let end = line.char_indices().nth(MOST_LETTERS);
@@ -156,6 +181,18 @@ pub fn preview(path: &Path, entry: &Entry, page: u32, largest: u32, shell: &Shel
         Err(error) => Content::Note(error.to_string()),
     };
     match way(entry) {
+        Way::Office => {
+            let extension = path.extension().unwrap_or_default().to_string_lossy();
+            match office::read(path, &extension.to_lowercase()) {
+                Ok(text) if text.is_empty() => Content::Note("There is no text in it.".to_owned()),
+                Ok(text) => lines(&text),
+                Err(_) => Content::Note(
+                    "This document cannot be shown. It may be damaged or have a password."
+                        .to_owned(),
+                ),
+            }
+        }
+        Way::Music => music(path, largest),
         Way::Decode => match decode(path, largest) {
             Ok((picture, size)) => drawn(picture, Some(size), None),
             Err(error) => Content::Note(format!("This picture cannot be shown: {error}")),
@@ -182,7 +219,7 @@ fn thumbnail(want: &Want, largest: u32, shell: &Shell) -> Option<Arc<RenderImage
     let picture = match want.way {
         Way::Decode => decode(path, largest).ok()?.0,
         Way::Pages => ask(shell, &Request::Page(path.clone(), 0, largest)).ok()?.0,
-        Way::Windows => {
+        Way::Windows | Way::Office | Way::Music => {
             ask(shell, &Request::Thumbnail(path.clone(), largest))
                 .ok()?
                 .0
@@ -325,6 +362,9 @@ mod tests {
         assert_eq!(way(&entry("a.JPG")), Way::Decode);
         assert_eq!(way(&entry("a.pdf")), Way::Pages);
         assert_eq!(way(&entry("a.mp4")), Way::Windows);
+        assert_eq!(way(&entry("a.mp3")), Way::Music);
+        assert_eq!(way(&entry("a.DOCX")), Way::Office);
+        assert_eq!(way(&entry("a.ttf")), Way::Windows);
         assert_eq!(way(&entry("README.md")), Way::Markdown);
         assert_eq!(way(&entry("a.rs")), Way::Text);
         assert_eq!(way(&entry("LICENSE")), Way::Unknown);

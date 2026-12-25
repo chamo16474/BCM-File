@@ -8,6 +8,7 @@ use std::io::{Error, ErrorKind, Result, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use bcm_fs::path::open_without_download;
 use bcm_ops::win;
 use little_exif::exif_tag::ExifTag;
 use little_exif::filetype::FileExtension;
@@ -90,6 +91,50 @@ fn read_fields(path: &Path, media: Media) -> Result<(Vec<String>, bool)> {
             Ok(photo_fields(&bytes, kind))
         }
     }
+}
+
+/// Title, length and so on of music, as far as they are known, and the bytes of the cover.
+pub type Facts = (Vec<(&'static str, String)>, Option<Vec<u8>>);
+
+pub fn facts(path: &Path) -> Result<Facts> {
+    contained(|| {
+        let mut file = open_without_download(path)?;
+        let probe = lofty::probe::Probe::new(std::io::BufReader::new(&mut file));
+        let file = probe.guess_file_type()?.read().map_err(other)?;
+        let tag = file.primary_tag().or_else(|| file.first_tag());
+        let texts = MUSIC.iter().filter_map(|(label, key)| {
+            let text = tag?.get_string(*key)?.trim();
+            (!text.is_empty()).then(|| (*label, text.to_owned()))
+        });
+        let mut facts: Vec<_> = texts.collect();
+        let sound = file.properties();
+        let seconds = sound.duration().as_secs();
+        facts.push((
+            "Length",
+            match seconds / 3600 {
+                0 => format!("{}:{:02}", seconds / 60, seconds % 60),
+                hours => format!("{hours}:{:02}:{:02}", seconds / 60 % 60, seconds % 60),
+            },
+        ));
+        if let Some(rate) = sound.audio_bitrate().filter(|rate| *rate > 0) {
+            facts.push(("Bit rate", format!("{rate} kbit/s")));
+        }
+        if let Some(rate) = sound.sample_rate() {
+            facts.push(("Sample rate", format!("{:.1} kHz", f64::from(rate) / 1000.)));
+        }
+        if let Some(channels) = sound.channels() {
+            facts.push((
+                "Sound",
+                match channels {
+                    1 => "Mono".to_owned(),
+                    2 => "Stereo".to_owned(),
+                    channels => format!("{channels} channels"),
+                },
+            ));
+        }
+        let cover = tag.and_then(|tag| tag.pictures().first());
+        Ok((facts, cover.map(|cover| cover.data().to_vec())))
+    })
 }
 
 fn photo(path: &Path) -> Result<(Vec<u8>, FileExtension)> {
@@ -441,6 +486,9 @@ mod tests {
             change[1] = Some("Other".to_owned());
             change[5] = Some(String::new());
             write(&path, Media::Music, &change, false).unwrap();
+            let (facts, cover) = facts(&path).unwrap();
+            assert!(facts.contains(&("Artist", "Other".to_owned())));
+            assert!(facts.iter().any(|(name, _)| *name == "Length") && cover.is_none());
             let now = read(&path, Media::Music).unwrap().0;
             assert_eq!(now, ["ගීතය", "Other", "Album", "2026", "7", "", "Good"]);
         }

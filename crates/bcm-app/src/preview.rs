@@ -221,7 +221,7 @@ impl Browser {
 
     fn set_preview(&mut self, content: Content) {
         let old = std::mem::replace(&mut self.preview.content, content);
-        if let Content::Picture { image, .. } = old {
+        if let Content::Picture { image, .. } | Content::Facts(Some(image), _) = old {
             self.unused_images.push(image);
         }
     }
@@ -420,6 +420,34 @@ impl Browser {
                         .debug_selector(|| "preview-picture".to_owned())
                         .size_full()
                         .object_fit(ObjectFit::ScaleDown),
+                )
+                .into_any_element(),
+            Content::Facts(cover, facts) => center()
+                .child(match cover {
+                    Some(cover) => img(ImageSource::Render(cover.clone()))
+                        .debug_selector(|| "cover".to_owned())
+                        .flex_1()
+                        .min_h_0()
+                        .max_w_full()
+                        .rounded(px(8.))
+                        .object_fit(ObjectFit::ScaleDown)
+                        .into_any_element(),
+                    None => symbol().into_any_element(),
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .text_sm()
+                        .children(facts.iter().map(|(name, text)| {
+                            div()
+                                .flex()
+                                .gap_3()
+                                .child(div().w(px(90.)).flex_none().text_color(muted).child(*name))
+                                .child(div().min_w_0().child(text.clone()))
+                        })),
                 )
                 .into_any_element(),
             Content::Markdown(text) => div()

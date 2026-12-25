@@ -1230,3 +1230,23 @@ fn jumping_finds_folders_by_parts_of_their_path(cx: &mut TestAppContext) {
         first.is_some_and(|first| first.found.entry.name == "reports")
     });
 }
+
+#[gpui::test]
+fn office_documents_and_music_have_previews(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["z.txt"]);
+    let folder = window.root.join("from");
+    let word = "<d><p><t>Dear Kamala</t></p></d>";
+    crate::office::tests::package(&folder.join("letter.docx"), &[("word/document.xml", word)]);
+    let mut frame = vec![0u8; 417];
+    frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+    fs::write(folder.join("song.mp3"), frame.repeat(100)).unwrap();
+    window.run(Command::TogglePreview);
+    window.select("letter.docx");
+    window.wait("the text", |browser| {
+        matches!(browser.preview.content(), Content::Text(lines) if lines[0] == "Dear Kamala")
+    });
+    window.select("song.mp3");
+    window.wait("the facts", |browser| {
+        matches!(browser.preview.content(), Content::Facts(None, facts) if !facts.is_empty())
+    });
+}

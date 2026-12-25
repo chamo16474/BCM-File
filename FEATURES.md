@@ -62,7 +62,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P2 Long paths, symlinks and junctions
 
-\- \[ ] P2 Show which app is locking a file
+\- \[x] P2 Show which app is locking a file
 
 \- \[ ] P2 Admin permission only when needed
 
@@ -76,7 +76,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P2 Open With and Properties
 
-\- \[ ] P3 Win+E and default file manager option
+\- \[x] P3 Win+E and default file manager option
 
 \- \[x] P4 NTFS permissions and alternate data streams
 
@@ -218,7 +218,7 @@ P1-P5 = the phase in which the feature is built.
 
 \## Remote and devices
 
-\- \[ ] P3 USB eject
+\- \[x] P3 USB eject
 
 \- \[ ] P5 FTP, SFTP, WebDAV and S3
 

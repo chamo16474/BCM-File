@@ -7,6 +7,13 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+### 05:37 Previews of documents and music
+
+- Text of Word, Excel, PowerPoint, OpenDocument and EPUB files, without any installed program. Excel shows columns and real dates. Macros and links are never followed, and sizes are limited.
+- Music shows title, artist, length, bit rate and cover.
+- New dependencies in the app: `quick-xml` 0.41 (MIT, without the known weaknesses of 0.37) and `zip`, which the archives use already.
+- CI proved with a virtual disk that ejecting works, and that the entries for Win+E are added and removed completely. Still open for you: pressing Win+E for real, and a real USB drive.
+- 217 tests pass here.
 ### 05:26 Views, panes and command line (Phase 3)
 
 - New: gallery, column view, flat view (all files of all subfolders), up to four panes, saved workspaces, folder sizes, jump to any folder (Ctrl+J), command line options.
