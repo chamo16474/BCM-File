@@ -178,7 +178,7 @@ impl Fixture<'_> {
     }
 }
 
-fn position(browser: &Browser, name: &str) -> Option<usize> {
+pub fn position(browser: &Browser, name: &str) -> Option<usize> {
     let tab = browser.tab();
     (0..tab.shown.order.len()).find(|&at| tab.entry(at).is_some_and(|entry| entry.name == *name))
 }
@@ -1279,6 +1279,12 @@ fn what_windows_refuses_is_offered_to_the_administrator(cx: &mut TestAppContext)
     };
     // The administrator is never asked in a test.
     close();
+    // Some administrators, such as the one of GitHub, may make folders everywhere.
+    if fs::create_dir(to.join("probe")).is_ok() {
+        rights(&["/remove:d", "*S-1-1-0"]);
+        eprintln!("this user is never refused a folder, so only the copy was tested");
+        return;
+    }
     window.run(Command::SwitchPane);
     window.run(Command::NewFolder);
     window.simulate_input("new");

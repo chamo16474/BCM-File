@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{
@@ -76,7 +77,13 @@ impl Watcher {
         let stop = Arc::new(Event::new(true)?);
         let ready = Event::new(false)?;
         let thread_stop = stop.clone();
-        std::thread::spawn(move || run(folder, &thread_stop, &ready, recursive, changed));
+        let (watching, begun) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            run(folder, &thread_stop, &ready, recursive, watching, changed);
+        });
+        // Windows remembers changes only from the first request on. The caller lists the folder
+        // next, so a change after the listing must not come before that request.
+        let _ = begun.recv();
         Ok(Self { stop })
     }
 }
@@ -115,8 +122,10 @@ fn run(
     stop: &Event,
     ready: &Event,
     recursive: bool,
+    watching: Sender<()>,
     changed: impl Fn(Option<&[u32]>),
 ) {
+    let mut watching = Some(watching);
     let filter = FILE_NOTIFY_CHANGE_FILE_NAME
         | FILE_NOTIFY_CHANGE_DIR_NAME
         | FILE_NOTIFY_CHANGE_ATTRIBUTES
@@ -142,6 +151,8 @@ fn run(
                 None,
             )
         };
+        // Closes the channel, which is the signal.
+        drop(watching.take());
         if started.is_err() {
             changed(None);
             return;

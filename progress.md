@@ -7,6 +7,13 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+### 06:06 Administrator helper, network drives, and a hidden race
+
+- When Windows refuses to copy, move, delete, rename or make a folder, the app offers to continue as administrator. Only the small program `bcm-admin.exe` gets those rights, for this one order. It never replaces anything.
+- **Bug fixed:** a file that changed right after a folder was listed could stay invisible until the next refresh, on a busy computer. A test that keeps the processor busy fails with the old code and passes now.
+- **Bug fixed:** "Disconnect this network drive" was refused while the drive was open in a tab, because the app itself used it. "Reconnect" now lists the folder again, and errors appear in the app.
+- New tests that run only in CI: a real share, a mapped drive that goes offline and comes back, a server that does not answer, Properties and Open With, and files on the clipboard to and from PowerShell.
+- 223 tests pass here.
 ### 05:37 Previews of documents and music
 
 - Text of Word, Excel, PowerPoint, OpenDocument and EPUB files, without any installed program. Excel shows columns and real dates. Macros and links are never followed, and sizes are limited.

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -152,4 +153,30 @@ fn benchmark_100_000_files() {
         let sorted = start.elapsed();
         println!("run {run}: first {first:?}, listed {listed:?}, listed and sorted {sorted:?}");
     }
+}
+
+#[test]
+fn a_change_right_after_the_start_is_noticed() {
+    let watch = || {
+        let folder = tempfile::tempdir().unwrap();
+        for round in 0..20 {
+            let (changed, notice) = channel();
+            let _watcher = Watcher::new(folder.path(), move || {
+                let _ = changed.send(());
+            });
+            std::fs::write(folder.path().join(format!("{round}")), "x").unwrap();
+            let seen = notice.recv_timeout(Duration::from_secs(10));
+            assert!(seen.is_ok(), "round {round}");
+        }
+    };
+    // Threads start late only while the computer is busy.
+    let busy = AtomicBool::new(true);
+    std::thread::scope(|scope| {
+        for _ in 0..48 {
+            scope.spawn(|| while busy.load(Relaxed) {});
+        }
+        let result = scope.spawn(watch).join();
+        busy.store(false, Relaxed);
+        result.unwrap();
+    });
 }

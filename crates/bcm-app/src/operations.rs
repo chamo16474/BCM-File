@@ -319,8 +319,26 @@ impl Browser {
             self.message = Some("This is not a mapped network drive.".into());
             return;
         };
-        let letter = name_of(&drive.root);
-        self.ask_menu_host(Request::Network(action, letter.into()), cx);
+        let root = drive.root.clone();
+        let letter = name_of(&root);
+        if action == NetworkAction::Disconnect {
+            if self.queue.is_busy() {
+                self.message = Some("Wait until the running operations are finished.".into());
+                return;
+            }
+            self.leave(&root, cx);
+        }
+        let request = Request::Network(action, letter.clone().into());
+        self.message = Some(format!("Waiting for Windows and {letter}").into());
+        let shell = self.network_shell.clone();
+        self.ask_host(shell, request, cx, move |this, cx| {
+            let done = match action {
+                NetworkAction::Disconnect => "disconnected",
+                _ => "connected",
+            };
+            this.message = Some(format!("{letter} is {done}.").into());
+            this.reload_below(&root, cx);
+        });
     }
 
     // ---- Clipboard ----

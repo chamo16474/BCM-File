@@ -27,6 +27,7 @@ jobs:
       - run: bash .github/test.sh -p bcm-ops --lib -- --ignored
       - run: bash .github/test.sh -p bcm-app -- --ignored
       - run: bash .github/test.sh --workspace --test eject -- --ignored
+      - run: bash .github/test.sh --workspace --test menu -- --ignored
       - run: cargo xtask verify-signature
 
   licenses:

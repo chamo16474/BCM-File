@@ -124,8 +124,16 @@ fn handle(request: Request) {
             Ok(picture) => send(&Response::Picture(picture)),
             Err(error) => send(&Response::Failed(error.message())),
         },
+        // It can ask for a password, so this thread must go on. The app waits for the answer,
+        // and sends nothing else to this process before it.
         Request::Network(action, drive) => {
-            menu::on_own_thread(move || network::run(action, &drive.to_string_lossy()))
+            std::thread::spawn(move || {
+                if let Err(error) = network::run(action, &drive.to_string_lossy()) {
+                    send(&Response::Failed(error.message()));
+                }
+                send(&Response::Done);
+            });
+            return;
         }
     }
     send(&Response::Done);

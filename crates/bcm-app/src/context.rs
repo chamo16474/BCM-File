@@ -156,6 +156,12 @@ pub fn menu_client() -> ShellClient {
     ShellClient::new(history::host_program(), TIMEOUT)
 }
 
+/// For work in which Windows can ask the user something. In a process of its own, so that
+/// menus still open meanwhile.
+pub fn network_client() -> ShellClient {
+    ShellClient::new(history::host_program(), Duration::from_secs(30 * 60))
+}
+
 /// The visible lines, without separators at the ends or next to each other.
 fn lines(commands: &[Vec<Command>], windows: &[MenuItem], open: &HashSet<usize>) -> Vec<Line> {
     let mut lines = Vec::new();
@@ -445,15 +451,27 @@ impl Browser {
 
     /// Sends a request that answers at once, such as showing a dialog of Windows.
     pub fn ask_menu_host(&mut self, request: Request, cx: &mut Context<Self>) {
-        let shell = self.menu_shell.clone();
+        self.ask_host(self.menu_shell.clone(), request, cx, |_, _| {});
+    }
+
+    /// Runs `then` only if it worked.
+    pub fn ask_host(
+        &self,
+        shell: history::Shell,
+        request: Request,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
         cx.spawn(async move |this, cx| {
             let work = async move { lock(&shell).call(&request, |_| {}) };
-            if let Err(error) = cx.background_executor().spawn(work).await {
-                let _ = this.update(cx, |this, cx| {
-                    this.message = Some(error.to_string().into());
-                    cx.notify();
-                });
-            }
+            let result = cx.background_executor().spawn(work).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => then(this, cx),
+                    Err(error) => this.message = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

@@ -246,12 +246,19 @@ impl Browser {
             self.message = Some("Wait until the running operations are finished.".into());
             return;
         }
-        // Showing a folder keeps the drive in use.
+        self.leave(&root, cx);
+        self.message = Some(format!("Windows is ejecting {}", name_of(&root)).into());
+        self.ask_menu_host(Request::Eject(root), cx);
+    }
+
+    /// Shows something else in all tabs of this drive, because showing a folder keeps the
+    /// drive in use.
+    pub fn leave(&mut self, root: &Path, cx: &mut Context<Self>) {
         let home = std::env::var_os("USERPROFILE").map_or_else(|| r"C:\".into(), PathBuf::from);
         let settings = self.settings.clone();
         let mut moved = Vec::new();
         for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-            if tab.path.starts_with(&root) {
+            if tab.path.starts_with(root) {
                 tab.go(home.clone(), &settings);
                 moved.push(tab.id);
             }
@@ -260,8 +267,15 @@ impl Browser {
             self.load(id, cx);
         }
         self.levels.clear();
-        self.message = Some(format!("Windows is ejecting {}", name_of(&root)).into());
-        self.ask_menu_host(Request::Eject(root), cx);
+    }
+
+    /// Lists again what is on this drive, for example after it was reconnected.
+    pub fn reload_below(&mut self, root: &Path, cx: &mut Context<Self>) {
+        let tabs = self.panes.iter().flat_map(|pane| &pane.tabs);
+        let below = tabs.filter(|tab| tab.path.starts_with(root));
+        for id in below.map(|tab| tab.id).collect::<Vec<_>>() {
+            self.load(id, cx);
+        }
     }
 }
 

@@ -5,7 +5,7 @@
 
 use bcm_shell_host::wire::NetworkAction;
 use windows::Win32::Foundation::{
-    ERROR_CANCELLED, ERROR_CONNECTION_UNAVAIL, ERROR_SUCCESS, WIN32_ERROR,
+    ERROR_ALREADY_ASSIGNED, ERROR_CANCELLED, ERROR_CONNECTION_UNAVAIL, ERROR_SUCCESS, WIN32_ERROR,
 };
 use windows::Win32::NetworkManagement::WNet::{
     CONNECT_INTERACTIVE, CONNECT_UPDATE_PROFILE, NETRESOURCEW, RESOURCETYPE_DISK,
@@ -34,14 +34,19 @@ pub fn run(action: NetworkAction, drive: &str) -> Result<()> {
                 ..Default::default()
             };
             // SAFETY: both names are null-terminated and live through the call.
-            check(unsafe {
+            let result = unsafe {
                 WNetAddConnection2W(
                     &resource,
                     None,
                     None,
                     CONNECT_INTERACTIVE | CONNECT_UPDATE_PROFILE,
                 )
-            })
+            };
+            match result {
+                // Windows still has the connection and renews it when it is used.
+                ERROR_ALREADY_ASSIGNED => Ok(()),
+                result => check(result),
+            }
         }
         // Not forced: Windows refuses while files are open, so nothing is lost.
         // SAFETY: the name is null-terminated and lives through the call.

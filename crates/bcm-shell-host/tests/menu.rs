@@ -38,3 +38,53 @@ fn the_windows_menu_is_read_without_the_commands_we_have() {
     let result = client.call(&missing, |_| {});
     assert!(matches!(result, Err(HostError::Shell(_))));
 }
+
+/// The titles of all windows that can be seen.
+fn windows() -> Vec<(isize, String)> {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
+    unsafe extern "system" fn add(window: HWND, list: LPARAM) -> windows::core::BOOL {
+        let mut text = [0u16; 256];
+        // SAFETY: `list` is the vector below, which lives through the call.
+        unsafe {
+            if IsWindowVisible(window).as_bool() {
+                let length = GetWindowTextW(window, &mut text) as usize;
+                let title = String::from_utf16_lossy(&text[..length]);
+                (*(list.0 as *mut Vec<(isize, String)>)).push((window.0 as isize, title));
+            }
+        }
+        true.into()
+    }
+    let mut list: Vec<(isize, String)> = Vec::new();
+    // SAFETY: the function above fits, and only runs during this call.
+    unsafe { EnumWindows(Some(add), LPARAM(&raw mut list as isize)) }.unwrap();
+    list
+}
+
+#[test]
+#[ignore = "opens windows on the screen, so it runs only in CI"]
+fn properties_and_open_with_appear() {
+    assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("sample file.unknown-type");
+    std::fs::write(&file, "x").unwrap();
+    let exe = env!("CARGO_BIN_EXE_bcm-shell-host").into();
+    let mut client = ShellClient::new(exe, Duration::from_secs(60));
+    let mut appears = |request: Request, title: &str| {
+        let before = windows();
+        client.call(&request, |_| {}).unwrap();
+        let started = std::time::Instant::now();
+        loop {
+            let now = windows();
+            let mut new = now.iter().filter(|window| !before.contains(window));
+            if new.any(|(_, text)| text.contains(title)) {
+                return;
+            }
+            let late = started.elapsed() > Duration::from_secs(30);
+            assert!(!late, "{request:?}: {now:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    appears(Request::Properties(vec![file.clone()]), "sample file");
+    appears(Request::OpenWith(file), "");
+}

@@ -149,6 +149,7 @@ pub struct Browser {
     pub shell: Shell,
     /// Its own process, because third-party extensions run there.
     pub menu_shell: Shell,
+    pub network_shell: Shell,
     pub context: Option<ContextMenu>,
     pub menu_focus: FocusHandle,
     pub menu_scroll: ScrollHandle,
@@ -292,6 +293,7 @@ impl Browser {
             queue: Queue::new(journals.clone()),
             shell: Arc::new(Mutex::new(history::shell_client())),
             menu_shell: Arc::new(Mutex::new(context::menu_client())),
+            network_shell: Arc::new(Mutex::new(context::network_client())),
             context: None,
             menu_focus: cx.focus_handle(),
             menu_scroll: ScrollHandle::new(),
@@ -1571,7 +1573,9 @@ impl Browser {
             Command::KeepOnDevice => self.mark_for_cloud(Keep::Always, cx),
             Command::FreeUpSpace => self.mark_for_cloud(Keep::Online, cx),
             Command::MapDrive => {
-                self.ask_menu_host(Request::Network(NetworkAction::Map, PathBuf::new()), cx);
+                // The new drive appears by itself.
+                let request = Request::Network(NetworkAction::Map, PathBuf::new());
+                self.ask_host(self.network_shell.clone(), request, cx, |_, _| {});
             }
             Command::ReconnectDrive => self.change_drive(NetworkAction::Reconnect, cx),
             Command::EjectDrive => self.eject_drive(cx),

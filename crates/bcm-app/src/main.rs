@@ -22,6 +22,8 @@ mod launch;
 mod layout;
 mod marks;
 mod media;
+#[cfg(test)]
+mod network_tests;
 mod office;
 mod operations;
 mod pages;

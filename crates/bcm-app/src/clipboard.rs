@@ -297,6 +297,42 @@ mod tests {
         println!("private clipboard worked");
     }
 
+    /// Runs a script in the way that clipboard programs need, and gives its output.
+    fn powershell(script: &str) -> String {
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", script])
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && errors.is_empty(), "{errors}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    #[test]
+    #[ignore = "uses the real clipboard, so it runs only in CI"]
+    fn other_programs_understand_our_clipboard_and_we_theirs() {
+        assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
+        let folder = tempfile::tempdir().unwrap();
+        let folder = std::fs::canonicalize(folder.path()).unwrap();
+        let folder = PathBuf::from(folder.to_str().unwrap().trim_start_matches(r"\\?\"));
+        let paths = vec![folder.join("a b.txt"), folder.join("c.txt")];
+        for path in &paths {
+            std::fs::write(path, "x").unwrap();
+        }
+        let (cut, sent) = (true, paths.clone());
+        put(&Files { paths: sent, cut }).unwrap();
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = [Windows.Forms.Clipboard]::GetDataObject(); [Windows.Forms.Clipboard]::GetFileDropList(); [int]$d.GetData('Preferred DropEffect').ReadByte()";
+        let seen = powershell(script);
+        let lines: Vec<&str> = seen.lines().map(str::trim).collect();
+        let expected = [paths[0].to_str().unwrap(), paths[1].to_str().unwrap(), "2"];
+        assert_eq!(lines, expected);
+
+        let path = paths[1].display();
+        powershell(&format!("Set-Clipboard -LiteralPath '{path}'"));
+        let (files, _) = get().unwrap().unwrap();
+        assert_eq!((files.paths, files.cut), (vec![paths[1].clone()], false));
+    }
+
     #[test]
     fn files_go_through_the_clipboard() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
