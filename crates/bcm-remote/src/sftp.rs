@@ -230,6 +230,13 @@ impl Client {
     fn ended(&mut self) -> Error {
         self.broken = true;
         self.input = None;
+        // It may still be writing the reason.
+        for _ in 0..40 {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let _ = self.child.kill();
         let mut text = Vec::new();
         if let Some(errors) = self.errors.take() {
@@ -238,7 +245,10 @@ impl Client {
         let text = String::from_utf8_lossy(&text);
         let lines: Vec<&str> = text.lines().map(str::trim).collect();
         let last: Vec<&str> = lines.into_iter().filter(|line| !line.is_empty()).collect();
-        Error::Ended(last[last.len().saturating_sub(3)..].join(" "))
+        Error::Ended(match last.is_empty() {
+            true => "The server does not answer. Check the address and the network.".to_owned(),
+            false => last[last.len().saturating_sub(3)..].join(" "),
+        })
     }
 
     fn send(&mut self, kind: u8, content: &[u8]) -> Result<()> {
@@ -551,6 +561,11 @@ mod tests {
         command.stderr(Stdio::piped());
         let error = Client::start(command).err().unwrap().to_string();
         assert!(error.contains("Permission denied"), "{error}");
+        // It ends without a reason.
+        let mut command = Command::new("cmd.exe");
+        command.args(["/c", "exit 1"]).stderr(Stdio::piped());
+        let error = Client::start(command).err().unwrap().to_string();
+        assert!(error.contains("does not answer"), "{error}");
         let mut command = Command::new("cmd.exe");
         command.args(["/c", "echo Welcome to this server"]);
         assert!(matches!(Client::start(command), Err(Error::NotUnderstood)));

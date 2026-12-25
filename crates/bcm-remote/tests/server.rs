@@ -57,5 +57,7 @@ fn a_real_server_is_used_with_a_password() {
     // And so does a server that does not exist.
     let wrong = Server::parse("x@localhost:9").unwrap().0;
     let error = wrong.connect(&answer).err().unwrap().to_string();
-    assert!(error.contains("connect to host"), "{error}");
+    println!("no server: {error}");
+    let known = ["connect to host", "does not answer"];
+    assert!(known.iter().any(|text| error.contains(text)), "{error}");
 }

@@ -41,6 +41,10 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-25
 
+### 08:42 A real SSH login works
+- On the build server: login with a password to the SSH server of Windows, 30 MB there and back, deleting, and a clear message for a wrong user.
+- Found by that test: the message for a server that is not there was empty. Now it always says something useful.
+- New: `README.md`, and an overview for the owner at the top of this file.
 ### 08:20 Copying many small files is three times faster
 - The comparison with `robocopy /MT:16` was still open. Result: 15 s against 3 s for 10,000 small files. Now it is 5 s.
 - Reason 1: every copy was forced to the disk. That stays for moves and replacements, where something is deleted afterwards. Plain copies keep their originals, so there it only cost time.
