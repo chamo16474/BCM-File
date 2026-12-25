@@ -105,6 +105,10 @@ fn describe(root: &Path) -> (String, Option<Space>) {
     }
 }
 
+/// Where Windows shows the files of Linux systems.
+pub const LINUX: &str = r"\wsl.localhost";
+
+/// A sync folder, or a Linux system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CloudAccount {
     /// "OneDrive - Personal" or the name of the organization.
@@ -185,6 +189,31 @@ pub fn onedrive_accounts() -> Vec<CloudAccount> {
     accounts
 }
 
+/// The Linux systems of this user in the Windows Subsystem for Linux: name and folder. Reads
+/// only the registry, because looking into a folder starts the system.
+pub fn linux_systems() -> Vec<CloudAccount> {
+    linux_systems_in(r"Software\Microsoft\Windows\CurrentVersion\Lxss")
+}
+
+fn linux_systems_in(key: &str) -> Vec<CloudAccount> {
+    let ids = subkeys(key);
+    let names = ids
+        .iter()
+        .filter_map(|id| value(&format!(r"{key}\{id}"), "DistributionName"));
+    let mut systems: Vec<CloudAccount> = names.filter_map(linux_system).collect();
+    systems.sort_by(|a, b| a.name.cmp(&b.name));
+    systems
+}
+
+/// `None` for systems that are only a part of another program.
+fn linux_system(name: String) -> Option<CloudAccount> {
+    let hidden = name.starts_with("docker-desktop") || name.contains(['\\', '/']);
+    (!hidden).then(|| CloudAccount {
+        folder: format!(r"{LINUX}\{name}\").into(),
+        name,
+    })
+}
+
 fn subkeys(path: &str) -> Vec<String> {
     let mut key = HKEY::default();
     // SAFETY: a null-terminated path and a valid out pointer. Opened for reading only.
@@ -251,6 +280,21 @@ fn value(key: &str, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_systems_have_a_folder() {
+        let folder = |name: &str| linux_system(name.to_owned()).map(|system| system.folder);
+        assert_eq!(
+            folder("Ubuntu-24.04"),
+            Some(r"\wsl.localhost\Ubuntu-24.04\".into())
+        );
+        assert_eq!(folder("docker-desktop-data"), None);
+        assert_eq!(folder(r"..\x"), None);
+        assert!(linux_systems_in(r"Software\bcm-files-has-no-such-key").is_empty());
+        for system in linux_systems() {
+            assert!(is_network(&system.folder, &[]));
+        }
+    }
 
     #[test]
     fn finds_the_system_drive_and_network_paths() {

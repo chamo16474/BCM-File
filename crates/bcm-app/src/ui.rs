@@ -10,7 +10,7 @@ use bcm_core::command::Command;
 use bcm_core::marks::Mark;
 use bcm_core::settings::{Column, Density, Place as ToolPlace, Settings, SortKey, ViewMode};
 use bcm_fs::entry::{CloudState, Entry};
-use bcm_fs::places::{DriveKind, Known};
+use bcm_fs::places::{DriveKind, Known, LINUX};
 use gpui::{
     Action, AnyElement, App, Context, Div, ExternalPaths, Hsla, ImageSource, KeyBinding,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit,
@@ -47,6 +47,7 @@ const FOLDER: &str = "\u{e8b7}";
 const DOCUMENT: &str = "\u{e8a5}";
 const DRIVE: &str = "\u{eda2}";
 const NETWORK_DRIVE: &str = "\u{e8ce}";
+const LINUX_SYSTEM: &str = "\u{e756}";
 const CLOUD: &str = "\u{e753}";
 const CHECK: &str = "\u{e73e}";
 const KEPT: &str = "\u{e930}";
@@ -626,6 +627,7 @@ impl Browser {
             let glyph = match drive.map(|drive| drive.kind) {
                 Some(DriveKind::Network) => NETWORK_DRIVE,
                 Some(_) => DRIVE,
+                None if row.depth == 0 && row.path.starts_with(LINUX) => LINUX_SYSTEM,
                 None if row.depth == 0 => CLOUD,
                 None => FOLDER,
             };

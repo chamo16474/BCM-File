@@ -103,3 +103,41 @@ fn properties_and_open_with_appear() {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+
+#[test]
+#[ignore = "runs a command of Windows, so it runs only in CI"]
+fn a_command_of_the_windows_menu_runs() {
+    assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
+    let folder = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(folder.path()).unwrap();
+    let root = std::path::PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let file = root.join("a.txt");
+    std::fs::write(&file, "x").unwrap();
+    let exe = env!("CARGO_BIN_EXE_bcm-shell-host").into();
+    let mut client = ShellClient::new(exe, Duration::from_secs(60));
+    let mut items = Vec::new();
+    let paths = vec![file];
+    let request = Request::Menu(paths.clone());
+    let result = client.call(&request, |answer| {
+        if let Response::Item(item) = answer {
+            items.push(item);
+        }
+    });
+    assert_eq!(result, Ok(()));
+    let item = items
+        .iter()
+        .find(|item| item.text == "Create shortcut")
+        .unwrap_or_else(|| panic!("{items:?}"));
+    let made = || std::fs::read_dir(&root).unwrap().count() == 2;
+    let mut run = |text: &str| {
+        let (paths, id, text) = (paths.clone(), item.id.unwrap(), text.to_owned());
+        let request = Request::Invoke { paths, id, text };
+        client.call(&request, |_| {}).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+    };
+    // The number belongs to another text now, so nothing may happen.
+    run("Something else");
+    assert!(!made());
+    run("Create shortcut");
+    assert!(made());
+}

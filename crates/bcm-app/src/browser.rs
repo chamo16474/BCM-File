@@ -126,6 +126,8 @@ pub struct Browser {
     next_id: u64,
     pub drives: Vec<Drive>,
     pub accounts: Vec<CloudAccount>,
+    /// Linux systems on this computer.
+    pub linux: Vec<CloudAccount>,
     expanded: HashSet<PathBuf>,
     children: HashMap<PathBuf, Vec<String>>,
     pub mica: bool,
@@ -289,6 +291,7 @@ impl Browser {
             next_id: 0,
             drives: Vec::new(),
             accounts: Vec::new(),
+            linux: Vec::new(),
             expanded: HashSet::new(),
             children: HashMap::new(),
             mica: false,
@@ -811,11 +814,12 @@ impl Browser {
                         places::drives(),
                         places::onedrive_accounts(),
                         places::known_folders(),
+                        places::linux_systems(),
                     )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                (this.drives, this.accounts, this.known) = found;
+                (this.drives, this.accounts, this.known, this.linux) = found;
                 cx.notify();
             });
         })
@@ -839,6 +843,10 @@ impl Browser {
                 label => format!("{label} ({letter})"),
             };
             self.add_tree_row(drive.root.clone(), label, 0, &mut rows);
+        }
+        for system in &self.linux {
+            let label = format!("{} (Linux)", system.name);
+            self.add_tree_row(system.folder.clone(), label, 0, &mut rows);
         }
         rows
     }
