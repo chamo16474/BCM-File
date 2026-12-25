@@ -64,15 +64,19 @@ Every folder is opened in its own tab, beside those of the last time.
   --select <path>     Open the folder of a file, and select the file
   --search <text>     Search everywhere, for example \"ext:pdf modified:week\"
   --settings <file>   Use another settings file, for example on a USB drive
+  --back-to-explorer  Open folders and Win+E with File Explorer again, and end
   --about             Show the version, author and copyright
   --version           Show the version
   --help              Show this text";
+
+const PORTABLE: &str = "BCM Files data";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Arguments {
     about: bool,
     version: bool,
     help: bool,
+    back_to_explorer: bool,
     settings: Option<PathBuf>,
     start: Start,
 }
@@ -97,6 +101,8 @@ impl Arguments {
                 arguments.version = true;
             } else if value == "--help" || value == "-h" || value == "/?" {
                 arguments.help = true;
+            } else if value == "--back-to-explorer" {
+                arguments.back_to_explorer = true;
             } else if value == "--settings" {
                 arguments.settings = Some(full_path(values.next()?)?);
             } else if value == "--select" {
@@ -130,6 +136,16 @@ fn main() -> ExitCode {
         println!("{text}");
         return ExitCode::SUCCESS;
     }
+    if arguments.back_to_explorer {
+        return match defaults::back_to_explorer() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                attach_console();
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // Set BCM_LOG=debug to see more.
     let filter = tracing_subscriber::EnvFilter::try_from_env("BCM_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
@@ -143,7 +159,7 @@ fn main() -> ExitCode {
             let journals = path.with_file_name("Journal");
             Some((path, journals))
         }
-        None => default_paths(),
+        None => portable_paths().or_else(default_paths),
     };
     let Some((path, journals)) = paths else {
         eprintln!("APPDATA or LOCALAPPDATA is not set. Use --settings <file>.");
@@ -205,6 +221,13 @@ fn init_components(cx: &mut App) {
         theme.light_theme = light;
         theme.dark_theme = dark;
     });
+}
+
+/// The portable version has this folder beside the program, and keeps everything in it.
+fn portable_paths() -> Option<(PathBuf, PathBuf)> {
+    let data = std::env::current_exe().ok()?.with_file_name(PORTABLE);
+    data.is_dir()
+        .then(|| (data.join("settings.toml"), data.join("Journal")))
 }
 
 /// The settings file, and the folder for journals. Settings may follow the user to other

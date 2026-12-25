@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
 mod fingerprint;
+mod package;
 mod signature;
 
 use std::process::ExitCode;
@@ -8,6 +9,7 @@ use std::process::ExitCode;
 const USAGE: &str = "Usage: cargo xtask <command>
 
   fingerprint                   Print the ownership fingerprint for a secret phrase
+  package                       Build the portable ZIP and the setup program
   verify-signature [--release]  Check the author signature; --release also checks
                                 the built executables and the real fingerprint";
 
@@ -16,6 +18,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         ["fingerprint"] => fingerprint::run(),
+        ["package"] => package::run(),
         ["verify-signature"] => signature::run(false),
         ["verify-signature", "--release"] => signature::run(true),
         _ => Err(USAGE.to_owned()),

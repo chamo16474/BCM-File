@@ -1,0 +1,254 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Makes the files that users download: a portable ZIP, and a setup program, which is
+//! `bcm-setup.exe` with the same files as a ZIP at its end.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, File};
+use std::io::{Cursor, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+const PROGRAMS: [&str; 4] = ["bcm-files", "bcm-shell-host", "bcm-admin", "bcm-setup"];
+const CRATES: [&str; 4] = ["bcm-app", "bcm-shell-host", "bcm-admin", "bcm-setup"];
+const LICENSES: &str = "Third-party licenses.txt";
+const DATA: &str = "BCM Files data/About this folder.txt";
+const ABOUT_DATA: &str = "This folder makes BCM Files portable: its settings, index and journals stay \
+in here. Without this folder, they are kept in the profile of the Windows user.\r\n";
+
+fn text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+fn cargo(root: &Path, arguments: &[&str]) -> Result<Vec<u8>, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut command = Command::new(cargo);
+    command.current_dir(root).args(arguments);
+    let output = command
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .map_err(text)?;
+    match output.status.success() {
+        true => Ok(output.stdout),
+        false => Err(format!("cargo {} failed", arguments.join(" "))),
+    }
+}
+
+pub fn run() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("xtask has no parent folder")?;
+    let mut build = vec!["build", "--release", "--locked"];
+    build.extend(CRATES.iter().flat_map(|name| ["-p", name]));
+    cargo(root, &build)?;
+    let licenses = licenses(root)?;
+
+    let programs = root.join("target/release");
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for name in PROGRAMS {
+        let name = format!("{name}.exe");
+        let content = fs::read(programs.join(&name)).map_err(|e| format!("{name}: {e}"))?;
+        files.push((name, content));
+    }
+    let license = fs::read(root.join("LICENSE")).map_err(text)?;
+    files.push(("License.txt".to_owned(), license));
+    files.push((LICENSES.to_owned(), licenses.into_bytes()));
+
+    let folder = root.join("target/package");
+    fs::create_dir_all(&folder).map_err(text)?;
+    let version = env!("CARGO_PKG_VERSION");
+    let mut portable = files.clone();
+    // Setup is only for the installed version.
+    portable.retain(|(name, _)| name != "bcm-setup.exe");
+    portable.push((DATA.to_owned(), ABOUT_DATA.into()));
+    let portable = package(&portable)?;
+    let zip = package(&files)?;
+    let setup = [files.swap_remove(3).1, zip].concat();
+    let made = [
+        (format!("BCM-Files-{version}-portable.zip"), portable),
+        (format!("BCM-Files-{version}-setup.exe"), setup),
+    ];
+    let mut sums = String::new();
+    for (name, content) in made {
+        fs::write(folder.join(&name), &content).map_err(text)?;
+        let sum = Sha256::digest(&content);
+        let sum: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
+        println!("{name}: {:.1} MB", content.len() as f64 / 1e6);
+        sums += &format!("{sum}  {name}\n");
+    }
+    fs::write(folder.join("SHA256SUMS.txt"), sums).map_err(text)?;
+    println!("Written to {}", folder.display());
+    Ok(())
+}
+
+/// Files in the same order and without a date, so that the same input gives the same package.
+fn package(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in files {
+        let options = SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
+        writer.start_file(name.as_str(), options).map_err(text)?;
+        writer.write_all(content).map_err(text)?;
+    }
+    let mut done = writer.finish().map_err(text)?;
+    done.rewind().map_err(text)?;
+    Ok(done.into_inner())
+}
+
+/// The names of our crates, and what they use. Not what only builds or tests them.
+fn shipped<'a>(metadata: &'a Value) -> BTreeSet<&'a str> {
+    let list = |value: &'a Value| value.as_array().map(Vec::as_slice).unwrap_or_default();
+    let nodes: HashMap<&str, &Value> = list(&metadata["resolve"]["nodes"])
+        .iter()
+        .filter_map(|node| Some((node["id"].as_str()?, node)))
+        .collect();
+    let ours = list(&metadata["packages"])
+        .iter()
+        .filter(|package| CRATES.iter().any(|name| package["name"] == *name));
+    let mut open: Vec<&str> = ours.filter_map(|package| package["id"].as_str()).collect();
+    let mut found = BTreeSet::new();
+    while let Some(id) = open.pop() {
+        if !found.insert(id) {
+            continue;
+        }
+        let Some(node) = nodes.get(id) else { continue };
+        for dependency in list(&node["deps"]) {
+            let normal = list(&dependency["dep_kinds"])
+                .iter()
+                .any(|kind| kind["kind"].is_null());
+            if normal {
+                open.extend(dependency["pkg"].as_str());
+            }
+        }
+    }
+    found
+}
+
+fn is_license(name: &str) -> bool {
+    let name = name.to_lowercase();
+    [
+        "license",
+        "licence",
+        "copying",
+        "notice",
+        "unlicense",
+        "copyright",
+    ]
+    .iter()
+    .any(|start| name.starts_with(start))
+}
+
+fn license_files(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut files: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
+    files.retain(|path| {
+        path.file_name()
+            .is_some_and(|n| is_license(&n.to_string_lossy()))
+    });
+    // Some have a folder with one file per license.
+    let folders: Vec<PathBuf> = files.iter().filter(|path| path.is_dir()).cloned().collect();
+    for folder in folders {
+        let inside = fs::read_dir(folder).into_iter().flatten().flatten();
+        files.extend(inside.map(|entry| entry.path()));
+    }
+    files.retain(|path| path.is_file());
+    files.sort();
+    files
+}
+
+/// Every license text once, with the crates that use it.
+fn licenses(root: &Path) -> Result<String, String> {
+    let arguments = [
+        "metadata",
+        "--format-version=1",
+        "--locked",
+        "--filter-platform=x86_64-pc-windows-msvc",
+    ];
+    let metadata: Value = serde_json::from_slice(&cargo(root, &arguments)?).map_err(text)?;
+    let shipped = shipped(&metadata);
+    let mut texts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut without = Vec::new();
+    let packages = metadata["packages"].as_array().ok_or("no packages")?;
+    let mut count = 0;
+    for package in packages {
+        let word = |key: &str| package[key].as_str().unwrap_or_default();
+        if !shipped.contains(word("id")) || package["source"].is_null() {
+            continue;
+        }
+        count += 1;
+        let title = format!("{} {} ({})", word("name"), word("version"), word("license"));
+        let folder = Path::new(word("manifest_path")).parent();
+        let files = folder.map(license_files).unwrap_or_default();
+        if files.is_empty() {
+            let authors = package["authors"].as_array().into_iter().flatten();
+            let authors: Vec<&str> = authors.filter_map(Value::as_str).collect();
+            without.push(format!(
+                "{title}\n  {}\n  {}",
+                authors.join(", "),
+                word("repository")
+            ));
+        }
+        for file in files {
+            let bytes = fs::read(&file).map_err(text)?;
+            let content = String::from_utf8_lossy(&bytes).replace('\r', "");
+            let users = texts.entry(content.trim().to_owned()).or_default();
+            if !users.contains(&title) {
+                users.push(title.clone());
+            }
+        }
+    }
+    if count < 100 {
+        return Err(format!(
+            "only {count} crates were found, so something is wrong"
+        ));
+    }
+    let mut out = format!(
+        "BCM Files uses {count} open source crates. They belong to their authors.\n\
+         These are their licenses. Thank you!\n"
+    );
+    for (content, users) in texts {
+        out += &format!("\n{}\n{}\n\n{content}\n", "=".repeat(80), users.join("\n"));
+    }
+    if !without.is_empty() {
+        out += &format!(
+            "\n{}\nThese have no file with their license. The texts of MIT, Apache-2.0 and BSD are above.\n\n{}\n",
+            "=".repeat(80),
+            without.join("\n")
+        );
+    }
+    println!(
+        "Licenses of {count} crates, {} without a text",
+        without.len()
+    );
+    let mut copy = File::create(root.join("target/third-party-licenses.txt")).map_err(text)?;
+    copy.write_all(out.as_bytes()).map_err(text)?;
+    Ok(out.replace('\n', "\r\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_shipped_crates_are_listed() {
+        let metadata = serde_json::json!({
+            "packages": [
+                {"id": "app", "name": "bcm-app"}, {"id": "used", "name": "used"},
+                {"id": "test", "name": "test"}, {"id": "other", "name": "other"},
+            ],
+            "resolve": {"nodes": [
+                {"id": "app", "deps": [
+                    {"pkg": "used", "dep_kinds": [{"kind": null}]},
+                    {"pkg": "test", "dep_kinds": [{"kind": "dev"}]},
+                ]},
+                {"id": "used", "deps": [{"pkg": "app", "dep_kinds": [{"kind": "build"}]}]},
+            ]},
+        });
+        assert_eq!(shipped(&metadata), BTreeSet::from(["app", "used"]));
+        assert!(is_license("LICENSE-MIT") && is_license("copying") && !is_license("lib.rs"));
+    }
+}

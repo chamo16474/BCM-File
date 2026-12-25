@@ -9,4 +9,5 @@ The RAR files in `crates/bcm-shell-host/tests/data` come from the tests of
 [libarchive](https://github.com/libarchive/libarchive), copyright (c) 2003-2018 Tim Kientzle and
 others, under the BSD 2-Clause license. They are used only by tests and are not shipped.
 
-The full license texts must be generated and shipped with the first installer (Phase 3).
+`cargo xtask package` collects the license texts of all shipped crates into
+`Third-party licenses.txt`, which is part of the portable version and the setup program.

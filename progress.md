@@ -7,6 +7,13 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+### 06:46 Portable version and setup program
+
+- `cargo xtask package` makes `BCM-Files-0.1.0-portable.zip` (16 MB) and `BCM-Files-0.1.0-setup.exe` (17 MB) in `target/package`, with checksums and the license texts of all 575 crates.
+- Portable: everything stays in the folder "BCM Files data" beside the program. Tried here.
+- Setup: installs for one user, without administrator rights. An update works even while the program runs, and a failed one keeps the old version. Removing takes away only its own files, and gives folders and Win+E back to File Explorer first. It changes the registry and the start menu, so I tested it only in CI, never on this computer.
+- Neither is signed yet, so Windows SmartScreen will warn. Signing needs a certificate that you have to buy.
+- 235 tests pass here.
 ### 06:31 Sinhala, Tamil, and search speed
 
 - Settings > Language: English, Sinhala or Tamil. It changes at once. Commands, menus, settings, columns, buttons and everyday messages are translated. English command names still work in the command palette.

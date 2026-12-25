@@ -102,6 +102,11 @@ fn user_classes() -> Result<Key, String> {
     key.map_err(|error| error.message())
 }
 
+/// For the program that removes this one. Changes nothing if nothing was changed before.
+pub fn back_to_explorer() -> Result<(), String> {
+    unset(&user_classes()?)
+}
+
 impl Browser {
     /// Asks first, in both directions.
     pub fn ask_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {

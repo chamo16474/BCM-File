@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "bcm-admin"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bcm-core",
  "bcm-ops",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "bcm-app"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bcm-archive",
  "bcm-core",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "bcm-archive"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bcm-ops",
  "flate2",
@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "bcm-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "tempfile",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "bcm-fs"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "tempfile",
  "thiserror 2.0.24",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "bcm-ops"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bcm-core",
  "bcm-fs",
@@ -637,7 +637,7 @@ dependencies = [
 
 [[package]]
 name = "bcm-prototypes"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bcm-core",
  "gpui",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "bcm-search"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bcm-core",
  "bcm-fs",
@@ -662,8 +662,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bcm-setup"
+version = "0.1.0"
+dependencies = [
+ "bcm-core",
+ "tempfile",
+ "windows 0.62.2",
+ "windows-registry",
+ "winresource",
+ "zip",
+]
+
+[[package]]
 name = "bcm-shell-host"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bcm-archive",
  "bcm-core",
@@ -676,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "bcm-vault"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "age",
  "bcm-core",
@@ -8180,12 +8192,14 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bcm-core",
  "rpassword",
+ "serde_json",
  "sha2",
  "winresource",
+ "zip",
 ]
 
 [[package]]
