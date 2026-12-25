@@ -524,6 +524,8 @@ fn ftp_does_everything() {
         assert!(client.make_folder("/x\r\nDELE /a b").is_err());
         assert!(matches!(connect(&address, "wrong"), Err(Error::Login)));
         // Without encryption, nothing is sent to a server that should have it.
+        let outdated = connect("ftps://me@127.0.0.1:990", "right").err().unwrap();
+        assert!(outdated.to_string().contains("outdated"), "{outdated}");
         let secure = format!("ftps://me@127.0.0.1:{port}");
         let refused = connect(&secure, "right").err().unwrap().to_string();
         assert!(refused.contains("does not offer encryption"), "{refused}");
@@ -579,8 +581,8 @@ fn real_ftp_with_encryption() {
 
 #[test]
 #[ignore = "needs servers"]
-fn real_ftp_with_encryption_from_the_start() {
-    real("ftps://me@localhost:990", "/a b", true);
+fn real_ftp_without_encryption() {
+    real("ftp://me@localhost:2122", "/a b", true);
 }
 
 #[test]

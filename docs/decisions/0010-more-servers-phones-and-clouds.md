@@ -13,7 +13,9 @@ simple protocols. As in decision 0008, whatever is secret or signed should stay 
 - **HTTPS** goes through WinHTTP, a part of Windows. It checks certificates and knows the proxy.
   It never follows to another address and never logs in with the account of Windows.
 - **FTPS** uses `schannel` (MIT, the TLS of Windows). A server without encryption gets no password.
-  It starts with "AUTH TLS". On port 990 everything is encrypted from the first byte, as older servers do it.
+  It starts with "AUTH TLS". The outdated kind on port 990 is refused: a server in
+  the tests said that a list was sent although it was not. A full folder would then look empty, and a
+  file in it could be replaced.
 - **S3** is signed with `hmac` and `sha2`, tested with the example that Amazon has published.
 - A certificate that Windows does not trust is always refused. There is no "connect anyway".
 - Some WebDAV servers answer that a new folder was made although it was there before. So the app always

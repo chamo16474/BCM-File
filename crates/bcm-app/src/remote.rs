@@ -45,10 +45,7 @@ const KINDS: [(Scheme, &str, &str, &[&str]); 6] = [
         Scheme::Ftps,
         "FTPS",
         "me@ftp.example.com",
-        &[
-            "FTP with encryption. The port 990 is for the older kind of it.",
-            PASSWORD,
-        ],
+        &["FTP with encryption (AUTH TLS).", PASSWORD],
     ),
     (
         Scheme::Ftp,
