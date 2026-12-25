@@ -173,7 +173,11 @@ fn a_change_right_after_the_start_is_noticed() {
     let busy = AtomicBool::new(true);
     std::thread::scope(|scope| {
         for _ in 0..48 {
-            scope.spawn(|| while busy.load(Relaxed) {});
+            scope.spawn(|| {
+                while busy.load(Relaxed) {
+                    std::hint::spin_loop();
+                }
+            });
         }
         let result = scope.spawn(watch).join();
         busy.store(false, Relaxed);
