@@ -14,6 +14,7 @@ use crate::storage::{Give, Item, Kind, Storage, Take, changed, split};
 use crate::{Error, Result, time};
 
 const PATIENCE: Duration = Duration::from_secs(30);
+const ENCRYPTED_PORT: u16 = 990;
 const LONGEST_LINE: usize = 8 * 1024;
 const LARGEST_LIST: usize = 64 << 20;
 const PART: usize = 128 * 1024;
@@ -68,6 +69,19 @@ struct Security {
 }
 
 impl Security {
+    fn new(host: &str) -> Result<Self> {
+        // Version 1.2, because the others make trouble with two connections at once: many
+        // servers want both to belong to the same session.
+        let login = SchannelCred::builder()
+            .enabled_protocols(&[Protocol::Tls12])
+            .acquire(Direction::Outbound)
+            .map_err(|error| Error::Local(error.to_string()))?;
+        Ok(Self {
+            host: host.to_owned(),
+            login,
+        })
+    }
+
     fn wrap(&self, stream: TcpStream) -> Result<Wire> {
         let secure = tls_stream::Builder::new()
             .domain(&self.host)
@@ -146,9 +160,16 @@ impl Ftp {
         secure: bool,
     ) -> Result<Self> {
         let stream = connect(host, port)?;
+        // This port is for the older way, where everything is encrypted from the first byte.
+        let at_once = secure && port == ENCRYPTED_PORT;
+        let security = secure.then(|| Security::new(host)).transpose()?;
+        let wire = match &security {
+            Some(security) if at_once => security.wrap(stream)?,
+            _ => Wire::Plain(stream),
+        };
         let mut client = Self {
-            control: BufReader::new(Wire::Plain(stream)),
-            security: None,
+            control: BufReader::new(wire),
+            security,
             host: host.to_owned(),
             has_mlst: false,
             has_mfmt: false,
@@ -158,31 +179,22 @@ impl Ftp {
         if hello.code != 220 {
             return Err(refused(hello));
         }
-        if secure {
+        if secure && !at_once {
             let reply = client.ask("AUTH TLS")?;
             if reply.code != 234 {
                 let text = "it does not offer encryption, so the password was not sent";
                 return Err(Error::Refused(text.to_owned()));
             }
-            // Version 1.2, because the others make trouble with two connections at once: many
-            // servers want both to belong to the same session.
-            let login = SchannelCred::builder()
-                .enabled_protocols(&[Protocol::Tls12])
-                .acquire(Direction::Outbound)
-                .map_err(|error| Error::Local(error.to_string()))?;
-            let security = Security {
-                host: host.to_owned(),
-                login,
-            };
             // Anything that came before the encryption could be from somebody else.
             if !client.control.buffer().is_empty() {
                 return Err(Error::NotUnderstood);
             }
-            let Wire::Plain(stream) = client.control.into_inner() else {
+            let (Wire::Plain(stream), Some(security)) =
+                (client.control.into_inner(), &client.security)
+            else {
                 return Err(Error::NotUnderstood);
             };
             client.control = BufReader::new(security.wrap(stream)?);
-            client.security = Some(security);
         }
         client.log_in(user, password)?;
         Ok(client)

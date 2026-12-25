@@ -13,8 +13,11 @@ simple protocols. As in decision 0008, whatever is secret or signed should stay 
 - **HTTPS** goes through WinHTTP, a part of Windows. It checks certificates and knows the proxy.
   It never follows to another address and never logs in with the account of Windows.
 - **FTPS** uses `schannel` (MIT, the TLS of Windows). A server without encryption gets no password.
+  It starts with "AUTH TLS". On port 990 everything is encrypted from the first byte, as older servers do it.
 - **S3** is signed with `hmac` and `sha2`, tested with the example that Amazon has published.
 - A certificate that Windows does not trust is always refused. There is no "connect anyway".
+- Some WebDAV servers answer that a new folder was made although it was there before. So the app always
+  looks first. The servers of `rclone` in the tests showed this.
 - FTP and WebDAV without encryption are possible, but the dialog warns in red.
 - **Passwords** are kept in memory. If the user ticks "save", they go to the Credential Manager of
   Windows, and only after they have worked.

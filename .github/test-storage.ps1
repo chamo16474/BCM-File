@@ -21,10 +21,28 @@ $secret = "Aa1$([guid]::NewGuid().ToString('N'))"
 foreach ($place in 'ftp', 'dav', 's3\bucket') { New-Item -ItemType Directory "$folder\$place" | Out-Null }
 $login = @('--user', 'me', '--pass', $secret, '--cert', $pem, '--key', $key, '--vfs-cache-mode', 'writes')
 $servers = @(
-    (Start-Process $rclone (@('serve', 'ftp', "$folder\ftp", '--addr', 'localhost:2121') + $login) -PassThru -NoNewWindow),
+    (Start-Process $rclone (@('serve', 'ftp', "$folder\ftp", '--addr', 'localhost:990') + $login) -PassThru -NoNewWindow),
     (Start-Process $rclone (@('serve', 'webdav', "$folder\dav", '--addr', 'localhost:8443') + $login) -PassThru -NoNewWindow),
-    (Start-Process $rclone @('serve', 's3', "$folder\s3", '--addr', 'localhost:9000', '--auth-key', "me,$secret", '--vfs-cache-mode', 'writes') -PassThru -NoNewWindow)
+    (Start-Process $rclone @('serve', 's3', "$folder\s3", '--addr', 'localhost:9000', '--auth-key', "tester,$secret", '--vfs-cache-mode', 'writes') -PassThru -NoNewWindow)
 )
+# The FTP server of rclone knows only encryption from the first byte. This one begins without.
+python -m pip install --quiet pyftpdlib==2.0.1 pyopenssl==24.3.0
+if ($LASTEXITCODE) { throw 'pyftpdlib could not be installed' }
+New-Item -ItemType Directory "$folder\ftp2" | Out-Null
+@'
+import sys
+from pyftpdlib.authorizers import DummyAuthorizer
+from pyftpdlib.handlers import TLS_FTPHandler
+from pyftpdlib.servers import ThreadedFTPServer
+folder, secret, cert, key = sys.argv[1:]
+users = DummyAuthorizer()
+users.add_user("me", secret, folder, perm="elradfmwMT")
+TLS_FTPHandler.authorizer = users
+TLS_FTPHandler.certfile, TLS_FTPHandler.keyfile = cert, key
+TLS_FTPHandler.tls_control_required = TLS_FTPHandler.tls_data_required = True
+ThreadedFTPServer(("localhost", 2121), TLS_FTPHandler).serve_forever()
+'@ | Set-Content "$folder\server.py" -Encoding utf8
+$servers += Start-Process python @("$folder\server.py", "$folder\ftp2", $secret, $pem, $key) -PassThru -NoNewWindow
 Start-Sleep 5
 $env:BCM_TEST_SECRET = $secret
 bash .github/test.sh -p bcm-remote --test others -- --ignored --nocapture --test-threads=1

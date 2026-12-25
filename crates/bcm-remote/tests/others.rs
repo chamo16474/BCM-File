@@ -304,7 +304,8 @@ fn dav(stream: TcpStream, files: Files) {
                     .insert(path, Some(request.body.clone()));
                 plain(201)
             }
-            "MKCOL" if here.is_some() => plain(405),
+            // Wrong, but some servers do it. The app must have looked before.
+            "MKCOL" if here.is_some() => plain(201),
             "MKCOL" => {
                 files.lock().unwrap().insert(path, None);
                 plain(201)
@@ -578,6 +579,12 @@ fn real_ftp_with_encryption() {
 
 #[test]
 #[ignore = "needs servers"]
+fn real_ftp_with_encryption_from_the_start() {
+    real("ftps://me@localhost:990", "/a b", true);
+}
+
+#[test]
+#[ignore = "needs servers"]
 fn real_webdav_with_encryption() {
     real("https://me@localhost:8443", "/a b", true);
 }
@@ -585,7 +592,7 @@ fn real_webdav_with_encryption() {
 #[test]
 #[ignore = "needs servers"]
 fn real_s3() {
-    real("s3://me@localhost:9000", "/bucket/a b", false);
+    real("s3://tester@localhost:9000", "/bucket/a b", false);
 }
 
 #[test]

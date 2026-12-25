@@ -137,6 +137,16 @@ fn as_folder(path: &str) -> String {
     format!("{}/", path.trim_end_matches('/'))
 }
 
+impl Dav {
+    fn must_be_free(&mut self, path: &str) -> Result<()> {
+        match self.details(path) {
+            Ok(_) => Err(Error::Refused("this name is there already".to_owned())),
+            Err(Error::NotFound) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 impl Storage for Dav {
     /// Every request stands for itself.
     fn is_broken(&self) -> bool {
@@ -174,12 +184,9 @@ impl Storage for Dav {
     }
 
     fn make_folder(&mut self, path: &str) -> Result<()> {
-        match self.act("MKCOL", &as_folder(path), &[], Body::Empty) {
-            Err(Error::Refused(_)) if self.details(path).is_ok() => {
-                Err(Error::Refused("this name is there already".to_owned()))
-            }
-            result => result,
-        }
+        // Some servers answer that all went well if the folder was there before.
+        self.must_be_free(path)?;
+        self.act("MKCOL", &as_folder(path), &[], Body::Empty)
     }
 
     fn remove_folder(&mut self, path: &str) -> Result<()> {
@@ -196,6 +203,7 @@ impl Storage for Dav {
     }
 
     fn rename(&mut self, from: &str, to: &str) -> Result<()> {
+        self.must_be_free(to)?;
         let folder = self.details(from)?.kind == Kind::Folder;
         let form = |path: &str| match folder {
             true => as_folder(path),
