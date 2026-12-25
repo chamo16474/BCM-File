@@ -34,6 +34,15 @@ fn the_windows_menu_is_read_without_the_commands_we_have() {
             );
         }
     }
+    // The empty space of a folder has its own menu, with new files of all types.
+    let mut verbs = Vec::new();
+    let result = client.call(&Request::FolderMenu(folder.clone()), |answer| {
+        if let Response::Item(item) = answer {
+            verbs.push(item.verb);
+        }
+    });
+    assert_eq!(result, Ok(()));
+    assert!(verbs.iter().any(|verb| verb == "new"), "{verbs:?}");
     let missing = Request::Menu(vec![folder.join("missing")]);
     let result = client.call(&missing, |_| {});
     assert!(matches!(result, Err(HostError::Shell(_))));
@@ -131,7 +140,12 @@ fn a_command_of_the_windows_menu_runs() {
     let made = || std::fs::read_dir(&root).unwrap().count() == 2;
     let mut run = |text: &str| {
         let (paths, id, text) = (paths.clone(), item.id.unwrap(), text.to_owned());
-        let request = Request::Invoke { paths, id, text };
+        let request = Request::Invoke {
+            inside: false,
+            paths,
+            id,
+            text,
+        };
         client.call(&request, |_| {}).unwrap();
         std::thread::sleep(Duration::from_secs(3));
     };

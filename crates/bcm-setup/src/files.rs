@@ -43,7 +43,16 @@ struct Steps {
 
 impl Steps {
     fn rename(&mut self, from: &Path, to: &Path) -> Result<(), String> {
-        fs::rename(from, to).map_err(|error| format!("{}: {error}", to.display()))?;
+        // A virus scanner often holds a new program for a moment.
+        const IN_USE: i32 = 32;
+        let mut tries = 0;
+        while let Err(error) = fs::rename(from, to) {
+            tries += 1;
+            if error.raw_os_error() != Some(IN_USE) || tries > 50 {
+                return Err(format!("{}: {error}", to.display()));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         self.moved.push((from.to_owned(), to.to_owned()));
         Ok(())
     }

@@ -79,6 +79,7 @@ commands! {
     OpenInNewTab, "item.open-tab", "Open in new tab", ["ctrl-enter"];
     ShowInFolder, "item.show", "Show in its folder", [];
     OpenWith, "item.open-with", "Open with...", [];
+    Share, "item.share", "Share...", [];
     Properties, "item.properties", "Properties", ["alt-enter"];
     ContextMenu, "menu.show", "Show the right-click menu", ["shift-f10", "menu"];
     CopyPath, "edit.copy-path", "Copy as path", ["ctrl-shift-c"];
@@ -99,6 +100,8 @@ commands! {
     ExtractHere, "archive.extract", "Extract here", ["ctrl-shift-x"];
     ExtractToOtherPane, "archive.extract-to-pane", "Extract to the other pane", [];
     Compress, "archive.create", "Compress to an archive...", [];
+    CompressZip, "archive.zip", "Compress to ZIP", [];
+    CompressSevenZip, "archive.7z", "Compress to 7z", [];
     TestArchive, "archive.test", "Test this archive for damage", [];
     Checksums, "tools.checksums", "Checksums...", [];
     SplitFile, "tools.split", "Split this file into parts...", [];
@@ -165,6 +168,7 @@ impl Command {
             Self::OpenInNewTab => "New tab",
             Self::OpenWith => "Open with",
             Self::ToggleFavorite => "Favorite",
+            Self::Share => "Share",
             Self::QuickPreview => "Look",
             Self::KeepOnDevice => "Keep",
             Self::FreeUpSpace => "Free up",

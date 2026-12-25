@@ -11,8 +11,8 @@ only when they work and were tested.
 or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 **Only you can do or decide these**
-1. Run `cargo xtask fingerprint`, and put the result into `provenance.rs`. A release is refused before that.
-2. Free some space on C:, which is 99 % full. `target/debug` (about 6 GB) can be deleted; VS Code builds it again.
+1. Run `target\release\xtask.exe fingerprint` (or `cargo xtask fingerprint`), and put the result into `provenance.rs`. A release is refused before that.
+2. Done: space on C:.
 3. Read the decisions that I made while you slept: 0008 (SFTP through the SSH program of Windows instead
    of `russh`) and 0009 (`wasmi` instead of `wasmtime`).
 4. A certificate for signing programs, which costs money every year. Without it Windows warns at the setup,
@@ -27,6 +27,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - Move files to a USB drive. Unplug one during a copy that does not matter.
 - Something that needs an administrator, such as a new folder in `C:\Program Files`.
 - `sftp://` to a server of yours, with its password question.
+- "Share" and a program from "Open with" in the right-click menu, and entries of apps such as WinRAR or PowerToys.
 
 **Not finished, and why**
 - *High-DPI, drag and drop, OneDrive, Mica:* built, but not ticked until the tests above.
@@ -41,6 +42,13 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-25
 
+### 10:05 First feedback of the owner: thumbnails, details and right-click menu
+- **Thumbnails:** one helper process made all of them, one after another and from the bottom up. Now four do it from top to bottom. Large photos go to Windows first, which reads only what it needs and remembers the result: 38 ms for a photo of 12 megapixels without its memory. The helpers end after a minute without work. Shortcuts, programs and documents now have their Windows icons.
+- **Preview pane:** below the picture stands everything that is known, also what Windows knows (camera, length, author, version...). Folders are counted and added up. A click on a line copies it.
+- **Right-click menu:** a row of buttons at the top, submenus at the side, "Open with" with the programs, Share, quick ZIP and 7z, "New" with all document types, "View" and "Sort by", and the commands of other programs with their pictures. The menu is read once after the start, because the first time takes Windows 1 to 3 seconds.
+- **Errors found on the way:** "Ubuntu (Linux)" in the sidebar pointed to a wrong path and could not open. Asking an extension for a number that does not exist crashed the helper. The setup gave up when a virus scanner held a file for a moment; it now tries for five seconds.
+- **Tested:** 269 tests passed. Not tested: the Share dialog, starting a program from "Open with", and apps from the Store, such as Clipchamp. They need a person, or an account that has them.
+- New dependency: `windows-collections` 0.3.2 (MIT or Apache-2.0), a part of the Windows bindings that was already used indirectly.
 ### 08:42 A real SSH login works
 - On the build server: login with a password to the SSH server of Windows, 30 MB there and back, deleting, and a clear message for a wrong user.
 - Found by that test: the message for a server that is not there was empty. Now it always says something useful.

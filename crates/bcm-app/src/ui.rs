@@ -163,7 +163,8 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::Properties => "\u{e90f}",
         Command::CopyPath => "\u{e71b}",
         Command::ExtractHere | Command::ExtractToOtherPane => "\u{e8b5}",
-        Command::Compress => "\u{f012}",
+        Command::Compress | Command::CompressZip | Command::CompressSevenZip => "\u{f012}",
+        Command::Share => "\u{e72d}",
         Command::EditDetails => "\u{e946}",
         Command::ShowHiddenData => "\u{e8d7}",
         Command::EditMarks | Command::ShowMarked => "\u{e8ec}",
@@ -1228,43 +1229,52 @@ impl Browser {
                 }))
         };
         match tab.view.mode {
-            ViewMode::Grid | ViewMode::Gallery => item
-                .flex_col()
-                .justify_center()
-                .gap_1()
-                .w(px(GRID_WIDTH))
-                .h(px(GRID_HEIGHT))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .size(px(PICTURE_SIZE))
-                        .items_center()
-                        .justify_center()
-                        .map(|frame| match self.thumbnail(&tab.path, entry) {
-                            Some(image) => frame.child(
-                                img(ImageSource::Render(image))
-                                    .debug_selector(|| {
-                                        format!("thumbnail-{}", entry.name.to_string_lossy())
-                                    })
-                                    .size_full()
-                                    .object_fit(ObjectFit::ScaleDown)
-                                    .rounded(px(4.)),
-                            ),
-                            None => frame.child(icon(glyph).text_size(px(48.)).text_color(color)),
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .w_full()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .text_sm()
-                        .children(mark.and_then(|mark| mark.color).map(|color| dot(color, cx)))
-                        .child(div().min_w_0().truncate().text_center().child(name)),
-                ),
+            ViewMode::Grid | ViewMode::Gallery => {
+                item.flex_col()
+                    .justify_center()
+                    .gap_1()
+                    .w(px(GRID_WIDTH))
+                    .h(px(GRID_HEIGHT))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .size(px(PICTURE_SIZE))
+                            .items_center()
+                            .justify_center()
+                            .map(|frame| match self.thumbnail(&tab.path, entry) {
+                                Some(image) => frame.child(
+                                    img(ImageSource::Render(image))
+                                        .debug_selector(|| {
+                                            format!("thumbnail-{}", entry.name.to_string_lossy())
+                                        })
+                                        .size_full()
+                                        .object_fit(ObjectFit::ScaleDown)
+                                        .rounded(px(4.)),
+                                ),
+                                None => match self.type_icon(entry) {
+                                    Some(image) => frame.child(
+                                        img(ImageSource::Render(image))
+                                            .size(px(64.))
+                                            .object_fit(ObjectFit::ScaleDown),
+                                    ),
+                                    None => frame
+                                        .child(icon(glyph).text_size(px(48.)).text_color(color)),
+                                },
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .items_center()
+                            .justify_center()
+                            .gap_1()
+                            .text_sm()
+                            .children(mark.and_then(|mark| mark.color).map(|color| dot(color, cx)))
+                            .child(div().min_w_0().truncate().text_center().child(name)),
+                    )
+            }
             ViewMode::List => item
                 .gap_2()
                 .w(px(LIST_WIDTH))
@@ -1370,10 +1380,10 @@ impl Browser {
 
     // ---- Overlays ----
 
-    fn render_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let content = match self.overlay {
             Overlay::None => return None,
-            Overlay::Menu => return self.render_menu(cx),
+            Overlay::Menu => return self.render_menu(window, cx),
             Overlay::Preview => return Some(self.render_quick_preview(cx)),
             Overlay::Palette => self.render_palette(cx),
             Overlay::Search => self.render_search(cx),
@@ -1803,7 +1813,7 @@ impl Render for Browser {
                     .then(|| self.render_toolbar(cx))
                     .flatten(),
             )
-            .children(self.render_overlay(cx))
+            .children(self.render_overlay(window, cx))
     }
 }
 

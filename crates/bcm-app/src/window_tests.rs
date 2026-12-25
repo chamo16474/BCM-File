@@ -21,7 +21,7 @@ use gpui_component::Root;
 use tempfile::TempDir;
 
 use crate::browser::{Browser, Overlay, Start};
-use crate::context::{Line, Windows};
+use crate::context::Does;
 use crate::operations::Reply;
 use crate::pages::Page;
 use crate::picture::Content;
@@ -275,27 +275,35 @@ fn the_menu_opens_at_once_and_adds_the_items_of_windows(cx: &mut TestAppContext)
     );
     window.wait("the menu of Windows", |browser| {
         let menu = browser.context.as_ref().unwrap();
-        match &menu.windows {
-            Windows::Loading => false,
-            Windows::Ready(items) => !items.is_empty(),
-            Windows::Failed(message) => panic!("{message}"),
+        match &menu.host.windows {
+            None => false,
+            Some(Ok(items)) => !items.is_empty(),
+            Some(Err(message)) => panic!("{message}"),
         }
     });
-    let lines = window.read(|browser| browser.context.as_ref().unwrap().lines());
-    assert_eq!(lines[0], Line::Command(Command::Open));
-    assert!(lines.iter().any(|line| matches!(line, Line::Windows(_))));
+    let nodes = window.read(|browser| browser.context.as_ref().unwrap().nodes.clone());
+    assert_eq!(nodes[0].does, Does::Command(Command::Cut));
+    let mut from_windows = nodes
+        .iter()
+        .filter(|node| matches!(node.does, Does::Windows(..)));
+    assert!(from_windows.next().is_some());
+    // A click on a submenu opens it beside the menu.
+    assert!(window.debug_bounds("menu-Compress to ZIP").is_none());
+    let compress = window.debug_bounds("menu-Compress").unwrap();
+    window.simulate_click(compress.center(), Modifiers::none());
+    window.run_until_parked();
+    let zip = window.debug_bounds("menu-Compress to ZIP").unwrap();
+    assert!(zip.left() >= compress.right() - gpui::px(8.));
     window.simulate_keystrokes("escape");
     assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
 
-    // With the keyboard: the ninth line without a separator is "Rename" for a file.
+    // With the keyboard.
     window.simulate_keystrokes("shift-f10");
     assert_eq!(window.read(|browser| browser.overlay), Overlay::Menu);
     let rename = window.read(|browser| {
-        let lines = browser.context.as_ref().unwrap().lines();
-        let choices = lines.iter().filter(|line| **line != Line::Separator);
-        choices
-            .take_while(|line| **line != Line::Command(Command::Rename))
-            .count()
+        let nodes = &browser.context.as_ref().unwrap().nodes;
+        let rename = Does::Command(Command::Rename);
+        nodes.iter().position(|node| node.does == rename).unwrap()
     });
     for _ in 0..=rename {
         window.simulate_keystrokes("down");
@@ -365,7 +373,34 @@ fn previews_and_thumbnails_appear(cx: &mut TestAppContext) {
         matches!(browser.preview.content(), Content::Picture { size: shown, .. } if *shown == size)
     });
     window.run_until_parked();
-    assert!(window.debug_bounds("preview-picture").is_some());
+    // Everything that is known stands below the picture.
+    let picture = window.debug_bounds("preview-picture").unwrap();
+    let place = window.debug_bounds("detail-Location").unwrap();
+    assert!(place.top() >= picture.bottom());
+    let detail = |browser: &Browser, name: &str| {
+        let entry = browser
+            .tab()
+            .entry(browser.tab().selected.unwrap())
+            .unwrap();
+        let mut details = browser.details(entry).into_iter();
+        details
+            .find(|(label, _)| label == name)
+            .map(|(_, value)| value.to_string())
+    };
+    let size = window.read(|browser| detail(browser, "Dimensions"));
+    assert_eq!(size.as_deref(), Some("640 x 480"));
+    let text = window.read(|browser| detail(browser, "Location"));
+    assert_eq!(text, Some(folder.display().to_string()));
+    // A folder is counted and added up.
+    fs::create_dir_all(folder.join("box/inner")).unwrap();
+    fs::write(folder.join("box/one.txt"), "12345").unwrap();
+    fs::write(folder.join("box/inner/two.txt"), "123").unwrap();
+    window.wait("the folder", |browser| position(browser, "box").is_some());
+    window.select("box");
+    window.wait("its size", |browser| detail(browser, "Size").is_some());
+    let inside = window.read(|browser| (detail(browser, "Contains"), detail(browser, "Size")));
+    let expected = ("1 files, 1 folders", "8 B");
+    assert_eq!(inside, (Some(expected.0.into()), Some(expected.1.into())));
     window.select("c.rs");
     window.wait("the text", |browser| match browser.preview.content() {
         Content::Text(lines) => lines[1] == "    one();" && lines.len() == 3,

@@ -5,11 +5,14 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod apps;
 mod ask;
 mod document;
+mod facts;
 mod menu;
 mod network;
 mod recycle;
+mod share;
 mod thumbnail;
 mod unpack;
 
@@ -17,7 +20,7 @@ use std::io::{BufRead, Write};
 use std::sync::mpsc::{TryRecvError, channel};
 
 use bcm_core::provenance;
-use bcm_shell_host::wire::{Request, Response};
+use bcm_shell_host::wire::{MenuItem, Picture, Request, Response};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -106,11 +109,24 @@ fn handle(request: Request) {
                 recycle::restore(some).iter().for_each(send);
             }
         }
-        Request::Menu(paths) => match menu::items(&paths) {
-            Ok(items) => items.into_iter().map(Response::Item).for_each(|r| send(&r)),
-            Err(message) => send(&Response::Failed(message)),
+        Request::Menu(paths) => send_menu(menu::items(false, &paths)),
+        Request::FolderMenu(folder) => send_menu(menu::items(true, &[folder])),
+        Request::Invoke {
+            inside,
+            paths,
+            id,
+            text,
+        } => menu::invoke(inside, paths, id, text),
+        Request::Apps(ending) => send_menu(apps::list(&ending)),
+        Request::OpenIn(app, paths) => apps::open(app, paths),
+        Request::Share(paths) => share::show(paths),
+        Request::Facts(path) => match facts::read(&path) {
+            Ok(facts) => {
+                let facts = facts.into_iter();
+                facts.for_each(|(name, value)| send(&Response::Fact(name, value)));
+            }
+            Err(error) => send(&Response::Failed(error.message())),
         },
-        Request::Invoke { paths, id, text } => menu::invoke(paths, id, text),
         Request::Properties(paths) => menu::properties(paths),
         Request::OpenWith(path) => menu::open_with(path),
         Request::Eject(drive) => menu::eject(drive),
@@ -126,10 +142,9 @@ fn handle(request: Request) {
                 Err(_) => send(&Response::Failed("it is damaged".to_owned())),
             }
         }
-        Request::Thumbnail(path, size) => match thumbnail::read(&path, size) {
-            Ok(picture) => send(&Response::Picture(picture)),
-            Err(error) => send(&Response::Failed(error.message())),
-        },
+        Request::Thumbnail(path, size) => send_picture(thumbnail::read(&path, size)),
+        Request::Icon(path, size) => send_picture(thumbnail::icon(&path, size)),
+        Request::TypeIcon(ending) => send_picture(thumbnail::type_icon(&ending)),
         // It can ask for a password, so this thread must go on. The app waits for the answer,
         // and sends nothing else to this process before it.
         Request::Network(action, drive) => {
@@ -143,6 +158,20 @@ fn handle(request: Request) {
         }
     }
     send(&Response::Done);
+}
+
+fn send_menu(items: Result<Vec<MenuItem>, String>) {
+    match items {
+        Ok(items) => items.into_iter().map(Response::Item).for_each(|r| send(&r)),
+        Err(message) => send(&Response::Failed(message)),
+    }
+}
+
+fn send_picture(picture: windows::core::Result<Picture>) {
+    send(&match picture {
+        Ok(picture) => Response::Picture(picture),
+        Err(error) => Response::Failed(error.message()),
+    });
 }
 
 fn send(response: &Response) {

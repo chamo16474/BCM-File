@@ -8,6 +8,7 @@
 use std::io::{BufRead, BufReader, Cursor, Error, ErrorKind, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use bcm_core::category::Category;
 use bcm_fs::entry::Entry;
@@ -19,6 +20,7 @@ use image::{DynamicImage, Frame, ImageDecoder, ImageReader, Limits, RgbaImage};
 use smallvec::smallvec;
 
 use crate::browser::lock;
+use crate::context::menu_client;
 use crate::history::Shell;
 use crate::media;
 use crate::office::{self, is_office};
@@ -36,6 +38,10 @@ pub enum Way {
     Pages,
     /// Windows, or a program that knows the type.
     Windows,
+    /// Programs and shortcuts have an icon of their own.
+    Icon,
+    /// The icon of all files of this type.
+    TypeIcon,
     Markdown,
     Text,
     /// The text of an office document. Its thumbnail comes from Windows.
@@ -58,7 +64,8 @@ pub fn way(entry: &Entry) -> Way {
         "svg" => Way::Text,
         "csv" | "log" | "txt" => Way::Text,
         office if is_office(office) => Way::Office,
-        "otf" | "ttc" | "ttf" | "lnk" => Way::Windows,
+        "appref-ms" | "exe" | "lnk" | "msi" | "scr" | "url" => Way::Icon,
+        "otf" | "ttc" | "ttf" => Way::Windows,
         other => match Category::of(other) {
             Category::Code => Way::Text,
             Category::Audio => Way::Music,
@@ -86,7 +93,7 @@ pub enum Content {
     Note(String),
 }
 
-fn render_image(width: u32, height: u32, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
+pub fn render_image(width: u32, height: u32, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
     let picture = RgbaImage::from_raw(width, height, bytes)?;
     let frames: smallvec::SmallVec<[Frame; 1]> = smallvec![Frame::new(picture)];
     Some(Arc::new(RenderImage::new(frames)))
@@ -208,21 +215,47 @@ pub fn preview(path: &Path, entry: &Entry, page: u32, largest: u32, shell: &Shel
             Ok((picture, _)) => drawn(picture, None, None),
             Err(_) => Content::Note("There is no preview for this type.".to_owned()),
         },
+        Way::Icon | Way::TypeIcon => match ask(shell, &Request::Icon(path.to_owned(), 256)) {
+            Ok((picture, _)) => drawn(picture, None, None),
+            Err(_) => Content::Note("There is no preview for this type.".to_owned()),
+        },
         Way::Markdown => text(true),
         Way::Text | Way::Unknown => text(false),
     }
 }
 
+/// A white page would not be seen on a white window.
+fn outlined(mut picture: Picture) -> Picture {
+    let (width, height) = (picture.width as usize, picture.height as usize);
+    for (at, point) in picture.bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (at % width, at / width);
+        if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+            *point = [170, 170, 170, 255];
+        }
+    }
+    picture
+}
+
 /// `None` if the file has no picture.
 fn thumbnail(want: &Want, largest: u32, shell: &Shell) -> Option<Arc<RenderImage>> {
     let path = &want.key.path;
+    let from_windows = || ask(shell, &Request::Thumbnail(path.clone(), largest));
     let picture = match want.way {
+        // Windows reads only as much of a large photo as it needs, and remembers the result.
+        Way::Decode if want.windows_first => match from_windows() {
+            Ok((picture, _)) => picture,
+            Err(_) => decode(path, largest).ok()?.0,
+        },
         Way::Decode => decode(path, largest).ok()?.0,
-        Way::Pages => ask(shell, &Request::Page(path.clone(), 0, largest)).ok()?.0,
-        Way::Windows | Way::Office | Way::Music => {
-            ask(shell, &Request::Thumbnail(path.clone(), largest))
-                .ok()?
-                .0
+        Way::Pages => {
+            let page = ask(shell, &Request::Page(path.clone(), 0, largest));
+            outlined(page.ok()?.0)
+        }
+        Way::Windows | Way::Office | Way::Music => from_windows().ok()?.0,
+        Way::Icon => ask(shell, &Request::Icon(path.clone(), largest)).ok()?.0,
+        Way::TypeIcon => {
+            let ending = path.to_string_lossy().trim_start_matches('*').to_owned();
+            ask(shell, &Request::TypeIcon(ending)).ok()?.0
         }
         Way::Markdown | Way::Text | Way::Unknown => return None,
     };
@@ -245,19 +278,41 @@ impl Key {
             size: entry.size,
         }
     }
+
+    /// Stands for all files with this ending. No path begins with a star.
+    pub fn of_type(ending: &str) -> Self {
+        Self {
+            path: format!("*{}", ending.to_lowercase()).into(),
+            modified: 0,
+            size: 0,
+        }
+    }
 }
 
 pub struct Want {
     pub key: Key,
     pub way: Way,
+    /// Saves time for large pictures on local drives.
+    pub windows_first: bool,
+    /// The number of the frame that asked for it.
+    pub frame: u64,
 }
 
 /// A thumbnail that was made, or `None` if the file has no picture.
 pub type Made = (Key, Option<Arc<RenderImage>>);
 
+impl Line {
+    /// From the top of the screen to the bottom.
+    fn next(&mut self) -> Option<Want> {
+        let newest = self.waiting.last()?.frame;
+        let first = self.waiting.partition_point(|want| want.frame < newest);
+        Some(self.waiting.remove(first))
+    }
+}
+
 #[derive(Default)]
 struct Line {
-    /// The newest is made first, because it is what the user looks at now.
+    /// Those of the newest frame are made first, because the user looks at them now.
     waiting: Vec<Want>,
     done: Vec<Made>,
     /// Given up, because too much newer work came.
@@ -268,20 +323,19 @@ struct Line {
 /// Makes thumbnails on its own threads. They end when it is dropped.
 pub struct Studio {
     line: Arc<(Mutex<Line>, Condvar)>,
-    shell: Shell,
     threads: usize,
     started: bool,
 }
 
 /// More than any window shows at once.
 const MOST_WAITING: usize = 400;
+const REST: Duration = Duration::from_secs(60);
 pub const THUMBNAIL_SIZE: u32 = 192;
 
 impl Studio {
-    pub fn new(threads: usize, shell: Shell) -> Self {
+    pub fn new(threads: usize) -> Self {
         Self {
             line: Arc::default(),
-            shell,
             threads,
             started: false,
         }
@@ -290,8 +344,8 @@ impl Studio {
     pub fn order(&mut self, want: Want) {
         if !std::mem::replace(&mut self.started, true) {
             for _ in 0..self.threads {
-                let (line, shell) = (self.line.clone(), self.shell.clone());
-                std::thread::spawn(move || work(&line, &shell));
+                let line = self.line.clone();
+                std::thread::spawn(move || work(&line));
             }
         }
         let mut line = lock(&self.line.0);
@@ -320,23 +374,27 @@ impl Drop for Studio {
     }
 }
 
-fn work(line: &(Mutex<Line>, Condvar), shell: &Shell) {
+fn work(line: &(Mutex<Line>, Condvar)) {
+    // Its own process, so that one slow file holds up only this thread. It starts when it is
+    // needed first.
+    let shell: Shell = Arc::new(Mutex::new(menu_client()));
     loop {
         let want = {
-            let mut line_now = line
-                .1
-                .wait_while(lock(&line.0), |line| {
-                    line.waiting.is_empty() && !line.closed
-                })
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let idle = |line: &mut Line| line.waiting.is_empty() && !line.closed;
+            let waited = line.1.wait_timeout_while(lock(&line.0), REST, idle);
+            let (mut line_now, _) = waited.unwrap_or_else(std::sync::PoisonError::into_inner);
             if line_now.closed {
                 return;
             }
-            line_now.waiting.pop()
+            line_now.next()
         };
-        let Some(want) = want else { continue };
+        let Some(want) = want else {
+            // Gives the memory back until there is work again.
+            lock(&shell).rest();
+            continue;
+        };
         // A decoder that panics must not end this thread.
-        let make = std::panic::AssertUnwindSafe(|| thumbnail(&want, THUMBNAIL_SIZE, shell));
+        let make = std::panic::AssertUnwindSafe(|| thumbnail(&want, THUMBNAIL_SIZE, &shell));
         let picture = std::panic::catch_unwind(make).unwrap_or_default();
         lock(&line.0).done.push((want.key, picture));
     }
@@ -365,9 +423,26 @@ mod tests {
         assert_eq!(way(&entry("a.mp3")), Way::Music);
         assert_eq!(way(&entry("a.DOCX")), Way::Office);
         assert_eq!(way(&entry("a.ttf")), Way::Windows);
+        assert_eq!(way(&entry("Word.lnk")), Way::Icon);
         assert_eq!(way(&entry("README.md")), Way::Markdown);
         assert_eq!(way(&entry("a.rs")), Way::Text);
         assert_eq!(way(&entry("LICENSE")), Way::Unknown);
+    }
+
+    #[test]
+    fn the_newest_frame_is_made_first_from_top_to_bottom() {
+        let mut line = Line::default();
+        for (name, frame) in [("a", 1), ("b", 1), ("c", 2), ("d", 2)] {
+            line.waiting.push(Want {
+                key: Key::of_type(name),
+                way: Way::TypeIcon,
+                windows_first: false,
+                frame,
+            });
+        }
+        let order = std::iter::from_fn(|| line.next()).map(|want| want.key);
+        let order: Vec<Key> = order.collect();
+        assert_eq!(order, ["c", "d", "a", "b"].map(Key::of_type));
     }
 
     #[test]

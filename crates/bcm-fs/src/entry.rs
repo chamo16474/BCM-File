@@ -6,7 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_PINNED,
+    FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_ENCRYPTED,
+    FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_READONLY,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM,
 };
@@ -64,6 +65,21 @@ impl Entry {
                 | FILE_ATTRIBUTE_RECALL_ON_OPEN.0
                 | FILE_ATTRIBUTE_OFFLINE.0,
         )
+    }
+
+    /// Only those that tell the user something.
+    pub fn attribute_names(&self) -> Vec<&'static str> {
+        [
+            (FILE_ATTRIBUTE_READONLY, "Read-only"),
+            (FILE_ATTRIBUTE_HIDDEN, "Hidden"),
+            (FILE_ATTRIBUTE_SYSTEM, "System"),
+            (FILE_ATTRIBUTE_COMPRESSED, "Compressed"),
+            (FILE_ATTRIBUTE_ENCRYPTED, "Encrypted"),
+        ]
+        .into_iter()
+        .filter(|(flag, _)| self.has(flag.0))
+        .map(|(_, name)| name)
+        .collect()
     }
 
     /// Meaningful only inside a cloud sync folder.

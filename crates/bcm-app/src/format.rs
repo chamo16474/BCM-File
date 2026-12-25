@@ -57,6 +57,19 @@ pub fn bytes(size: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// With commas, such as 1,234,567.
+pub fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 pub fn date(file_time: i64) -> String {
     match local_time(file_time) {
         Some([year, month, day, hour, minute]) => {
@@ -99,6 +112,14 @@ mod tests {
             (u64::MAX, "16384.0 PB"),
         ] {
             assert_eq!(bytes(size), text);
+        }
+        for (number, text) in [
+            (7, "7"),
+            (999, "999"),
+            (1000, "1,000"),
+            (1_234_567, "1,234,567"),
+        ] {
+            assert_eq!(grouped(number), text);
         }
     }
 

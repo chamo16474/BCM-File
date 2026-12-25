@@ -341,14 +341,10 @@ impl Browser {
         );
     }
 
-    pub fn ask_to_compress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sources = self.targets();
-        let Some(first) = sources.first() else {
-            self.message = Some("Select something first.".into());
-            return;
-        };
-        let folder = self.tab().path.clone();
-        let name = match &sources[..] {
+    /// The name for an archive of these items, without its ending.
+    fn archive_name(&self, sources: &[PathBuf]) -> String {
+        match sources {
+            [] => String::new(),
             // The dot in the name of a folder does not start an ending.
             [one] if self.tab().marked_entries().all(Entry::is_dir) => name_of(one),
             [one] => one
@@ -356,11 +352,40 @@ impl Browser {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
-            _ => match name_of(&folder) {
+            [first, ..] => match name_of(&self.tab().path) {
                 drive if drive.contains([':', '\\']) => name_of(first),
                 name => name,
             },
-        };
+        }
+    }
+
+    /// Without questions. A file with the same name stays, and the new one gets a number.
+    pub fn compress_now(&mut self, format: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let sources = self.targets();
+        if sources.is_empty() {
+            self.message = Some("Select something first.".into());
+            return;
+        }
+        let name = format!("{}.{format}", self.archive_name(&sources));
+        let folder = self.tab().path.clone();
+        self.run_task(
+            format!("Compressing to {name}"),
+            None,
+            window,
+            cx,
+            move |control| bcm_archive::create(&sources, &folder, &name, None, control),
+            Self::archive_written,
+        );
+    }
+
+    pub fn ask_to_compress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sources = self.targets();
+        if sources.is_empty() {
+            self.message = Some("Select something first.".into());
+            return;
+        }
+        let folder = self.tab().path.clone();
+        let name = self.archive_name(&sources);
         self.ask(
             format!("Compress {}", items_text(sources.len())),
             Vec::new(),

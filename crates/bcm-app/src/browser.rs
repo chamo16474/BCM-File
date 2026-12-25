@@ -156,7 +156,8 @@ pub struct Browser {
     pub network_shell: Shell,
     pub context: Option<ContextMenu>,
     pub menu_focus: FocusHandle,
-    pub menu_scroll: ScrollHandle,
+    /// How much Windows added to the last menu, to leave room for it.
+    pub menu_extra: f32,
     /// What the running command applies to, instead of the selection.
     pub acting_on: Option<Vec<PathBuf>>,
     /// `acting_on` is not in the shown folder: a place in the sidebar, or a found file.
@@ -319,7 +320,7 @@ impl Browser {
             network_shell: Arc::new(Mutex::new(context::network_client())),
             context: None,
             menu_focus: cx.focus_handle(),
-            menu_scroll: ScrollHandle::new(),
+            menu_extra: context::USUAL,
             acting_on: None,
             acting_elsewhere: false,
             acting_on_file: false,
@@ -369,6 +370,7 @@ impl Browser {
         this.focus_list(window, cx);
         this.clean_up_after_crash(journals, cx);
         this.start_index(cx);
+        this.warm_menu(cx);
         this.look_for_crashes(window, cx);
         if this.settings.check_updates {
             this.check_for_updates(false, window, cx);
@@ -1247,7 +1249,7 @@ impl Browser {
             self.confirmation = None;
             self.form = None;
             self.results = None;
-            self.context = None;
+            self.close_menu();
             self.stop_search();
         } else if self.editing_path {
             self.editing_path = false;
@@ -1583,6 +1585,8 @@ impl Browser {
                 None => self.message = Some("Open the second pane first.".into()),
             },
             Command::Compress => self.ask_to_compress(window, cx),
+            Command::CompressZip => self.compress_now("zip", window, cx),
+            Command::CompressSevenZip => self.compress_now("7z", window, cx),
             Command::TestArchive => self.test_archives(window, cx),
             Command::ShowChanges => self.show_changes(window, cx),
             Command::ShowHiddenData => self.show_hidden_data(window, cx),
@@ -1628,6 +1632,13 @@ impl Browser {
                 Some(path) => self.ask_menu_host(Request::OpenWith(path), cx),
                 None => self.message = Some("Select a file first.".into()),
             },
+            Command::Share => {
+                let files = self.targets();
+                match files.is_empty() {
+                    true => self.message = Some("Select a file first.".into()),
+                    false => self.ask_menu_host(Request::Share(files), cx),
+                }
+            }
             Command::Properties => self.ask_windows(Request::Properties, cx),
             Command::CopyPath => self.copy_paths(cx),
             Command::ContextMenu => self.open_menu_by_key(window, cx),
@@ -1694,6 +1705,9 @@ pub fn works_in_archives(command: Command) -> bool {
             | Command::OpenTerminal
             | Command::SearchHere
             | Command::Compress
+            | Command::CompressZip
+            | Command::CompressSevenZip
+            | Command::Share
             | Command::ExportProfile
             | Command::ImportProfile
             | Command::KeepOnDevice

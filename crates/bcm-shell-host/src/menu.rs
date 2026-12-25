@@ -3,30 +3,35 @@
 //! Reads and runs Explorer's context menu. Third-party extensions load into this process.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use bcm_shell_host::wire::MenuItem;
+use bcm_shell_host::wire::{MenuItem, Picture};
 use windows::Win32::Foundation::{E_NOTIMPL, HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     BHID_SFUIObject, CMF_EXTENDEDVERBS, CMF_NORMAL, CMINVOKECOMMANDINFO, GCS_VERBW, IContextMenu,
-    IContextMenu2, ILFree, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO,
-    SHCreateShellItemArrayFromIDLists, SHOpenWithDialog, SHParseDisplayName,
+    IContextMenu2, ILFree, IShellFolder, IShellItemArray, OAIF_ALLOW_REGISTRATION, OAIF_EXEC,
+    OPENASINFO, SHBindToObject, SHCreateShellItemArrayFromIDLists, SHOpenWithDialog,
+    SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, DispatchMessageW, GetMenuItemCount, GetMenuItemInfoW,
-    GetMessageW, HMENU, MB_ICONWARNING, MB_OK, MENUITEMINFOW, MFS_DISABLED, MFT_SEPARATOR,
-    MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MSG, MessageBoxW, SW_SHOWNORMAL,
-    TranslateMessage, WM_INITMENUPOPUP,
+    CreatePopupMenu, DestroyMenu, DispatchMessageW, GetMenuItemCount, GetMenuItemID,
+    GetMenuItemInfoW, GetMessageW, HMENU, MB_ICONWARNING, MB_OK, MENUITEMINFOW, MFS_DISABLED,
+    MFT_SEPARATOR, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MSG,
+    MessageBoxW, PM_REMOVE, PeekMessageW, SW_SHOWNORMAL, TranslateMessage, WM_INITMENUPOPUP,
 };
 use windows::core::{Error, HSTRING, Interface, PCSTR, PCWSTR, PSTR, PWSTR, Result, w};
+
+use crate::thumbnail;
 
 const FIRST_ID: u32 = 1;
 const LAST_ID: u32 = 0x7fff;
 const MAX_DEPTH: u32 = 4;
 
 /// The app has its own commands for these.
-const OWN_VERBS: [&str; 9] = [
+const OWN_VERBS: [&str; 16] = [
     "open",
     "cut",
     "copy",
@@ -36,7 +41,26 @@ const OWN_VERBS: [&str; 9] = [
     "properties",
     "copyaspath",
     "openas",
+    "opencontaining",
+    "opennewtab",
+    "windows.modernshare",
+    // In the empty space of a folder.
+    "refresh",
+    "undo",
+    "redo",
+    "view",
 ];
+
+/// The items as Windows wants them.
+pub fn item_array(paths: &[PathBuf]) -> Result<IShellItemArray> {
+    let ids = paths
+        .iter()
+        .map(|path| IdList::parse(path))
+        .collect::<Result<Vec<_>>>()?;
+    let raw: Vec<*const ITEMIDLIST> = ids.iter().map(|id| id.0.cast_const()).collect();
+    // SAFETY: every pointer in `raw` is owned by `ids`. COM is initialized on this thread.
+    unsafe { SHCreateShellItemArrayFromIDLists(&raw) }
+}
 
 struct Menu {
     menu: IContextMenu,
@@ -44,22 +68,39 @@ struct Menu {
 }
 
 impl Menu {
-    fn open(paths: &[PathBuf]) -> Result<Self> {
-        let ids = paths
-            .iter()
-            .map(|path| IdList::parse(path))
-            .collect::<Result<Vec<_>>>()?;
-        let raw: Vec<*const ITEMIDLIST> = ids.iter().map(|id| id.0.cast_const()).collect();
-        // SAFETY: every pointer in `raw` is owned by `ids`. COM is initialized on this thread.
+    fn new(menu: IContextMenu) -> Result<Self> {
+        // SAFETY: the popup is alive, and the numbers are those that `collect` expects.
         unsafe {
-            let items = SHCreateShellItemArrayFromIDLists(&raw)?;
-            let menu: IContextMenu = items.BindToHandler(None, &BHID_SFUIObject)?;
             let popup = Popup(CreatePopupMenu()?);
             let flags = CMF_NORMAL | CMF_EXTENDEDVERBS;
             menu.QueryContextMenu(popup.0, 0, FIRST_ID, LAST_ID, flags)
                 .ok()?;
             Ok(Self { menu, popup })
         }
+    }
+
+    /// The menu of the empty space in a folder.
+    fn inside(folder: &Path) -> Result<Self> {
+        let id = IdList::parse(folder)?;
+        // SAFETY: `id` is a valid list from Windows. COM is initialized on this thread.
+        let menu = unsafe {
+            let folder: IShellFolder = SHBindToObject(None, id.0, None)?;
+            folder.CreateViewObject(HWND::default())?
+        };
+        Self::new(menu)
+    }
+
+    fn of(inside: bool, paths: &[PathBuf]) -> Result<Self> {
+        match paths {
+            [folder] if inside => Self::inside(folder),
+            _ => Self::open(paths),
+        }
+    }
+
+    fn open(paths: &[PathBuf]) -> Result<Self> {
+        let items = item_array(paths)?;
+        // SAFETY: the object is alive. COM is initialized on this thread.
+        Self::new(unsafe { items.BindToHandler(None, &BHID_SFUIObject)? })
     }
 
     /// Also fills submenus. That assigns IDs, so it must run before `invoke`, too.
@@ -76,7 +117,7 @@ impl Menu {
             let mut text = [0u16; 512];
             let mut info = MENUITEMINFOW {
                 cbSize: size_of::<MENUITEMINFOW>() as u32,
-                fMask: MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_SUBMENU | MIIM_STATE,
+                fMask: MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_SUBMENU | MIIM_STATE | MIIM_BITMAP,
                 dwTypeData: PWSTR(text.as_mut_ptr()),
                 cch: text.len() as u32,
                 ..Default::default()
@@ -88,33 +129,62 @@ impl Menu {
             let separator = info.fType.contains(MFT_SEPARATOR);
             let submenu = !info.hSubMenu.is_invalid();
             let text = String::from_utf16_lossy(&text[..(info.cch as usize).min(text.len())]);
-            let own = !submenu && !separator && self.is_own(info.wID);
+            // Submenus have names, too, but some extensions fail when asked for them.
+            let verb = match separator {
+                true => String::new(),
+                false => self.verb(info.wID).unwrap_or_default(),
+            };
+            let own = !submenu && OWN_VERBS.contains(&verb.as_str());
             if own || (!separator && text.trim().is_empty()) {
                 continue;
             }
+            let place = out.len();
             out.push(MenuItem {
                 id: (!separator && !submenu).then_some(info.wID),
                 depth,
                 enabled: info.fState.0 & MFS_DISABLED.0 == 0,
                 submenu,
                 text: plain(&text),
+                verb,
+                icon: icon(info.hbmpItem),
             });
             if submenu && depth < MAX_DEPTH {
                 self.fill_submenu(info.hSubMenu, position);
                 self.collect(info.hSubMenu, depth + 1, out);
+                // Some look for their items in the background, such as "Send to".
+                let mut tries = 0;
+                while !out[place + 1..].iter().any(|item| item.enabled) && tries < 8 {
+                    tries += 1;
+                    pump(Duration::from_millis(25));
+                    out.truncate(place + 1);
+                    self.fill_submenu(info.hSubMenu, position);
+                    self.collect(info.hSubMenu, depth + 1, out);
+                }
+                // There is nothing to choose, or the app has its own list of programs.
+                let mut below = out[place + 1..].iter();
+                if !below.any(|item| item.enabled) || self.lists_programs(info.hSubMenu) {
+                    out.truncate(place);
+                }
             }
         }
     }
 
-    fn is_own(&self, id: u32) -> bool {
-        self.verb(id)
-            .is_some_and(|verb| OWN_VERBS.contains(&verb.as_str()))
+    /// Whether this is "Open with", by its last item, "Choose another app".
+    fn lists_programs(&self, menu: HMENU) -> bool {
+        // SAFETY: `menu` belongs to `self.popup`, which is still alive.
+        let ids = unsafe {
+            let count = GetMenuItemCount(Some(menu)).max(0);
+            (0..count).map(move |at| GetMenuItemID(menu, at))
+        };
+        let mut verbs = ids.filter_map(|id| self.verb(id));
+        verbs.any(|verb| verb == "openas")
     }
 
     /// The name that does not depend on the language. Many items have none.
     fn verb(&self, id: u32) -> Option<String> {
         let mut verb = [0u16; 128];
-        let offset = id.checked_sub(FIRST_ID)?;
+        // Submenus can have any number, and extensions crash when asked for a foreign one.
+        let offset = (FIRST_ID..=LAST_ID).contains(&id).then(|| id - FIRST_ID)?;
         // SAFETY: the documented way to ask for UTF-16: the buffer is passed as a byte
         // string, with its length in characters.
         let result = unsafe {
@@ -156,22 +226,46 @@ impl Menu {
     }
 }
 
+/// Handles messages for a moment, because extensions need them for work in the background.
+fn pump(time: Duration) {
+    let end = Instant::now() + time;
+    let mut message = MSG::default();
+    while Instant::now() < end {
+        // SAFETY: `message` is valid, and is dispatched on the thread that owns it.
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Without the "&" that marks the keyboard letter. "&&" stands for a real one.
 fn plain(text: &str) -> String {
     let text = text.split('\t').next().unwrap_or_default();
     text.replace("&&", "\0").replace('&', "").replace('\0', "&")
 }
 
-pub fn items(paths: &[PathBuf]) -> std::result::Result<Vec<MenuItem>, String> {
-    let menu = Menu::open(paths).map_err(|error| error.message())?;
+/// The pictures of Windows itself are small numbers in place of a bitmap. Those are left out.
+fn icon(bitmap: HBITMAP) -> Option<Picture> {
+    let number = bitmap.0 as isize;
+    let picture = (!(-1..=11).contains(&number)).then(|| thumbnail::pixels(bitmap).ok())??;
+    // An extension could offer anything.
+    (picture.width <= 64 && picture.height <= 64).then(|| thumbnail::straight(picture))
+}
+
+pub fn items(inside: bool, paths: &[PathBuf]) -> std::result::Result<Vec<MenuItem>, String> {
+    let menu = Menu::of(inside, paths).map_err(|error| error.message())?;
     Ok(menu.items())
 }
 
 /// Runs an item that `items` returned. `text` must still belong to `id`: extensions may
 /// have changed since, and running a different command could be harmful.
-pub fn invoke(paths: Vec<PathBuf>, id: u32, text: String) {
+pub fn invoke(inside: bool, paths: Vec<PathBuf>, id: u32, text: String) {
     on_own_thread(move || {
-        let menu = Menu::open(&paths)?;
+        let menu = Menu::of(inside, &paths)?;
         let same = |item: &MenuItem| item.id == Some(id) && item.text == text;
         if menu.items().iter().any(same) {
             // A small integer means "command offset", as MAKEINTRESOURCE does.

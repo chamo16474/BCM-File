@@ -106,7 +106,7 @@ fn describe(root: &Path) -> (String, Option<Space>) {
 }
 
 /// Where Windows shows the files of Linux systems.
-pub const LINUX: &str = r"\wsl.localhost";
+pub const LINUX: &str = r"\\wsl.localhost";
 
 /// A sync folder, or a Linux system.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -286,8 +286,10 @@ mod tests {
         let folder = |name: &str| linux_system(name.to_owned()).map(|system| system.folder);
         assert_eq!(
             folder("Ubuntu-24.04"),
-            Some(r"\wsl.localhost\Ubuntu-24.04\".into())
+            Some(r"\\wsl.localhost\Ubuntu-24.04\".into())
         );
+        let ubuntu = folder("Ubuntu").unwrap();
+        assert!(is_network(&ubuntu, &[]) && ubuntu.parent().is_none());
         assert_eq!(folder("docker-desktop-data"), None);
         assert_eq!(folder(r"..\x"), None);
         assert!(linux_systems_in(r"Software\bcm-files-has-no-such-key").is_empty());

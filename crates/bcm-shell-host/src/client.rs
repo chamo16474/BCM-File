@@ -66,6 +66,11 @@ impl ShellClient {
         }
     }
 
+    /// Ends the host. The next call starts a new one.
+    pub fn rest(&mut self) {
+        self.host = None;
+    }
+
     /// Passes every answer to `on_answer`. After an error, items without an answer are in an
     /// unknown state.
     pub fn call(

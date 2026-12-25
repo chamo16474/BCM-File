@@ -16,8 +16,12 @@ pub enum Request {
     Restore(Vec<(PathBuf, PathBuf)>),
     /// Reads Explorer's context menu for these items.
     Menu(Vec<PathBuf>),
-    /// Runs an item of that menu.
+    /// Reads the menu of the empty space in this folder.
+    FolderMenu(PathBuf),
+    /// Runs an item of one of these menus.
     Invoke {
+        /// Of the empty space in the folder, which is then the only path.
+        inside: bool,
         paths: Vec<PathBuf>,
         id: u32,
         text: String,
@@ -30,6 +34,18 @@ pub enum Request {
     Network(NetworkAction, PathBuf),
     /// A picture of the content, at least this wide or high if there is one of that size.
     Thumbnail(PathBuf, u32),
+    /// The icon of this very file, such as a program or a shortcut.
+    Icon(PathBuf, u32),
+    /// The icon of all files with this ending. Needs no file and reads none.
+    TypeIcon(String),
+    /// The programs for files with this ending, as menu items.
+    Apps(String),
+    /// Opens files with the program that has this `verb` in that list.
+    OpenIn(String, Vec<PathBuf>),
+    /// What Windows and installed programs know about a file.
+    Facts(PathBuf),
+    /// Shows the dialog of Windows that sends files to people and apps.
+    Share(Vec<PathBuf>),
     /// A page of a document, counted from zero, with the length of its longer side.
     Page(PathBuf, u32, u32),
 }
@@ -58,6 +74,9 @@ pub struct MenuItem {
     pub enabled: bool,
     pub submenu: bool,
     pub text: String,
+    /// A name that does not depend on the language. Many items have none.
+    pub verb: String,
+    pub icon: Option<Picture>,
 }
 
 impl MenuItem {
@@ -77,6 +96,8 @@ pub enum Response {
     Restored(PathBuf),
     Refused(Refusal),
     Item(MenuItem),
+    /// The name and the value, in the language of Windows.
+    Fact(String, String),
     Picture(Picture),
     /// How many pages the document has.
     Pages(u32),
@@ -103,8 +124,29 @@ impl Request {
                 pairs.iter().flat_map(|(bin, to)| [bin, to]).collect(),
             ),
             Self::Menu(paths) => ("menu".to_owned(), paths.iter().collect()),
-            Self::Invoke { paths, id, text } => (
-                format!("invoke {id:04x} {}", word(OsStr::new(text))),
+            Self::FolderMenu(path) => ("folder-menu".to_owned(), vec![path]),
+            Self::Facts(path) => ("facts".to_owned(), vec![path]),
+            Self::Share(paths) => ("share".to_owned(), paths.iter().collect()),
+            Self::Icon(path, size) => (format!("icon {size}"), vec![path]),
+            Self::TypeIcon(ending) => {
+                return format!("type-icon {}", word(OsStr::new(ending)));
+            }
+            Self::Apps(ending) => return format!("apps {}", word(OsStr::new(ending))),
+            Self::OpenIn(app, paths) => (
+                format!("open-in {}", word(OsStr::new(app))),
+                paths.iter().collect(),
+            ),
+            Self::Invoke {
+                inside,
+                paths,
+                id,
+                text,
+            } => (
+                format!(
+                    "invoke {} {id:04x} {}",
+                    u8::from(*inside),
+                    word(OsStr::new(text))
+                ),
                 paths.iter().collect(),
             ),
             Self::Properties(paths) => ("properties".to_owned(), paths.iter().collect()),
@@ -133,6 +175,7 @@ impl Request {
         let word = words.next()?;
         if word == "invoke" {
             return Some(Self::Invoke {
+                inside: words.next()? == "1",
                 id: u32::from_str_radix(words.next()?, 16).ok()?,
                 text: text(words.next()?)?,
                 paths: words.map(path).collect::<Option<_>>()?,
@@ -142,14 +185,31 @@ impl Request {
             let (page, size) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
             return Some(Self::Page(path(words.next()?)?, page, size));
         }
-        if word == "thumbnail" {
-            let size = words.next()?.parse().ok()?;
-            return Some(Self::Thumbnail(path(words.next()?)?, size));
+        if word == "apps" {
+            return text(words.next()?).map(Self::Apps);
+        }
+        if word == "open-in" {
+            let app = text(words.next()?)?;
+            let paths = words.map(path).collect::<Option<_>>()?;
+            return Some(Self::OpenIn(app, paths));
+        }
+        if word == "type-icon" {
+            return text(words.next()?).map(Self::TypeIcon);
+        }
+        if matches!(word, "thumbnail" | "icon") {
+            let (size, path) = (words.next()?.parse().ok()?, path(words.next()?)?);
+            return Some(match word {
+                "icon" => Self::Icon(path, size),
+                _ => Self::Thumbnail(path, size),
+            });
         }
         let mut paths = words.map(path).collect::<Option<Vec<_>>>()?;
         match word {
             "recycle" => Some(Self::Recycle(paths)),
             "menu" => Some(Self::Menu(paths)),
+            "share" => Some(Self::Share(paths)),
+            "folder-menu" if paths.len() == 1 => paths.pop().map(Self::FolderMenu),
+            "facts" if paths.len() == 1 => paths.pop().map(Self::Facts),
             "properties" => Some(Self::Properties(paths)),
             "map-drive" if paths.is_empty() => {
                 Some(Self::Network(NetworkAction::Map, PathBuf::new()))
@@ -188,24 +248,24 @@ impl Response {
                 word(OsStr::new(&refusal.message))
             ),
             Self::Item(item) => format!(
-                "item {} {} {} {} {}",
+                "item {} {} {} {} {} {} {}",
                 item.id.map_or("-".to_owned(), |id| id.to_string()),
                 item.depth,
                 u8::from(item.enabled),
                 u8::from(item.submenu),
-                word(OsStr::new(&item.text))
+                word(OsStr::new(&item.text)),
+                word(OsStr::new(&item.verb)),
+                item.icon.as_ref().map_or("-".to_owned(), digits)
             ),
-            Self::Pages(count) => format!("pages {count}"),
-            Self::Picture(picture) => {
-                const DIGITS: &[u8; 16] = b"0123456789abcdef";
-                let mut line = format!("picture {} {} ", picture.width, picture.height);
-                line.reserve(picture.bytes.len() * 2);
-                for byte in &picture.bytes {
-                    line.push(DIGITS[usize::from(byte >> 4)] as char);
-                    line.push(DIGITS[usize::from(byte & 15)] as char);
-                }
-                line
+            Self::Fact(name, value) => {
+                format!(
+                    "fact {} {}",
+                    word(OsStr::new(name)),
+                    word(OsStr::new(value))
+                )
             }
+            Self::Pages(count) => format!("pages {count}"),
+            Self::Picture(picture) => format!("picture {}", digits(picture)),
             Self::Failed(message) => format!("failed {}", word(OsStr::new(message))),
             Self::Done => "done".to_owned(),
         }
@@ -224,7 +284,16 @@ impl Response {
                 no_bin: no_bin == "1",
                 message: text(message)?,
             }),
-            ["item", id, depth, enabled, submenu, label] => Self::Item(MenuItem {
+            [
+                "item",
+                id,
+                depth,
+                enabled,
+                submenu,
+                label,
+                verb,
+                ref icon @ ..,
+            ] => Self::Item(MenuItem {
                 id: match id {
                     "-" => None,
                     id => Some(id.parse().ok()?),
@@ -233,30 +302,48 @@ impl Response {
                 enabled: enabled == "1",
                 submenu: submenu == "1",
                 text: text(label)?,
+                verb: text(verb)?,
+                icon: match icon {
+                    ["-"] => None,
+                    [width, height, digits] => Some(picture(width, height, digits)?),
+                    _ => return None,
+                },
             }),
-            ["picture", width, height, digits] => {
-                let digit = |c: u8| (c as char).to_digit(16);
-                let bytes = digits.as_bytes().as_chunks::<2>().0.iter();
-                let bytes: Vec<u8> = bytes
-                    .map(|pair| Some((digit(pair[0])? * 16 + digit(pair[1])?) as u8))
-                    .collect::<Option<_>>()?;
-                let (width, height): (u32, u32) = (width.parse().ok()?, height.parse().ok()?);
-                let needed = u64::from(width) * u64::from(height) * 4;
-                if needed == 0 || needed != bytes.len() as u64 {
-                    return None;
-                }
-                Self::Picture(Picture {
-                    width,
-                    height,
-                    bytes,
-                })
-            }
+            ["fact", name, value] => Self::Fact(text(name)?, text(value)?),
+            ["picture", width, height, digits] => Self::Picture(picture(width, height, digits)?),
             ["pages", count] => Self::Pages(count.parse().ok()?),
             ["failed", message] => Self::Failed(text(message)?),
             ["done"] => Self::Done,
             _ => return None,
         })
     }
+}
+
+/// The size and the bytes of a picture, as three words.
+fn digits(picture: &Picture) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut line = format!("{} {} ", picture.width, picture.height);
+    line.reserve(picture.bytes.len() * 2);
+    for byte in &picture.bytes {
+        line.push(DIGITS[usize::from(byte >> 4)] as char);
+        line.push(DIGITS[usize::from(byte & 15)] as char);
+    }
+    line
+}
+
+fn picture(width: &str, height: &str, digits: &str) -> Option<Picture> {
+    let digit = |c: u8| (c as char).to_digit(16);
+    let bytes = digits.as_bytes().as_chunks::<2>().0.iter();
+    let bytes: Vec<u8> = bytes
+        .map(|pair| Some((digit(pair[0])? * 16 + digit(pair[1])?) as u8))
+        .collect::<Option<_>>()?;
+    let (width, height): (u32, u32) = (width.parse().ok()?, height.parse().ok()?);
+    let needed = u64::from(width) * u64::from(height) * 4;
+    (needed != 0 && needed == bytes.len() as u64).then_some(Picture {
+        width,
+        height,
+        bytes,
+    })
 }
 
 fn hex(text: &OsStr) -> String {
@@ -307,7 +394,16 @@ mod tests {
             Request::Recycle(vec![odd.clone(), r"C:\b c".into()]),
             Request::Restore(vec![(odd.clone(), r"C:\x".into())]),
             Request::Menu(vec![odd.clone()]),
+            Request::FolderMenu(odd.clone()),
+            Request::Facts(odd.clone()),
+            Request::Share(vec![odd.clone(), r"C:\x".into()]),
+            Request::Apps("txt".into()),
+            Request::OpenIn(r"C:\b c.exe".into(), vec![odd.clone()]),
+            Request::Icon(odd.clone(), 64),
+            Request::TypeIcon("docx".into()),
+            Request::TypeIcon(String::new()),
             Request::Invoke {
+                inside: true,
                 paths: vec![odd.clone(), r"C:\x".into()],
                 id: 0x7fff,
                 text: "Zip & send".into(),
@@ -340,13 +436,22 @@ mod tests {
                 enabled: true,
                 submenu: false,
                 text: String::new(),
+                verb: String::new(),
+                icon: None,
             }),
+            Response::Fact("Camera".into(), String::new()),
             Response::Item(MenuItem {
                 id: Some(7),
                 depth: 0,
                 enabled: false,
                 submenu: false,
                 text: "සිංහල".into(),
+                verb: "print".into(),
+                icon: Some(Picture {
+                    width: 1,
+                    height: 1,
+                    bytes: vec![1, 2, 3, 4],
+                }),
             }),
             Response::Failed("no".into()),
             Response::Pages(12),
