@@ -1250,3 +1250,45 @@ fn office_documents_and_music_have_previews(cx: &mut TestAppContext) {
         matches!(browser.preview.content(), Content::Facts(None, facts) if !facts.is_empty())
     });
 }
+
+#[gpui::test]
+fn what_windows_refuses_is_offered_to_the_administrator(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    let to = window.root.join("to");
+    // "Everyone" may not create anything in it.
+    let rights = |arguments: &[&str]| {
+        let icacls = std::process::Command::new("icacls")
+            .arg(&to)
+            .args(arguments)
+            .output();
+        assert!(icacls.unwrap().status.success());
+    };
+    rights(&["/deny", "*S-1-1-0:(WD,AD)"]);
+    window.select("a.txt");
+    window.run(Command::CopyToOtherPane);
+    window.wait("the question", |browser| {
+        browser.overlay == Overlay::Confirm
+    });
+    let title = window.read(|browser| browser.dialog().unwrap().title);
+    assert_eq!(title, "Continue as administrator?");
+    let browser = window.browser.clone();
+    let mut close = || {
+        window.update(|window, cx| {
+            browser.update(cx, |browser, cx| browser.reply(Reply::Close, window, cx));
+        });
+    };
+    // The administrator is never asked in a test.
+    close();
+    window.run(Command::SwitchPane);
+    window.run(Command::NewFolder);
+    window.simulate_input("new");
+    window.simulate_keystrokes("enter");
+    window.wait("the second question", |browser| {
+        browser.overlay == Overlay::Confirm
+    });
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| browser.reply(Reply::Close, window, cx));
+    });
+    rights(&["/remove:d", "*S-1-1-0"]);
+    assert_eq!(fs::read_dir(&to).unwrap().count(), 0);
+}

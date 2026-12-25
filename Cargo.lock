@@ -548,6 +548,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bcm-admin"
+version = "0.0.1"
+dependencies = [
+ "bcm-core",
+ "bcm-ops",
+ "tempfile",
+ "windows 0.62.2",
+ "winresource",
+]
+
+[[package]]
 name = "bcm-app"
 version = "0.0.1"
 dependencies = [

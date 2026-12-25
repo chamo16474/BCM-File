@@ -20,6 +20,9 @@ pub enum ItemError {
     Name(&'static str),
     #[error("Something with this name already exists here")]
     Taken,
+    /// An administrator might be allowed to do it.
+    #[error("{0}")]
+    Denied(String),
     #[error("{0}")]
     Windows(String),
 }
@@ -31,6 +34,8 @@ impl From<windows::core::Error> for ItemError {
             .any(|taken| taken.to_hresult() == error.code())
         {
             Self::Taken
+        } else if error.code() == ERROR_ACCESS_DENIED.to_hresult() {
+            Self::Denied(error.message())
         } else {
             Self::Windows(error.message())
         }

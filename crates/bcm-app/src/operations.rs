@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bcm_fs::places::{self, DriveKind};
+use bcm_ops::admin::Order;
 use bcm_ops::cloud::{Keep, mark};
 use bcm_ops::engine::Details;
 use bcm_ops::items::{self, ItemError};
@@ -161,6 +162,7 @@ impl Browser {
                     self.rates.remove(&job.id);
                     if self.reported.insert(job.id) {
                         self.finished(&job, &report, cx);
+                        self.offer_admin(job.id, &job.operation, &report, window, cx);
                     }
                 }
                 Phase::Asking(_) if self.overlay == Overlay::None && !self.quitting => {
@@ -486,6 +488,20 @@ impl Browser {
     ) {
         let change = match result {
             Ok(change) => change,
+            Err(ItemError::Denied(_)) if self.overlay == Overlay::Name => {
+                let name = OsString::from(self.name_input.read(cx).value().to_string());
+                let order = match self.naming.clone() {
+                    Some(Naming::Folder(parent)) => Order::NewFolder(parent, name),
+                    Some(Naming::Item(path)) => Order::Rename(path, name),
+                    Some(Naming::File(_)) | None => {
+                        self.name_problem = Some("Windows does not allow it here.".to_owned());
+                        return;
+                    }
+                };
+                self.dismiss(window, cx);
+                self.offer_admin_for(order, window, cx);
+                return;
+            }
             // The dialog stays open, so that the name can be corrected.
             Err(error) if self.overlay == Overlay::Name => {
                 self.name_problem = Some(error.to_string());

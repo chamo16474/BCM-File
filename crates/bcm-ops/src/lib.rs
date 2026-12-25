@@ -2,6 +2,7 @@
 
 //! Copies, moves and deletes files without ever losing data. See ADR 0004.
 
+pub mod admin;
 pub mod batch;
 pub mod cloud;
 pub mod compare;

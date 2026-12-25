@@ -232,6 +232,7 @@ pub fn copy(
             .extend(report.skipped.into_iter().map(|path| Problem {
                 path,
                 message: "the other side changed meanwhile".into(),
+                denied: false,
             }));
         if report.cancelled {
             all.cancelled = true;

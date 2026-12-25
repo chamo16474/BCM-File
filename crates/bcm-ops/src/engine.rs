@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bcm_fs::listing::{Cancel, ListError, list};
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_LOCK_VIOLATION, ERROR_NOT_SAME_DEVICE,
-    ERROR_PRIVILEGE_NOT_HELD, ERROR_REQUEST_ABORTED, ERROR_SHARING_VIOLATION, WIN32_ERROR,
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_LOCK_VIOLATION,
+    ERROR_NOT_SAME_DEVICE, ERROR_PRIVILEGE_NOT_HELD, ERROR_REQUEST_ABORTED,
+    ERROR_SHARING_VIOLATION, WIN32_ERROR,
 };
 
 use crate::control::Control;
@@ -136,6 +137,8 @@ impl Change {
 pub struct Problem {
     pub path: PathBuf,
     pub message: String,
+    /// Windows refused it. An administrator might be allowed to do it.
+    pub denied: bool,
 }
 
 #[derive(Debug, Default)]
@@ -180,6 +183,8 @@ pub(crate) enum Failure {
     Item(String),
     /// Like `Item`: another program uses the file.
     InUse(String),
+    /// Like `Item`: Windows does not allow it to this user.
+    Denied(String),
 }
 
 impl From<windows::core::Error> for Failure {
@@ -188,6 +193,8 @@ impl From<windows::core::Error> for Failure {
             Self::Cancelled
         } else if is(&error, ERROR_SHARING_VIOLATION) || is(&error, ERROR_LOCK_VIOLATION) {
             Self::InUse(error.message())
+        } else if is(&error, ERROR_ACCESS_DENIED) {
+            Self::Denied(error.message())
         } else if is(&error, ERROR_PRIVILEGE_NOT_HELD) {
             Self::Item(
                 "Windows lets only administrators create symbolic links, unless its developer \
@@ -202,6 +209,9 @@ impl From<windows::core::Error> for Failure {
 
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::PermissionDenied {
+            return Self::Denied(error.to_string());
+        }
         Self::Item(error.to_string())
     }
 }
@@ -313,15 +323,17 @@ impl Run<'_> {
         match result {
             Ok(()) => Ok(()),
             Err(failure) => {
+                let denied = matches!(failure, Failure::Denied(_));
                 let message = match failure {
                     Failure::InUse(message) if self.options.name_programs => in_use(path, message),
                     Failure::InUse(message) => message,
-                    Failure::Item(message) => message,
+                    Failure::Item(message) | Failure::Denied(message) => message,
                     Failure::Cancelled => return Err(()),
                 };
                 self.report.failed.push(Problem {
                     path: path.to_owned(),
                     message,
+                    denied,
                 });
                 Ok(())
             }
@@ -758,6 +770,7 @@ impl Run<'_> {
         self.report.warnings.push(Problem {
             path: path.to_owned(),
             message,
+            denied: false,
         });
     }
 
