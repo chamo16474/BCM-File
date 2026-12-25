@@ -266,12 +266,19 @@ pub fn items(inside: bool, paths: &[PathBuf]) -> std::result::Result<Vec<MenuIte
 pub fn invoke(inside: bool, paths: Vec<PathBuf>, id: u32, text: String) {
     on_own_thread(move || {
         let menu = Menu::of(inside, &paths)?;
-        let same = |item: &MenuItem| item.id == Some(id) && item.text == text;
-        if menu.items().iter().any(same) {
+        let items = menu.items();
+        let named = |item: &&MenuItem| item.id.is_some() && item.text == text;
+        let mut same = items.iter().filter(named).filter_map(|item| item.id);
+        // The app can show a list that it read before, in which the numbers were others.
+        let id = match same.clone().any(|other| other == id) {
+            true => Some(id),
+            false => same.next().filter(|_| same.next().is_none()),
+        };
+        match id {
             // A small integer means "command offset", as MAKEINTRESOURCE does.
-            menu.invoke(PCSTR((id - FIRST_ID) as usize as *const u8))?;
+            Some(id) => menu.invoke(PCSTR((id - FIRST_ID) as usize as *const u8)),
+            None => Ok(()),
         }
-        Ok(())
     });
 }
 

@@ -3,6 +3,8 @@
 //! The right-click menu: our own commands at once, then those of Windows and its extensions
 //! when the shell host has read them. An extension that hangs never delays the first part.
 
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +28,7 @@ use crate::history;
 use crate::home::is_home;
 use crate::language::tr;
 use crate::media::Media;
+use crate::operations::Naming;
 use crate::picture::render_image;
 use crate::remote;
 use crate::ui::{command_icon, icon};
@@ -59,8 +62,10 @@ enum Part {
     OpenWith,
     /// New files of all types that Windows knows.
     New,
+    /// The same without a submenu, and nothing else.
+    NewHere,
 }
-use Part::{New, One, OpenWith, Sub};
+use Part::{New, NewHere, One, OpenWith, Sub};
 
 const VIEW: Part = Sub(
     "View",
@@ -182,6 +187,7 @@ const FOLDER: &[&[Part]] = &[
     &[One(Command::MeasureSpace), One(Command::FindDuplicates)],
     &[One(Command::Properties)],
 ];
+const NEW: &[&[Part]] = &[&[NewHere]];
 const FOUND: &[&[Part]] = &[
     &[One(Command::Open), One(Command::ShowInFolder), OpenWith],
     &[One(Command::CopyPath)],
@@ -209,6 +215,8 @@ pub enum About {
     Folder,
     /// A line of the sidebar.
     Place,
+    /// What can be made in the shown folder.
+    New,
     /// A file that was found by a search.
     FoundFile,
 }
@@ -289,6 +297,8 @@ pub struct Host {
     /// `None` while they are read.
     apps: Option<Vec<MenuItem>>,
     pub windows: Option<Result<Vec<MenuItem>, String>>,
+    /// What "New" of Windows had the last time, until `windows` is there.
+    new: Vec<MenuItem>,
 }
 
 pub struct ContextMenu {
@@ -297,6 +307,7 @@ pub struct ContextMenu {
     paths: Vec<PathBuf>,
     /// The empty space of a folder, which has another menu in Windows.
     inside: bool,
+    only_new: bool,
     is_file: bool,
     elsewhere: bool,
     top: Vec<Command>,
@@ -402,6 +413,15 @@ fn tree(items: &[MenuItem], depth: u32) -> Vec<Node> {
     tidy(nodes)
 }
 
+/// What is in the submenu "New" of Windows.
+fn new_items(items: &[MenuItem]) -> std::ops::Range<usize> {
+    let mut lines = items.iter();
+    let at = lines.position(|item| item.submenu && item.depth == 0 && item.verb == "new");
+    let Some(at) = at else { return 0..0 };
+    let end = lines.position(|item| item.depth == 0);
+    at + 1..end.map_or(items.len(), |end| at + 1 + end)
+}
+
 fn build(top: &[Command], parts: &[Vec<Part>], fitting: &[Command], host: &Host) -> Vec<Node> {
     let mut windows = match &host.windows {
         Some(Ok(items)) => items.clone(),
@@ -409,14 +429,20 @@ fn build(top: &[Command], parts: &[Vec<Part>], fitting: &[Command], host: &Host)
     };
     // "New" of Windows goes into ours.
     let mut new = Vec::new();
-    let at = windows
+    let mut only_new = false;
+    if parts
         .iter()
-        .position(|item| item.submenu && item.depth == 0 && item.verb == "new");
-    if let Some(at) = at.filter(|_| parts.iter().flatten().any(|part| matches!(part, New))) {
-        let below = &windows[at + 1..];
-        let end = below.iter().position(|item| item.depth == 0);
-        let end = at + 1 + end.unwrap_or(below.len());
-        new = windows.drain(at..end).skip(1).collect();
+        .flatten()
+        .any(|part| matches!(part, New | NewHere))
+    {
+        only_new = parts.iter().flatten().any(|part| matches!(part, NewHere));
+        new = match host.windows {
+            None => host.new.clone(),
+            Some(_) => match new_items(&windows) {
+                found if found.is_empty() => Vec::new(),
+                found => windows.drain(found.start - 1..found.end).skip(1).collect(),
+            },
+        };
         new.retain(|item| item.verb != "newfolder");
     }
     let fits = |command: &Command| fitting.contains(command);
@@ -456,6 +482,19 @@ fn build(top: &[Command], parts: &[Vec<Part>], fitting: &[Command], host: &Host)
                         does: Does::Submenu(tidy(nodes)),
                     });
                 }
+                NewHere => {
+                    let own = [
+                        ("Folder", Command::NewFolder),
+                        ("Text file, or any other type...", Command::NewFile),
+                    ];
+                    let own = own.into_iter().filter(|(_, command)| fits(command));
+                    lines.extend(own.map(|(text, command)| Node {
+                        text: text.to_owned(),
+                        ..Node::command(command)
+                    }));
+                    lines.push(Node::separator());
+                    lines.extend(tree(&new, 1));
+                }
                 OpenWith if !fits(&Command::OpenWith) => {}
                 OpenWith => {
                     let apps = host.apps.as_deref().unwrap_or_default();
@@ -487,7 +526,9 @@ fn build(top: &[Command], parts: &[Vec<Part>], fitting: &[Command], host: &Host)
         }
         lines.push(Node::separator());
     }
-    lines.extend(tree(&windows, 0));
+    if !only_new {
+        lines.extend(tree(&windows, 0));
+    }
     let top = top.iter().copied().map(Node::command);
     top.chain(tidy(lines)).collect()
 }
@@ -512,7 +553,18 @@ fn beside(parent: (f32, f32), row: f32, height: f32, window: (f32, f32)) -> (f32
     (x, y, height)
 }
 
+/// The names in a folder.
+fn names(folder: &Path) -> HashSet<OsString> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.map(|entry| entry.file_name()).collect()
+}
+
 impl ContextMenu {
+    /// Whether the lines of the last time are shown, so that nobody waits.
+    fn is_known(&self) -> bool {
+        self.only_new && !self.host.new.is_empty()
+    }
+
     fn rebuild(&mut self) {
         self.nodes = build(&self.top, &self.parts, &self.fitting, &self.host);
         // Our lines come first and keep their places, but one of them can have become a
@@ -582,6 +634,12 @@ impl Browser {
         } else {
             About::Items
         };
+        let position = self.menu_place(window);
+        self.open_menu(about, None, position, window, cx);
+    }
+
+    /// For a menu that is opened without the mouse.
+    fn menu_place(&self, window: &Window) -> Point<Pixels> {
         let sidebar = if self.settings.show_sidebar {
             self.settings.sidebar_width as f32
         } else {
@@ -593,8 +651,20 @@ impl Browser {
         const ABOVE: f32 = 164.;
         let height = f32::from(window.viewport_size().height) - ABOVE;
         let top = ABOVE + height * place.row as f32 / place.rows as f32;
-        let position = point(px(sidebar + left + 60.), px(top));
-        self.open_menu(about, None, position, window, cx);
+        point(px(sidebar + left + 60.), px(top))
+    }
+
+    /// The list of the button "New", below it. With a shortcut or without the button, the list
+    /// stands where the right-click menu would.
+    pub fn open_new_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let position = match self.new_place.get() {
+            Some(place) if crate::direction::is_right_to_left() => {
+                point(place.right(), place.bottom() + px(4.))
+            }
+            Some(place) => point(place.left(), place.bottom() + px(4.)),
+            None => self.menu_place(window),
+        };
+        self.open_menu(About::New, None, position, window, cx);
     }
 
     pub fn open_menu(
@@ -607,7 +677,7 @@ impl Browser {
     ) {
         let packed = self.tab().archive.is_some() && matches!(about, About::Items | About::Folder);
         let remote = match (about, place) {
-            (About::Items | About::Folder, _) => remote::is_remote(&self.tab().path),
+            (About::Items | About::Folder | About::New, _) => remote::is_remote(&self.tab().path),
             (_, place) => place.is_some_and(remote::is_remote),
         };
         let none: &[Command] = &[];
@@ -617,6 +687,7 @@ impl Browser {
             About::Items if remote => (self.tab().marked_paths(), none, REMOTE),
             About::Items => (self.tab().marked_paths(), ITEM_TOP, ITEM),
             About::Folder => (vec![self.tab().path.clone()], FOLDER_TOP, FOLDER),
+            About::New => (vec![self.tab().path.clone()], none, NEW),
             About::Place => (place.map(Path::to_owned).into_iter().collect(), none, PLACE),
             About::FoundFile => {
                 let found = place.map(Path::to_owned).into_iter().collect();
@@ -628,7 +699,7 @@ impl Browser {
         }
         let folders = match about {
             About::Items => self.tab().marked_entries().all(|entry| entry.is_dir()),
-            About::Folder | About::Place => true,
+            About::Folder | About::Place | About::New => true,
             About::FoundFile => false,
         };
         let archives = packed || paths.iter().all(|path| Format::of(path).is_some());
@@ -676,7 +747,8 @@ impl Browser {
         let id = self.new_id();
         let too_many = paths.len() > MOST_ITEMS;
         let no_windows = packed || remote;
-        let inside = about == About::Folder;
+        let only_new = about == About::New;
+        let inside = only_new || about == About::Folder;
         // One program is started for all files, which Windows offers only for one type.
         let ending = |path: &PathBuf| path.extension().map(|e| e.to_string_lossy().to_lowercase());
         let ending = paths.first().and_then(ending).filter(|_| !folders);
@@ -685,6 +757,7 @@ impl Browser {
             position,
             paths: paths.clone(),
             inside,
+            only_new,
             parts: groups.iter().map(|group| group.to_vec()).collect(),
             top,
             fitting,
@@ -695,6 +768,7 @@ impl Browser {
                     (_, true) => Some(Err("Too many items for the Windows menu".to_owned())),
                     _ => None,
                 },
+                new: self.new_items.clone(),
             },
             nodes: Vec::new(),
             open: Vec::new(),
@@ -707,6 +781,9 @@ impl Browser {
         };
         menu.rebuild();
         let later = match menu.host.windows {
+            // Room for what Windows usually has, the first time.
+            None if only_new && self.new_items.is_empty() => USUAL,
+            None if only_new => 0.,
             None => self.menu_extra,
             Some(_) => 0.,
         };
@@ -750,13 +827,20 @@ impl Browser {
                         return;
                     };
                     let before = full_height(&menu.nodes, menu.top.len());
+                    if let (true, Ok(items)) = (is_menu, &answer) {
+                        // Where nothing may be written, Windows offers at most a folder.
+                        let new = &items[new_items(items)];
+                        if new.len() > 1 {
+                            this.new_items = new.to_vec();
+                        }
+                    }
                     match is_menu {
                         true => menu.host.windows = Some(answer),
                         false => menu.host.apps = Some(answer.unwrap_or_default()),
                     }
                     let old = menu.images();
                     menu.rebuild();
-                    if is_menu {
+                    if is_menu && !only_new {
                         let after = full_height(&menu.nodes, menu.top.len());
                         this.menu_extra = after - before;
                     }
@@ -897,6 +981,8 @@ impl Browser {
         };
         let (paths, inside) = (menu.paths.clone(), menu.inside);
         let (is_file, elsewhere) = (menu.is_file, menu.elsewhere);
+        let below = menu.open.first().and_then(|at| menu.nodes.get(*at));
+        let makes = menu.only_new || inside && below.is_some_and(|node| node.text == "New");
         match node.does {
             Does::Separator | Does::Submenu(_) => {}
             Does::Command(command) => {
@@ -915,15 +1001,68 @@ impl Browser {
             }
             Does::Windows(id, text) => {
                 self.dismiss(window, cx);
+                let folder = paths.first().cloned().filter(|_| makes);
                 let request = Request::Invoke {
                     inside,
                     paths,
                     id,
                     text,
                 };
-                self.ask_menu_host(request, cx);
+                match folder {
+                    Some(folder) => self.make_with_windows(request, folder, window, cx),
+                    None => self.ask_menu_host(request, cx),
+                }
             }
         }
+    }
+
+    /// Lets Windows make a new file, then selects it and asks for its name, as Explorer does.
+    fn make_with_windows(
+        &mut self,
+        request: Request,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shell = self.menu_shell.clone();
+        let place = folder.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let work = async move {
+                let before = names(&place);
+                lock(&shell).call(&request, |_| {})?;
+                // Windows answers before the file is there. Some entries open a dialog first.
+                for _ in 0..50 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if let Some(name) = names(&place).difference(&before).next() {
+                        return Ok(Some(name.clone()));
+                    }
+                }
+                Ok(None)
+            };
+            let made = cx.background_executor().spawn(work).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let made: Result<Option<OsString>, bcm_shell_host::HostError> = made;
+                match made {
+                    Ok(Some(name)) => {
+                        let path = folder.join(&name);
+                        if this.tab().path == folder {
+                            this.tab_mut().reselect = Some(name);
+                            // A shortcut asks its own questions.
+                            let link = path.extension().is_some_and(|ending| ending == "lnk");
+                            if this.overlay == Overlay::None && !link {
+                                this.ask_name(Naming::Item(path), window, cx);
+                            }
+                        }
+                        this.refresh(&[folder], cx);
+                    }
+                    // Cancelled, or it takes longer. The list shows it when it comes.
+                    Ok(None) => {}
+                    Err(error) => this.message = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Sends a request that answers at once, such as showing a dialog of Windows.
@@ -970,7 +1109,7 @@ impl Browser {
             let mut height = full_height(nodes, top);
             if level == 0 {
                 // A line that tells about the part of Windows.
-                let ready = matches!(menu.host.windows, Some(Ok(_)));
+                let ready = matches!(menu.host.windows, Some(Ok(_))) || menu.is_known();
                 height += if ready { 0. } else { ROW };
                 height = height.min(size.1 - MARGIN - menu.y);
             } else {
@@ -1148,6 +1287,7 @@ impl Browser {
                 .into_any_element()
         });
         let note = match &menu.host.windows {
+            None if menu.is_known() => None,
             None => Some("Reading the Windows menu...".to_owned()),
             Some(Err(message)) => Some(format!("Windows menu: {message}")),
             Some(Ok(_)) => None,
@@ -1265,6 +1405,7 @@ mod tests {
                 item("Document", 1, false),
                 item("Scan", 0, false),
             ])),
+            new: Vec::new(),
         };
         let parts = [
             vec![New, OpenWith],
@@ -1279,6 +1420,20 @@ mod tests {
         assert_eq!(texts(new), ["New folder", "New file", "", "Document"]);
         let apps = below(&nodes, "Open with");
         assert_eq!(texts(apps), ["Paint", "", "Choose another app..."]);
+        // The list of the button has nothing else in it.
+        let own = [Command::NewFolder, Command::NewFile];
+        let here = build(&[], &[vec![NewHere]], &own, &host);
+        assert_eq!(
+            texts(&here),
+            ["Folder", "Text file, or any other type...", "", "Document"]
+        );
+        // Until Windows has answered, it shows what was there the last time.
+        let known = Host {
+            new: vec![item("Picture", 1, false)],
+            ..Default::default()
+        };
+        let here = build(&[], &[vec![NewHere]], &own[..1], &known);
+        assert_eq!(texts(&here), ["Folder", "", "Picture"]);
         let waiting = build(&[], &parts, &fitting, &Host::default());
         assert_eq!(texts(&waiting), ["New", "Open with...", "", "Properties"]);
     }

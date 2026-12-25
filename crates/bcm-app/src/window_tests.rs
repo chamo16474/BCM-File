@@ -516,6 +516,28 @@ fn the_toolbar_follows_the_settings_and_the_selection(cx: &mut TestAppContext) {
     let after = window.read(|browser| browser.settings.toolbar.clone());
     assert_eq!(after[2], before[0]);
     assert_eq!(after.len(), before.len());
+    // A click chooses a button, and the arrow keys move it.
+    let chosen = window.debug_bounds("tool-2").unwrap().center();
+    window.simulate_click(chosen, Modifiers::none());
+    window.simulate_keystrokes("left left");
+    let moved = window.read(|browser| browser.settings.toolbar.clone());
+    assert_eq!(moved, before);
+    // The switches below take a button away, and add it at the end.
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        let search = browser.read(cx).page.search.clone();
+        search.update(cx, |search, cx| search.set_value("cut", window, cx));
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("switch-edit.copy").is_none());
+    for shown in [false, true] {
+        let switch = window.debug_bounds("switch-edit.cut").unwrap().center();
+        window.simulate_click(switch, Modifiers::none());
+        window.run_until_parked();
+        let toolbar = window.read(|browser| browser.settings.toolbar.clone());
+        assert_eq!(toolbar.iter().any(|id| id == "edit.cut"), shown);
+        assert_eq!(toolbar.last().unwrap() == "edit.cut", shown);
+    }
     window.simulate_keystrokes("escape");
     assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
 
@@ -523,6 +545,32 @@ fn the_toolbar_follows_the_settings_and_the_selection(cx: &mut TestAppContext) {
     window.update(|_, cx| browser.update(cx, |browser, _| browser.settings.single_row = true));
     window.run(Command::ToggleDensity);
     assert!(window.debug_bounds("toolbar").is_none());
+}
+
+#[gpui::test]
+fn the_new_button_lists_what_can_be_made(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    let button = window
+        .read(|browser| browser.new_place.get())
+        .expect("the button is drawn");
+    window.simulate_click(button.center(), Modifiers::none());
+    window.run_until_parked();
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Menu);
+    let folder = window.debug_bounds("menu-Folder").unwrap();
+    assert!(folder.top() > button.bottom() && folder.left() < button.right());
+    // Nothing else of the right-click menu is in it.
+    assert!(window.debug_bounds("menu-Properties").is_none());
+    window.simulate_click(folder.center(), Modifiers::none());
+    window.run_until_parked();
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Name);
+    window.simulate_input("Letters");
+    window.simulate_keystrokes("enter");
+    let made = window.root.join("from/Letters");
+    window.wait_for_file(&made, true);
+    // At home there is no folder in which something could be made.
+    window.run(Command::GoHome);
+    window.run(Command::NewItem);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
 }
 
 #[gpui::test]

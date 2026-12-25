@@ -27,6 +27,15 @@ dark theme it looks almost solid. The owner also wants to choose the strength, a
   never be a real folder. Commands that need a folder are refused there by a list of the
   commands that are allowed, so a new command is refused until somebody allows it.
 
+## Addition: glass that the program makes itself (2026-12-25)
+
+On the owner's desktop Windows shows a plain gray instead of any blur, also in the menus of
+Explorer, although the switch for transparency is on. The reason is not known. So "Wallpaper" was
+added as a material: the program reads the copy of the desktop picture that Windows keeps in
+`%APPDATA%\Microsoft\Windows\Themes`, blurs it, and draws the part that is behind the window. It
+follows the window when it moves. Other windows do not shine through. Acrylic stays the default,
+because it shows what is really behind the window.
+
 ## Consequences
 
 - The acrylic effect uses `SetWindowCompositionAttribute`, as GPUI does. Microsoft does not

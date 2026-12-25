@@ -310,15 +310,17 @@ fn entry(item: &Item) -> Entry {
 
 /// Commands that make sense for a folder on a server.
 pub fn works(command: Command) -> bool {
-    matches!(command, Command::Rename | Command::NewFolder)
-        || works_in_archives(command)
-            && !matches!(
-                command,
-                Command::ExtractHere
-                    | Command::ExtractToOtherPane
-                    | Command::TestArchive
-                    | Command::ToggleFlat
-            )
+    matches!(
+        command,
+        Command::Rename | Command::NewItem | Command::NewFolder
+    ) || works_in_archives(command)
+        && !matches!(
+            command,
+            Command::ExtractHere
+                | Command::ExtractToOtherPane
+                | Command::TestArchive
+                | Command::ToggleFlat
+        )
 }
 
 impl Browser {

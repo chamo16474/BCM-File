@@ -134,6 +134,8 @@ pub enum Backdrop {
     /// Blurs whatever is behind the window.
     #[default]
     Acrylic,
+    /// The blurred desktop picture, drawn by the program itself.
+    Wallpaper,
     /// A hint of the wallpaper, as in the settings of Windows.
     Mica,
     Solid,
@@ -243,6 +245,9 @@ pub struct Settings {
     pub saved_searches: Vec<SavedSearch>,
     /// Command IDs, separators and own buttons, in order.
     pub toolbar: Vec<String>,
+    /// Which changes `upgrade` has made already. Missing in old files.
+    #[serde(default)]
+    pub toolbar_version: u32,
     pub toolbar_size: ToolSize,
     pub toolbar_place: Place,
     pub toolbar_labels: bool,
@@ -267,7 +272,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let toolbar = [
-            Some(Command::NewFolder),
+            Some(Command::NewItem),
             None,
             Some(Command::Cut),
             Some(Command::Copy),
@@ -311,6 +316,7 @@ impl Default for Settings {
                 .iter()
                 .map(|tool| tool.map_or(SEPARATOR, Command::id).to_owned())
                 .collect(),
+            toolbar_version: TOOLBAR_VERSION,
             toolbar_size: ToolSize::default(),
             toolbar_place: Place::default(),
             toolbar_labels: false,
@@ -330,6 +336,8 @@ impl Default for Settings {
 }
 
 const MAX_RECENT: usize = 20;
+/// 1: "New" with its list took the place of "New folder".
+const TOOLBAR_VERSION: u32 = 1;
 
 impl Settings {
     pub fn keys(&self, command: Command) -> Vec<String> {
@@ -337,6 +345,18 @@ impl Settings {
             Some(keys) => keys.clone(),
             None => command.default_keys().iter().map(|k| (*k).into()).collect(),
         }
+    }
+
+    /// Brings settings of older versions up to date, once. What the user changes later stays.
+    fn upgrade(&mut self) {
+        let new = Command::NewItem.id();
+        if self.toolbar_version < 1 && !self.toolbar.iter().any(|id| id == new) {
+            let old = Command::NewFolder.id();
+            if let Some(tool) = self.toolbar.iter_mut().find(|id| *id == old) {
+                new.clone_into(tool);
+            }
+        }
+        self.toolbar_version = TOOLBAR_VERSION;
     }
 
     /// Only what describes the look and the keys. No folder or file names.
@@ -435,10 +455,12 @@ impl SettingsFile {
             }
             Err(source) => return Err(self.io(source)),
         };
-        let settings = toml::from_str(&text).map_err(|source| SettingsError::Invalid {
-            path: self.path.clone(),
-            source: Box::new(source),
-        })?;
+        let mut settings: Settings =
+            toml::from_str(&text).map_err(|source| SettingsError::Invalid {
+                path: self.path.clone(),
+                source: Box::new(source),
+            })?;
+        settings.upgrade();
         self.protected = false;
         Ok(settings)
     }
@@ -463,6 +485,20 @@ impl SettingsFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_of_new_items_replaces_the_folder_button_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        std::fs::write(&path, r#"toolbar = ["edit.cut", "new.folder"]"#).unwrap();
+        let mut file = SettingsFile::new(path);
+        let mut settings = file.load().unwrap();
+        assert_eq!(settings.toolbar, ["edit.cut", "new.item"]);
+        // The user wants the old button back.
+        settings.toolbar = vec!["new.folder".into()];
+        file.save(&settings).unwrap();
+        assert_eq!(file.load().unwrap().toolbar, ["new.folder"]);
+    }
 
     #[test]
     fn columns_return_to_their_place() {

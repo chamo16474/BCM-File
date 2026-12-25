@@ -44,6 +44,12 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-25
 
+### 23:50 Third feedback of the owner: the toolbar editor and "New"
+- **"New" in the toolbar** opens a list, as in Explorer: folder, text file, shortcut, and every type that the programs on the computer offer, with their icons. The new file is selected and asks for its name. The old button "New folder" is replaced once in saved settings, and can be switched on again.
+- **Toolbar in the settings:** a preview that looks like the toolbar. Buttons are dragged in it, or clicked and moved with buttons or arrow keys. Below is a switch for every button, in groups. The search of the settings finds single buttons.
+- **"Wallpaper" as a material of the window:** Windows blurs nothing on the desktop of the owner, not even in Explorer (its menu in the owner's picture has one plain color). This glass is made by the program, so it works there. See decision 0014.
+- **Tried with the real program** in new test folders: a folder and a Word document were made with the keyboard.
+
 ### 22:30 Second feedback of the owner: see-through window, settings, Home
 - **See-through window:** the whole window is Acrylic now, also behind the files. Settings > Appearance has the material (Acrylic, Mica, solid), the strength from 0 to 100 percent, and a switch for a solid file list. See decision 0014.
 - **Home:** a page with the user's folders, the drives with their free space, clouds, servers, favorites and recent folders. It opens from the sidebar, from the house in the path, and with Alt+Home. It is also the start page if no tabs are remembered.

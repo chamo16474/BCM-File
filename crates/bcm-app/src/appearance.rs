@@ -218,7 +218,8 @@ pub fn set_backdrop(window: &mut Window, backdrop: Backdrop, base: u32) {
         Backdrop::Mica => {
             window.set_background_appearance(WindowBackgroundAppearance::MicaBackdrop);
         }
-        Backdrop::Solid => {}
+        // The wallpaper is drawn in the window, so Windows sees a solid window.
+        Backdrop::Solid | Backdrop::Wallpaper => {}
     }
 }
 

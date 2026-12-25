@@ -44,11 +44,13 @@ mod settings_page;
 mod tab;
 mod tasks;
 mod toolbar;
+mod toolbar_editor;
 mod tools;
 mod ui;
 mod updates;
 mod vault;
 mod views;
+mod wallpaper;
 #[cfg(test)]
 mod window_tests;
 

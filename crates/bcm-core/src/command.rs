@@ -96,6 +96,7 @@ commands! {
     DeletePermanently, "edit.delete-permanently", "Delete permanently", ["shift-delete"];
     SelectAll, "edit.select-all", "Select all", ["ctrl-a"];
     InvertSelection, "edit.invert-selection", "Invert selection", [];
+    NewItem, "new.item", "New: a folder, text file and more", [];
     NewFolder, "new.folder", "New folder", ["ctrl-shift-n"];
     NewFile, "new.file", "New file", [];
     ExtractHere, "archive.extract", "Extract here", ["ctrl-shift-x"];
@@ -149,7 +150,8 @@ impl Command {
     /// For the text beside a toolbar icon.
     pub fn short_title(self) -> &'static str {
         match self {
-            Self::NewFolder => "New",
+            Self::NewItem => "New",
+            Self::NewFolder => "Folder",
             Self::GoHome => "Home",
             Self::Delete => "Delete",
             Self::ViewDetails => "Details",

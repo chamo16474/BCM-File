@@ -438,6 +438,7 @@ mod tests {
     fn nothing_that_changes_files_runs_at_home() {
         for command in [
             Command::Paste,
+            Command::NewItem,
             Command::NewFolder,
             Command::NewFile,
             Command::Delete,

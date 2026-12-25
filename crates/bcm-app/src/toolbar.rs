@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use bcm_core::category::Category;
 use bcm_core::command::Command;
 use bcm_core::settings::{CustomButton, SEPARATOR, ToolSize, ViewMode};
-use gpui::{AnyElement, App, Context, Div, Stateful, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Div, Stateful, Window, canvas, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 
 use crate::browser::Browser;
@@ -16,7 +16,7 @@ use crate::format;
 use crate::home::{is_home, works_at_home};
 use crate::language::tr;
 use crate::launch;
-use crate::ui::{button, command_icon, icon};
+use crate::ui::{DOWN, button, command_icon, icon};
 
 /// Always visible, so that nobody can lose the way back to the settings.
 const NAVIGATION: [Command; 4] = [
@@ -125,6 +125,9 @@ impl Browser {
             Some(keys) => format!("{} ({})", tr(command.title()), format::keys(keys)),
             None => tr(command.title()).to_string(),
         };
+        if command == Command::NewItem {
+            return self.new_button(label, cx);
+        }
         let (enabled, on) = (self.is_enabled(command), self.is_on(command));
         let glyph = command_icon(command);
         self.tool_button(command.id(), label, cx)
@@ -135,6 +138,27 @@ impl Browser {
             .when(labels || glyph.is_none(), |button| {
                 button.child(div().text_sm().child(tr(command.short_title())))
             })
+    }
+
+    /// Opens the list of everything that can be made.
+    fn new_button(&self, label: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let command = Command::NewItem;
+        let place = self.new_place.clone();
+        self.tool_button(command.id(), label, cx)
+            .relative()
+            .when(!self.is_enabled(command), |button| button.opacity(0.4))
+            .on_click(cx.listener(move |this, _, window, cx| this.run(command, window, cx)))
+            .children(command_icon(command).map(|glyph| icon(glyph).text_color(cx.theme().primary)))
+            .child(div().text_sm().child(tr(command.short_title())))
+            .child(icon(DOWN).text_size(px(9.)))
+            .child(
+                canvas(
+                    move |bounds, _, _| place.set(Some(bounds)),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
     }
 
     /// A button without an action. The caller adds it.
@@ -211,6 +235,8 @@ impl Browser {
                 .bg(cx.theme().border)
                 .into_any_element()
         };
+        // Drawing the button sets it again.
+        self.new_place.set(None);
         let mut tools = Vec::new();
         for id in &self.settings.toolbar {
             match tool(id, &self.settings.buttons) {

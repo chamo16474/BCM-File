@@ -1,18 +1,17 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! The settings page: look, toolbar editor, custom buttons, search and profiles.
+//! The settings page: look, custom buttons, search and profiles.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use bcm_core::command::Command;
 use bcm_core::settings::{
-    Backdrop, CustomButton, Density, Language, Place, SEPARATOR, Settings, SettingsFile,
-    ThemeChoice, ToolSize,
+    Backdrop, CustomButton, Density, Language, Place, Settings, SettingsFile, ThemeChoice, ToolSize,
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Render, Role, ScrollHandle,
-    SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Role, ScrollHandle, Stateful,
+    Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::input::{Input, InputState};
@@ -23,8 +22,8 @@ use crate::browser::{Browser, Overlay};
 use crate::direction::Directed as _;
 use crate::language::{self, tr};
 use crate::launch;
-use crate::toolbar::{Tool, tool};
-use crate::ui::{button, command_icon, icon};
+use crate::toolbar_editor;
+use crate::ui::{button, icon};
 
 const PROFILE_HINT: &str = "Name of the profile";
 const SEARCH_HINT: &str = "Search the settings";
@@ -35,6 +34,8 @@ pub struct SettingsPage {
     translucency: Entity<SliderState>,
     pub search: Entity<InputState>,
     pub topic: Topic,
+    /// The chosen button in the preview of the toolbar.
+    pub tool: Option<usize>,
     pub focus: FocusHandle,
     scroll: ScrollHandle,
     pub profile_name: Entity<InputState>,
@@ -42,39 +43,6 @@ pub struct SettingsPage {
     pub button_program: Entity<InputState>,
     pub profiles: Vec<String>,
     _changes: [Subscription; 2],
-}
-
-/// A toolbar entry that is being dragged: its ID, and its place if it is in the toolbar.
-#[derive(Clone)]
-struct DraggedTool {
-    id: String,
-    from: Option<usize>,
-}
-
-struct Label(SharedString);
-
-impl Render for Label {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded(px(6.))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().primary)
-            .text_sm()
-            .child(self.0.clone())
-    }
-}
-
-/// Moves or adds an entry so that it stands before position `to`.
-fn place_tool(toolbar: &mut Vec<String>, id: String, from: Option<usize>, to: usize) {
-    let mut to = to.min(toolbar.len());
-    if let Some(from) = from.filter(|from| *from < toolbar.len()) {
-        toolbar.remove(from);
-        to -= usize::from(from < to);
-    }
-    toolbar.insert(to, id);
 }
 
 /// Splits like a command line: spaces separate, quotes keep together.
@@ -138,6 +106,7 @@ impl SettingsPage {
             translucency,
             search,
             topic: Topic::Look,
+            tool: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             profile_name,
@@ -240,7 +209,7 @@ impl Browser {
     }
 
     /// Changes one setting and saves it.
-    fn set(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+    pub fn set(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         change(&mut self.settings);
         self.save(cx);
         cx.notify();
@@ -468,143 +437,13 @@ impl Browser {
             })
     }
 
-    fn text_button(id: &'static str, label: &'static str, cx: &App) -> Stateful<Div> {
+    pub fn text_button(id: &'static str, label: &'static str, cx: &App) -> Stateful<Div> {
         button(id, label, cx)
             .px_3()
             .h(px(30.))
             .text_sm()
             .border_color(cx.theme().border)
             .child(tr(label))
-    }
-
-    fn chip(&self, id: gpui::ElementId, entry: &str, cx: &App) -> Option<Stateful<Div>> {
-        let (glyph, label) = match tool(entry, &self.settings.buttons)? {
-            Tool::Separator => (Some("\u{e76f}"), "Separator".to_owned()),
-            Tool::Command(command) => (command_icon(command), command.title().to_owned()),
-            Tool::Custom(_, custom) => (Some("\u{e945}"), custom.name.clone()),
-        };
-        Some(
-            div()
-                .id(id)
-                .row()
-                .items_center()
-                .gap_2()
-                .h(px(30.))
-                .px_2()
-                .text_sm()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().background)
-                .cursor_grab()
-                .children(glyph.map(icon))
-                .child(tr(label)),
-        )
-    }
-
-    fn render_toolbar_editor(&self, cx: &mut Context<Self>) -> Div {
-        let ring = cx.theme().ring;
-        let shown = self.settings.toolbar.iter().enumerate();
-        let chips: Vec<_> = shown
-            .filter_map(|(at, id)| {
-                let dragged = DraggedTool {
-                    id: id.clone(),
-                    from: Some(at),
-                };
-                let chip = self.chip(("tool", at).into(), id, cx)?;
-                Some(
-                    chip.debug_selector(|| format!("tool-{at}"))
-                        .on_drag(dragged, |tool, _, _, cx| {
-                            let label = tool.id.clone().into();
-                            cx.new(|_| Label(label))
-                        })
-                        .drag_over::<DraggedTool>(move |style, _, _, _| style.border_color(ring))
-                        .on_drop(cx.listener(move |this, dropped: &DraggedTool, _, cx| {
-                            cx.stop_propagation();
-                            let dropped = dropped.clone();
-                            this.set(cx, |settings| {
-                                place_tool(&mut settings.toolbar, dropped.id, dropped.from, at);
-                            });
-                        }))
-                        .child(
-                            button(("remove-tool", at), "Remove", cx)
-                                .size(px(18.))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.set(cx, |settings| {
-                                        let id = settings.toolbar.remove(at);
-                                        settings.buttons.retain(|button| button.id() != id);
-                                    });
-                                }))
-                                .child(icon("\u{e711}").text_size(px(8.))),
-                        ),
-                )
-            })
-            .collect();
-        let others = Command::ALL.iter().map(|command| command.id());
-        let others = others.filter(|id| !self.settings.toolbar.iter().any(|shown| shown == id));
-        let available: Vec<_> = std::iter::once(SEPARATOR)
-            .chain(others)
-            .enumerate()
-            .filter_map(|(at, id)| {
-                let dragged = DraggedTool {
-                    id: id.to_owned(),
-                    from: None,
-                };
-                let chip = self.chip(("other-tool", at).into(), id, cx)?;
-                Some(
-                    chip.on_drag(dragged, |tool, _, _, cx| {
-                        let label = tool.id.clone().into();
-                        cx.new(|_| Label(label))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set(cx, |settings| settings.toolbar.push(id.to_owned()));
-                    })),
-                )
-            })
-            .collect();
-        let area = |id: &'static str| {
-            div()
-                .id(id)
-                .row()
-                .flex_wrap()
-                .gap_1()
-                .p_2()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(cx.theme().border)
-        };
-        self.block(
-            "Buttons",
-            "Drag to arrange. Click or drag one from below to add it.",
-            cx,
-        )
-        .child(
-            area("shown-tools")
-                .min_h(px(48.))
-                .drag_over::<DraggedTool>(move |style, _, _, _| style.border_color(ring))
-                .on_drop(cx.listener(|this, dropped: &DraggedTool, _, cx| {
-                    let dropped = dropped.clone();
-                    this.set(cx, |settings| {
-                        let end = settings.toolbar.len();
-                        place_tool(&mut settings.toolbar, dropped.id, dropped.from, end);
-                    });
-                }))
-                .children(chips),
-        )
-        .child(
-            area("other-tools")
-                .max_h(px(170.))
-                .overflow_y_scroll()
-                .drag_over::<DraggedTool>(move |style, _, _, _| style.border_color(ring))
-                // Dragging an entry out of the toolbar removes it.
-                .on_drop(cx.listener(|this, dropped: &DraggedTool, _, cx| {
-                    if let Some(from) = dropped.from {
-                        this.set(cx, |settings| drop(settings.toolbar.remove(from)));
-                    }
-                }))
-                .children(available),
-        )
     }
 
     /// The rows of one topic, or of every topic while something is searched.
@@ -662,11 +501,12 @@ impl Browser {
             Topic::Look,
             "\u{e81e}",
             "Window material",
-            "Acrylic blurs what is behind the window. Mica shows a hint of the wallpaper.",
+            "Acrylic blurs what is behind the window, if Windows can. Wallpaper always blurs your desktop picture.",
             self.choice(
                 "backdrop",
                 &[
                     ("Acrylic", Backdrop::Acrylic),
+                    ("Wallpaper", Backdrop::Wallpaper),
                     ("Mica", Backdrop::Mica),
                     ("Solid", Backdrop::Solid),
                 ],
@@ -895,8 +735,10 @@ impl Browser {
                 this.settings.smart_toolbar = on;
             })
         );
-        if wanted(Topic::Toolbar, "Buttons", "Drag to arrange.") {
-            let editor = self.render_toolbar_editor(cx);
+        let editor = wanted(Topic::Toolbar, toolbar_editor::TITLE, toolbar_editor::ABOUT);
+        if editor || self.finds_tools(&query) {
+            // Found by the name of a button, only the switches that fit are shown.
+            let editor = self.render_toolbar_editor(if editor { "" } else { &query }, cx);
             rows.push((Topic::Toolbar, editor.into_any_element()));
         }
         if wanted(Topic::Toolbar, "Own button", "Starts a program.") {
@@ -1065,7 +907,7 @@ impl Browser {
     }
 
     /// A setting that needs the whole width below its title.
-    fn block(&self, title: &'static str, about: &'static str, cx: &App) -> Div {
+    pub fn block(&self, title: &'static str, about: &'static str, cx: &App) -> Div {
         div()
             .flex()
             .flex_none()
@@ -1261,20 +1103,6 @@ fn toml_text(settings: &Settings) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tools_move_before_the_place_where_they_are_dropped() {
-        let list = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
-        let mut toolbar = list("a b c d");
-        place_tool(&mut toolbar, "a".into(), Some(0), 2);
-        assert_eq!(toolbar, list("b a c d"));
-        place_tool(&mut toolbar, "d".into(), Some(3), 0);
-        assert_eq!(toolbar, list("d b a c"));
-        place_tool(&mut toolbar, "x".into(), None, 9);
-        assert_eq!(toolbar, list("d b a c x"));
-        place_tool(&mut toolbar, "b".into(), Some(1), 1);
-        assert_eq!(toolbar, list("d b a c x"));
-    }
 
     #[test]
     fn command_lines_are_split_at_spaces_outside_quotes() {

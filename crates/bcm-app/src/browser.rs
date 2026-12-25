@@ -2,9 +2,10 @@
 
 //! The main window's state and what every command does. Drawing is in `ui`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -27,9 +28,9 @@ use bcm_ops::journal::Recovered;
 use bcm_ops::{Kind, Operation, Queue};
 use bcm_shell_host::{NetworkAction, Request};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Hsla, Pixels,
-    RenderImage, ScrollHandle, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
-    WeakEntity, Window, px, rgba,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, FocusHandle, Hsla,
+    Pixels, RenderImage, ScrollHandle, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, WeakEntity, Window, px, rgba,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Theme, ThemeMode};
@@ -54,6 +55,7 @@ use crate::tab::{LoadState, Pick, Tab};
 use crate::tasks::Task;
 use crate::vault;
 use crate::views::Level;
+use crate::wallpaper::Wallpaper;
 
 /// How often to look for changed Windows settings and drives.
 const POLL_WINDOWS: Duration = Duration::from_secs(2);
@@ -138,6 +140,7 @@ pub struct Browser {
     /// The colors in use, and the backdrop. `Solid` if nothing shines through.
     palette: Palette,
     backdrop: Option<(Backdrop, u32)>,
+    pub wallpaper: Wallpaper,
     pub conditions: Conditions,
     pub overlay: Overlay,
     pub palette_selected: usize,
@@ -164,6 +167,10 @@ pub struct Browser {
     pub menu_focus: FocusHandle,
     /// How much Windows added to the last menu, to leave room for it.
     pub menu_extra: f32,
+    /// What "New" of Windows had the last time.
+    pub new_items: Vec<bcm_shell_host::MenuItem>,
+    /// Where the button "New" was drawn, for its list.
+    pub new_place: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// What the running command applies to, instead of the selection.
     pub acting_on: Option<Vec<PathBuf>>,
     /// `acting_on` is not in the shown folder: a place in the sidebar, or a found file.
@@ -286,6 +293,12 @@ impl Browser {
             cx.subscribe_in(&sidebar_input, window, |_, _, _: &InputEvent, _, cx| {
                 cx.notify();
             }),
+            cx.observe_window_bounds(window, |this, _, cx| {
+                // The part of the wallpaper behind the window is another one now.
+                if this.on_wallpaper() {
+                    cx.notify();
+                }
+            }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.apply_theme(window, cx);
             }),
@@ -307,6 +320,7 @@ impl Browser {
             children: HashMap::new(),
             palette: Palette::new(false, None, true),
             backdrop: None,
+            wallpaper: Wallpaper::default(),
             conditions: Conditions::read(),
             overlay: Overlay::None,
             palette_selected: 0,
@@ -330,6 +344,8 @@ impl Browser {
             context: None,
             menu_focus: cx.focus_handle(),
             menu_extra: context::USUAL,
+            new_items: Vec::new(),
+            new_place: Rc::default(),
             acting_on: None,
             acting_elsewhere: false,
             acting_on_file: false,
@@ -1343,7 +1359,13 @@ impl Browser {
             self.backdrop = Some((wanted, base));
             appearance::set_backdrop(window, wanted, base);
         }
+        self.follow_wallpaper(cx);
         cx.notify();
+    }
+
+    /// What the window is made of now, which is not always what the settings say.
+    pub fn shown_backdrop(&self) -> Option<Backdrop> {
+        self.backdrop.map(|(backdrop, _)| backdrop)
     }
 
     /// The color behind everything.
@@ -1385,6 +1407,7 @@ impl Browser {
                         this.conditions = conditions;
                         this.apply_theme(window, cx);
                     }
+                    this.follow_wallpaper(cx);
                     if this.drives != drives {
                         this.drives = drives;
                         cx.notify();
@@ -1647,6 +1670,7 @@ impl Browser {
                     None => self.message = Some("Select something first.".into()),
                 }
             }
+            Command::NewItem => self.open_new_menu(window, cx),
             Command::NewFolder => {
                 let folder = self.tab().path.clone();
                 self.ask_name(Naming::Folder(folder), window, cx);
@@ -1778,6 +1802,7 @@ pub fn works_in_archives(command: Command) -> bool {
         Command::Cut
             | Command::Copy
             | Command::Rename
+            | Command::NewItem
             | Command::NewFolder
             | Command::NewFile
             | Command::MoveToOtherPane

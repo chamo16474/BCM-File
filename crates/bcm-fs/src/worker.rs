@@ -104,11 +104,15 @@ mod tests {
         let workers = Workers::new(Duration::from_millis(50));
         let (dead, alive) = (Path::new(r"\\dead\share"), Path::new(r"\\alive\share"));
         let (release, wait) = channel::<()>();
+        let (begin, begun) = channel();
         workers
             .submit(dead, move || {
+                begin.send(()).unwrap();
                 let _ = wait.recv();
             })
             .unwrap();
+        // On a busy computer the thread can start late.
+        begun.recv_timeout(Duration::from_secs(5)).unwrap();
         std::thread::sleep(Duration::from_millis(150));
 
         let start = Instant::now();
@@ -122,7 +126,10 @@ mod tests {
 
         // It works again after the server answers.
         release.send(()).unwrap();
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(workers.submit(dead, || {}), Ok(()));
+        let start = Instant::now();
+        while workers.submit(dead, || {}).is_err() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

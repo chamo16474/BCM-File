@@ -61,7 +61,7 @@ const ADD: &str = "\u{e710}";
 const CLOSE: &str = "\u{e711}";
 const HOUSE: &str = "\u{e80f}";
 const RIGHT: &str = "\u{e76c}";
-const DOWN: &str = "\u{e70d}";
+pub const DOWN: &str = "\u{e70d}";
 
 const LIST_WIDTH: f32 = 280.;
 const GRID_WIDTH: f32 = 132.;
@@ -162,6 +162,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::Redo => "\u{e7a6}",
         Command::Delete => "\u{e74d}",
         Command::SelectAll => "\u{e8b3}",
+        Command::NewItem => "\u{ecc8}",
         Command::NewFolder => "\u{e8f4}",
         Command::NewFile => "\u{e8a5}",
         Command::Open => "\u{e8e5}",
@@ -186,6 +187,26 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::ConvertImages => "\u{e91b}",
         Command::RenameWithPlugin | Command::ReportWithPlugin => "\u{ea86}",
         Command::Checksums => "\u{e928}",
+        Command::CloseTab | Command::ClosePane => "\u{e711}",
+        Command::SwitchPane => "\u{e8ab}",
+        Command::EditPath => "\u{e70f}",
+        Command::ToggleThumbnails => "\u{e8b9}",
+        Command::ThemeSystem => "\u{e770}",
+        Command::ContextMenu => "\u{e712}",
+        Command::CopyToOtherPane => "\u{f413}",
+        Command::MoveToOtherPane => "\u{e8de}",
+        Command::InvertSelection => "\u{e762}",
+        Command::SplitFile => "\u{e8c6}",
+        Command::JoinParts => "\u{e71b}",
+        Command::ShowChanges => "\u{e81c}",
+        Command::VerifyCopies => "\u{e73e}",
+        Command::DisconnectDrive => "\u{e8cd}",
+        Command::ReconnectDrive => "\u{e8ce}",
+        Command::UseAsDefault => "\u{e8fb}",
+        Command::ExportProfile => "\u{ede1}",
+        Command::ImportProfile => "\u{e8b5}",
+        Command::CheckForUpdates => "\u{e895}",
+        Command::ReportProblem => "\u{ed15}",
         _ => return None,
     })
 }
@@ -1854,7 +1875,8 @@ impl Render for Browser {
             .flex_col()
             .when(crate::direction::is_right_to_left(), |div| div.text_right())
             .text_color(cx.theme().foreground)
-            .bg(self.window_color(cx))
+            .when(!self.on_wallpaper(), |root| root.bg(self.window_color(cx)))
+            .children(self.render_wallpaper(window, cx))
             .on_action(cx.listener(|this, run: &Run, window, cx| {
                 // A dialog has to be closed first.
                 if this.overlay == Overlay::None
