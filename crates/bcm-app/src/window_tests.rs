@@ -909,6 +909,68 @@ fn a_folder_is_locked_and_unlocked_with_the_recovery_key(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_locked_file_is_looked_into_without_writing_anything(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["diary/monday.txt", "diary/sun.png", "other.txt"]);
+    let from = window.root.join("from");
+    image::RgbImage::new(40, 20)
+        .save(from.join("diary/sun.png"))
+        .unwrap();
+    window.select("diary");
+    window.run(Command::Lock);
+    window.fill(&["rain on the roof", "rain on the roof"]);
+    window.wait_for_page();
+    window.click("button-Keep the originals");
+    let count = || fs::read_dir(&from).unwrap().count();
+    let before = count();
+
+    window.select("diary.bcmlock");
+    window.run(Command::LookInside);
+    window.fill(&["wrong password"]);
+    window.wait("another question", |browser| {
+        browser.overlay == Overlay::Form
+    });
+    window.fill(&["rain on the roof"]);
+    window.wait_for_page();
+    let place = |window: &mut Fixture, name: &str| {
+        window.read(|browser| match &browser.results {
+            Some(Page::Inside(page)) => {
+                let mut items = page.opened.items.iter();
+                items.position(|item| item.path.ends_with(name)).unwrap()
+            }
+            _ => panic!("not inside"),
+        })
+    };
+    let shown = |browser: &Browser, picture: bool| match &browser.results {
+        Some(Page::Inside(page)) => match &page.content {
+            Content::Text(lines) => !picture && lines[0] == "text of diary/monday.txt",
+            Content::Picture { size, .. } => picture && *size == Some((40, 20)),
+            _ => false,
+        },
+        _ => false,
+    };
+    let text = place(&mut window, "monday.txt");
+    window.click(&format!("inside-{text}"));
+    window.wait("the text", |browser| shown(browser, false));
+    assert!(window.debug_bounds("inside-text").is_some());
+    let sun = place(&mut window, "sun.png");
+    window.click(&format!("inside-{sun}"));
+    window.wait("the picture", |browser| shown(browser, true));
+    assert!(window.debug_bounds("inside-picture").is_some());
+    assert_eq!(count(), before);
+
+    window.click("button-Take out a copy");
+    window.wait_for_file(&from.join("sun.png"), true);
+    assert_eq!(
+        window.wait_for_tasks(),
+        "Took out sun.png. This copy is not locked."
+    );
+    assert_eq!(count(), before + 1);
+    // Closing forgets the key and the contents.
+    window.simulate_keystrokes("escape");
+    assert!(window.read(|browser| browser.results.is_none()));
+}
+
+#[gpui::test]
 fn shredding_asks_first(cx: &mut TestAppContext) {
     let mut window = open(cx, &["old/a.txt", "old/b.txt", "stay.txt"]);
     window.select("old");
@@ -1345,6 +1407,47 @@ fn new_drives_are_noticed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_window_can_be_read_from_right_to_left(cx: &mut TestAppContext) {
+    let settings = Settings {
+        right_to_left: true,
+        default_view: bcm_core::settings::FolderView {
+            mode: bcm_core::settings::ViewMode::Grid,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut window = open_with(cx, &["a.txt", "b.txt"], settings);
+    let sidebar = window.debug_bounds("sidebar").unwrap();
+    let (a, b) = (
+        window.debug_bounds("item-a.txt").unwrap(),
+        window.debug_bounds("item-b.txt").unwrap(),
+    );
+    assert!(a.right() <= sidebar.left(), "{a:?} {sidebar:?}");
+    assert!(b.right() <= a.left(), "{b:?} {a:?}");
+    // The arrow keys follow what the eyes see.
+    window.select("a.txt");
+    window.simulate_keystrokes("left");
+    assert_eq!(window.read(|browser| browser.tab().selected), Some(1));
+    window.simulate_keystrokes("right");
+    assert_eq!(window.read(|browser| browser.tab().selected), Some(0));
+    // The menu opens to the left of the mouse.
+    let at = a.center();
+    window.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    window.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+    window.wait("the menu", |browser| browser.overlay == Overlay::Menu);
+    let browser = window.browser.clone();
+    window.update(|_, cx| {
+        browser.update(cx, |this, cx| {
+            this.settings.right_to_left = false;
+            crate::direction::set(false, cx);
+        });
+    });
+    window.simulate_keystrokes("escape");
+    let sidebar = window.debug_bounds("sidebar").unwrap();
+    assert!(window.debug_bounds("item-a.txt").unwrap().left() >= sidebar.right());
+}
+
+#[gpui::test]
 fn the_language_changes_at_once_and_english_commands_still_work(cx: &mut TestAppContext) {
     let mut window = open(cx, &["Copy.txt"]);
     window.simulate_keystrokes("ctrl-,");
@@ -1364,6 +1467,31 @@ fn the_language_changes_at_once_and_english_commands_still_work(cx: &mut TestApp
         let theme = window.read(|browser| browser.settings.theme);
         assert_eq!(theme, ThemeChoice::Dark, "{text}");
     }
+}
+
+#[gpui::test]
+fn a_plugin_reports_and_the_text_is_saved(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "b.txt"]);
+    let (from, plugins) = (window.root.join("from"), window.root.join("Plugins"));
+    fs::write(from.join("a.txt"), "1\n2\n").unwrap();
+    fs::create_dir_all(&plugins).unwrap();
+    // A plugin that only renames is left out.
+    for name in ["spaces", "count"] {
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plugins");
+        let name = format!("{name}.wasm");
+        fs::copy(sample.join(&name), plugins.join(&name)).unwrap();
+    }
+    window.run(Command::Refresh);
+    window.select("a.txt");
+    window.run(Command::ReportWithPlugin);
+    window.wait("the form", |browser| browser.overlay == Overlay::Form);
+    let browser = window.browser.clone();
+    window.update(|_, cx| browser.update(cx, |this, cx| this.change_field(1, 1, cx)));
+    window.fill(&[]);
+    let report = from.join("Report of count.txt");
+    window.wait_for_file(&report, true);
+    let text = fs::read_to_string(report).unwrap();
+    assert_eq!(text, "2 lines in the selected files\r\n");
 }
 
 #[gpui::test]

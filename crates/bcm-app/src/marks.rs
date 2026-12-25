@@ -13,6 +13,7 @@ use gpui::{AnyElement, App, Context, Div, Hsla, Role, Window, div, prelude::*, p
 use gpui_component::ActiveTheme;
 
 use crate::browser::{Browser, lock};
+use crate::direction::Directed as _;
 use crate::form::Ask;
 use crate::operations::items_text;
 use crate::pages::{Page, cell, row, tool};
@@ -49,7 +50,7 @@ pub fn dot(color: Color, cx: &App) -> Div {
 pub fn signs(mark: &Mark, cx: &App) -> Div {
     let theme = cx.theme();
     div()
-        .flex()
+        .row()
         .flex_none()
         .max_w(px(260.))
         .overflow_hidden()

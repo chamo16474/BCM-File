@@ -19,6 +19,7 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 
 use crate::browser::{Browser, Overlay};
+use crate::direction::Directed as _;
 use crate::language::{self, tr};
 use crate::toolbar::{Tool, tool};
 use crate::ui::{button, command_icon, icon};
@@ -148,7 +149,7 @@ fn section(title: &'static str) -> Div {
 
 fn row(label: &'static str, control: impl IntoElement) -> Div {
     div()
-        .flex()
+        .row()
         .items_center()
         .justify_between()
         .gap_4()
@@ -322,6 +323,7 @@ impl Browser {
     fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.language = language;
         language::set(language);
+        crate::direction::set(self.settings.right_to_left, cx);
         let page = [
             (&self.page.profile_name, PROFILE_HINT),
             (&self.page.button_name, NAME_HINT),
@@ -392,7 +394,7 @@ impl Browser {
                 }))
                 .child(tr(label))
         });
-        div().flex().gap_1().children(buttons.collect::<Vec<_>>())
+        div().row().gap_1().children(buttons.collect::<Vec<_>>())
     }
 
     fn switch(
@@ -429,7 +431,7 @@ impl Browser {
         Some(
             div()
                 .id(id)
-                .flex()
+                .row()
                 .items_center()
                 .gap_2()
                 .h(px(30.))
@@ -509,7 +511,7 @@ impl Browser {
         let area = |id: &'static str| {
             div()
                 .id(id)
-                .flex()
+                .row()
                 .flex_wrap()
                 .gap_1()
                 .p_2()
@@ -624,6 +626,19 @@ impl Browser {
                 ),
             ))
             .child(row(
+                "Read from right to left",
+                self.choice(
+                    "direction",
+                    &[("Off", false), ("On", true)],
+                    settings.right_to_left,
+                    cx,
+                    |this, on, _, cx| {
+                        this.settings.right_to_left = on;
+                        crate::direction::set(on, cx);
+                    },
+                ),
+            ))
+            .child(row(
                 "Theme",
                 self.choice(
                     "theme",
@@ -650,7 +665,7 @@ impl Browser {
             .child(row(
                 "Translucency (0 switches it off)",
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_3()
                     .child(div().text_sm().text_color(muted).child(opacity))
@@ -727,7 +742,7 @@ impl Browser {
             .child(section("Own button"))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .gap_2()
                     .child(div().w(px(160.)).child(Input::new(&self.page.button_name)))
                     .child(div().flex_1().child(Input::new(&self.page.button_program)))
@@ -756,7 +771,7 @@ impl Browser {
             .child(section("Profiles"))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.page.profile_name)))
                     .child(
@@ -772,7 +787,7 @@ impl Browser {
                         cx.listener(|this, _, window, cx| this.reset_settings(window, cx)),
                     )),
             )
-            .child(div().pt_2().flex().flex_wrap().gap_1().children(profiles))
+            .child(div().pt_2().row().flex_wrap().gap_1().children(profiles))
             .child(div().pt_1().text_xs().text_color(muted).child(tr(
                 "To import a profile, select its file and run \"Import the selected profile\".",
             )))

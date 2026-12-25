@@ -13,7 +13,7 @@ use std::time::Duration;
 use bcm_core::category::Category;
 use bcm_fs::entry::Entry;
 use bcm_fs::path::open_without_download;
-use bcm_search::content::read_text;
+use bcm_search::content::{read_text, text_in};
 use bcm_shell_host::{Picture, Request, Response};
 use gpui::{RenderImage, SharedString};
 use image::{DynamicImage, Frame, ImageDecoder, ImageReader, Limits, RgbaImage};
@@ -54,8 +54,12 @@ pub enum Way {
 
 pub fn way(entry: &Entry) -> Way {
     let extension = entry.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let extension = extension.to_ascii_lowercase();
-    match extension.as_str() {
+    way_of(&extension.to_ascii_lowercase())
+}
+
+/// The way for a file name ending in small letters.
+fn way_of(extension: &str) -> Way {
+    match extension {
         "bmp" | "gif" | "ico" | "jfif" | "jpeg" | "jpg" | "png" | "tga" | "tif" | "tiff"
         | "webp" => Way::Decode,
         "pdf" => Way::Pages,
@@ -221,6 +225,38 @@ pub fn preview(path: &Path, entry: &Entry, page: u32, largest: u32, shell: &Shel
         },
         Way::Markdown => text(true),
         Way::Text | Way::Unknown => text(false),
+    }
+}
+
+/// Can be larger than a text, because a part of a picture is no picture.
+const MOST_IN_MEMORY: u64 = 64 << 20;
+
+pub fn is_picture(name: &Path) -> bool {
+    let extension = name.extension().unwrap_or_default().to_string_lossy();
+    way_of(&extension.to_lowercase()) == Way::Decode
+}
+
+/// How much of a file `from_memory` can use.
+pub fn needed_in_memory(name: &Path) -> u64 {
+    match is_picture(name) {
+        true => MOST_IN_MEMORY,
+        false => MOST_TEXT,
+    }
+}
+
+/// Shows a file that exists only in memory. No other program sees it.
+pub fn from_memory(name: &Path, mut bytes: Vec<u8>, largest: u32) -> Content {
+    if is_picture(name) {
+        return match decode_from(Cursor::new(bytes), largest) {
+            Ok((picture, size)) => drawn(picture, Some(size), None),
+            Err(error) => Content::Note(format!("This picture cannot be shown: {error}")),
+        };
+    }
+    bytes.truncate(MOST_TEXT as usize);
+    match text_in(bytes) {
+        Some(text) if text.is_empty() => Content::Note("This file is empty.".to_owned()),
+        Some(text) => lines(&text),
+        None => Content::Note("Take this file out to open it.".to_owned()),
     }
 }
 

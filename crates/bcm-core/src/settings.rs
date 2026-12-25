@@ -203,6 +203,8 @@ pub struct SavedSearch {
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
     pub language: Language,
+    /// Mirrors the window, for languages such as Arabic and Hebrew.
+    pub right_to_left: bool,
     pub theme: ThemeChoice,
     pub density: Density,
     pub show_hidden: bool,
@@ -271,6 +273,7 @@ impl Default for Settings {
         ];
         Self {
             language: Language::default(),
+            right_to_left: false,
             theme: ThemeChoice::default(),
             density: Density::default(),
             show_hidden: false,

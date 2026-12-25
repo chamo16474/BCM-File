@@ -3,18 +3,21 @@
 //! Dialogs of the smaller power tools.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bcm_fs::entry::local_time;
+use bcm_fs::entry::{Entry, local_time};
 use bcm_ops::batch::{self, Letters, Rules};
 use bcm_ops::compare::{self, Do};
 use bcm_ops::diff::{self, Pair};
 use bcm_ops::hash::{self, Algorithm};
+use bcm_ops::items::move_to_free_name;
 use bcm_ops::{Change, Control, duplicates, sizes, split};
+use bcm_plugin::Abilities;
 use bcm_search::content::read_text;
-use gpui::{Context, SharedString, Window};
+use gpui::{ClipboardItem, Context, SharedString, Window};
 
 use crate::archives::files_text;
 use crate::browser::{Browser, Overlay, Pane};
@@ -45,14 +48,15 @@ fn rules(answers: &Answers) -> Rules {
     }
 }
 
-type Suggested = (String, Result<Vec<String>, String>);
+type Answered<T> = Vec<(String, Result<T, String>)>;
 
-/// What every plugin in the folder suggests. Fails without a reason if there are none.
-fn ask_all(
+/// What every plugin in the folder answers. `None` is for a plugin that does something else.
+/// Fails without a reason if there are none.
+fn ask_all<T>(
     folder: &Path,
-    items: &[bcm_plugin::Item],
     control: &Control,
-) -> Result<Vec<Suggested>, Option<std::io::Error>> {
+    ask: impl Fn(&[u8], Abilities) -> Option<Result<T, String>>,
+) -> Result<Answered<T>, Option<std::io::Error>> {
     std::fs::create_dir_all(folder)?;
     let mut answers = Vec::new();
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder)?
@@ -66,6 +70,7 @@ fn ask_all(
         return Err(None);
     }
     files.sort();
+    let any = !files.is_empty();
     for file in files {
         if control.is_cancelled() {
             return Ok(Vec::new());
@@ -77,12 +82,70 @@ fn ask_all(
                 return Err("this file is too large for a plugin".to_owned());
             }
             let plugin = std::fs::read(&file).map_err(|error| error.to_string())?;
-            bcm_plugin::suggest(&plugin, items).map_err(|error| error.to_string())
+            let abilities = bcm_plugin::abilities(&plugin).map_err(|error| error.to_string())?;
+            ask(&plugin, abilities).transpose()
         };
-        let answer = read().map_err(|error| format!("{name}: {error}"));
+        let answer = match read() {
+            Ok(Some(answer)) => Ok(answer),
+            Ok(None) => continue,
+            Err(error) => Err(format!("{name}: {error}")),
+        };
         answers.push((name.into_owned(), answer));
     }
-    Ok(answers)
+    match any && answers.is_empty() {
+        true => Err(None),
+        false => Ok(answers),
+    }
+}
+
+/// The contents for a report. Files that are only online are not downloaded for it.
+fn contents(folder: &Path, entries: &[Entry]) -> Result<Vec<Vec<u8>>, String> {
+    let read = |entry: &Entry| !entry.is_dir() && !entry.is_link();
+    let total: u64 = entries.iter().filter(|e| read(e)).map(|e| e.size).sum();
+    if total > bcm_plugin::MOST_CONTENT {
+        let most = bcm_plugin::MOST_CONTENT >> 20;
+        return Err(format!("select files with less than {most} MB together"));
+    }
+    if entries
+        .iter()
+        .any(|entry| read(entry) && entry.is_online_only())
+    {
+        return Err("some of the files are only online".to_owned());
+    }
+    let mut contents = Vec::new();
+    for entry in entries {
+        let mut content = Vec::new();
+        if read(entry) {
+            use std::io::Read;
+            let path = folder.join(&entry.name);
+            let file = bcm_fs::path::open_without_download(&path).map_err(|e| e.to_string())?;
+            // It may have grown since it was listed.
+            let most = bcm_plugin::MOST_CONTENT;
+            file.take(most)
+                .read_to_end(&mut content)
+                .map_err(|e| e.to_string())?;
+        }
+        contents.push(content);
+    }
+    Ok(contents)
+}
+
+/// A new file with a free name. Nothing is replaced.
+fn save_report(folder: &Path, plugin: &str, text: &str) -> Result<PathBuf, String> {
+    let part = folder.join(format!(".bcm-report-{}.part", std::process::id()));
+    let problem = |error: std::io::Error| error.to_string();
+    let mut file = std::fs::File::create_new(&part).map_err(problem)?;
+    let written = std::io::Write::write_all(&mut file, text.replace('\n', "\r\n").as_bytes());
+    drop(file);
+    let name = OsString::from(format!("Report of {plugin}.txt"));
+    let moved = written
+        .map_err(problem)
+        .and_then(|()| move_to_free_name(&part, folder, &name).map_err(|e| e.to_string()));
+    if moved.is_err() {
+        // Made above, so it is ours.
+        let _ = std::fs::remove_file(&part);
+    }
+    moved
 }
 
 fn outlook(plans: Result<Vec<batch::Planned>, String>) -> Vec<(String, Tone)> {
@@ -266,7 +329,13 @@ impl Browser {
             None,
             window,
             cx,
-            move |control| ask_all(&place, &given, control).map_err(|error| (place, error)),
+            move |control| {
+                let ask = |plugin: &[u8], can: Abilities| {
+                    let names = can.renames.then(|| bcm_plugin::suggest(plugin, &given));
+                    names.map(|names| names.map_err(|error| error.to_string()))
+                };
+                ask_all(&place, control, ask).map_err(|error| (place, error))
+            },
             move |this, answers, window, cx| {
                 let answers = match answers {
                     Ok(answers) if answers.is_empty() => return,
@@ -316,6 +385,126 @@ impl Browser {
 }
 
 impl Browser {
+    /// Asks all plugins for a report about the selected items, and shows it.
+    pub fn ask_reports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        const LINES: usize = 14;
+        let tab = self.tab();
+        let folder = tab.path.clone();
+        let entries: Vec<Entry> = tab.marked_entries().cloned().collect();
+        if entries.is_empty() {
+            self.message = Some("Select something first.".into());
+            return;
+        }
+        let place = self.data_folder.join("Plugins");
+        let title = format!("Report about {}", items_text(entries.len()));
+        let from = folder.clone();
+        let work = move |control: &Control| {
+            let given: Vec<bcm_plugin::Item> = entries
+                .iter()
+                .map(|entry| bcm_plugin::Item {
+                    name: entry.name.to_string_lossy().into_owned(),
+                    is_folder: entry.is_dir(),
+                    size: entry.size,
+                    modified: crate::format::date(entry.modified),
+                })
+                .collect();
+            let ask = |plugin: &[u8], can: Abilities| {
+                can.reports.then(|| {
+                    let contents = match can.reads_content {
+                        true => contents(&from, &entries)?,
+                        false => Vec::new(),
+                    };
+                    let report = bcm_plugin::report(plugin, &given, &contents);
+                    report.map_err(|error| error.to_string())
+                })
+            };
+            ask_all(&place, control, ask).map_err(|error| (place, error))
+        };
+        let then = move |this: &mut Self, answers, window: &mut Window, cx: &mut Context<Self>| {
+            let answers: Answered<String> = match answers {
+                Ok(answers) => answers,
+                Err((place, error)) => {
+                    let place: PathBuf = place;
+                    this.message = Some(match error {
+                        None => format!("Put plugins that report into {}", place.display()).into(),
+                        Some(error) => format!("Cannot read the plugins: {error}").into(),
+                    });
+                    return;
+                }
+            };
+            if answers.is_empty() || this.overlay != Overlay::None {
+                return;
+            }
+            let options = answers.iter().map(|(name, _)| name.clone()).collect();
+            let answers = std::rc::Rc::new(answers);
+            let seen = answers.clone();
+            let choices = [
+                ("Plugin", options),
+                (
+                    "Then",
+                    vec!["Copy the text".to_owned(), "Save it as a file".to_owned()],
+                ),
+            ];
+            let choices = choices.map(|(label, options)| Ask::Choice {
+                label,
+                options,
+                start: 0,
+            });
+            this.ask(
+                title,
+                Vec::new(),
+                choices.into(),
+                "OK",
+                window,
+                cx,
+                move |this, given, window, cx| {
+                    let (name, text) = &answers[given.choice(0)];
+                    let text = text.clone()?;
+                    if given.choice(1) == 0 {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        this.message = Some("The report was copied.".into());
+                        return Ok(());
+                    }
+                    let (folder, name) = (folder.clone(), name.clone());
+                    let shown = folder.clone();
+                    let work = move || save_report(&folder, &name, &text);
+                    this.ask_disk(
+                        &shown.clone(),
+                        work,
+                        window,
+                        cx,
+                        move |this, saved, _, cx| {
+                            this.message = Some(match saved {
+                                Ok(path) => {
+                                    format!("Saved as {}", crate::tab::name_of(&path)).into()
+                                }
+                                Err(error) => format!("Not saved: {error}").into(),
+                            });
+                            this.refresh(&[shown], cx);
+                        },
+                    );
+                    Ok(())
+                },
+            );
+            this.show_outlook(move |given| match &seen[given.choice(0)].1 {
+                Ok(text) => {
+                    let mut lines: Vec<(String, Tone)> = text
+                        .lines()
+                        .take(LINES)
+                        .map(|line| (line.replace('\t', "    "), Tone::Normal))
+                        .collect();
+                    let more = text.lines().count().saturating_sub(LINES);
+                    if more > 0 {
+                        lines.push((format!("and {more} more lines"), Tone::Quiet));
+                    }
+                    lines
+                }
+                Err(problem) => vec![(problem.clone(), Tone::Problem)],
+            });
+        };
+        self.run_task("Asking the plugins", None, window, cx, work, then);
+    }
+
     /// The selected folders, or the shown one.
     fn chosen_folders(&self) -> Vec<PathBuf> {
         let tab = self.tab();

@@ -87,6 +87,15 @@ pub fn run() -> Result<(), String> {
         println!("{name}: {:.1} MB", content.len() as f64 / 1e6);
         sums += &format!("{sum}  {name}\n");
     }
+    // Made again below, so that no old signature stays beside new files.
+    let signature = folder.join("SHA256SUMS.sig");
+    if signature.exists() {
+        fs::remove_file(&signature).map_err(text)?;
+    }
+    if let Some(signed) = crate::update_key::sign(&sums)? {
+        fs::write(&signature, signed).map_err(text)?;
+        println!("SHA256SUMS.sig: signed for updates");
+    }
     fs::write(folder.join("SHA256SUMS.txt"), sums).map_err(text)?;
     println!("Written to {}", folder.display());
     Ok(())

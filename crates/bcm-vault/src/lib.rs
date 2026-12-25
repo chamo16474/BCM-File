@@ -7,7 +7,10 @@ mod pack;
 mod shred;
 
 pub use age::secrecy;
-pub use lock::{ENDING, Key, Locked, Originals, Unlocked, change_password, lock, remove, unlock};
+pub use lock::{
+    ENDING, Key, Locked, Opened, Originals, Unlocked, change_password, lock, remove, unlock,
+};
+pub use pack::Inside;
 pub use shred::{Medium, Shredded, medium, refuse, shred};
 
 pub use bcm_ops::Control;

@@ -24,6 +24,7 @@ use gpui_component::scroll::ScrollableElement;
 
 use crate::browser::{Browser, Overlay, lock};
 use crate::context::About;
+use crate::direction::Directed as _;
 use crate::format;
 use crate::launch;
 use crate::tab::name_of;
@@ -531,7 +532,7 @@ impl Browser {
             .min_h_0()
             .child(
                 div()
-                    .flex()
+                    .row()
                     .flex_none()
                     .items_center()
                     .gap_2()
@@ -568,7 +569,7 @@ impl Browser {
             .child(content)
             .child(
                 div()
-                    .flex()
+                    .row()
                     .flex_none()
                     .justify_between()
                     .px_3()
@@ -594,7 +595,7 @@ impl Browser {
                     .id(("saved", index))
                     .role(Role::ListBoxOption)
                     .aria_label(search.text.clone())
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_2()
                     .h(px(32.))
@@ -612,7 +613,7 @@ impl Browser {
             .collect();
         let help = HELP.iter().map(|(example, meaning)| {
             div()
-                .flex()
+                .row()
                 .gap_3()
                 .px_2()
                 .text_sm()
@@ -660,7 +661,7 @@ impl Browser {
                 .aria_selected(chosen)
                 .when(chosen, |row| row.aria_active_descendant().bg(active))
                 .when(!chosen, |row| row.hover(move |style| style.bg(hover)))
-                .flex()
+                .row()
                 .items_center()
                 .gap_3()
                 .h(px(46.))

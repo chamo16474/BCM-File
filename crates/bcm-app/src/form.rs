@@ -12,6 +12,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::input::{Input, InputEvent, InputState};
 
 use crate::browser::{Browser, Overlay};
+use crate::direction::Directed as _;
 use crate::language::tr;
 use crate::ui::button;
 
@@ -247,7 +248,7 @@ impl Browser {
                 Field::Text(name, input) => row.child(label(name)).child(Input::new(input)),
                 Field::Choice(name, options, chosen) => {
                     row.child(label(name))
-                        .child(div().flex().flex_wrap().gap_1().children(
+                        .child(div().row().flex_wrap().gap_1().children(
                             options.iter().enumerate().map(|(at, option)| {
                                 let on = at == *chosen;
                                 button(("form-choice", index * 100 + at), option.clone(), cx)
@@ -271,7 +272,7 @@ impl Browser {
                     button(("form-switch", index), *name, cx)
                         .role(Role::CheckBox)
                         .aria_toggled((*on).into())
-                        .justify_start()
+                        .anchored_at_start()
                         .gap_2()
                         .px_1()
                         .py_1()
@@ -284,7 +285,7 @@ impl Browser {
                                 .rounded(px(4.))
                                 .border_1()
                                 .border_color(cx.theme().border)
-                                .flex()
+                                .row()
                                 .items_center()
                                 .justify_center()
                                 .text_xs()
@@ -358,7 +359,7 @@ impl Browser {
                     .id("form-fields")
                     .min_h_0()
                     .overflow_y_scroll()
-                    .flex()
+                    .row()
                     .gap_4()
                     // Room for the focus ring of the fields.
                     .p_1()
@@ -375,7 +376,7 @@ impl Browser {
             .child(
                 div()
                     .flex_none()
-                    .flex()
+                    .row()
                     .gap_2()
                     .child(
                         action("form-yes", form.yes, cx)

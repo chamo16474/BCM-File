@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! Runs plugins that suggest new names for files. A plugin is a WebAssembly file. It gets a
-//! list of names and returns a list of names, and that is all it can do: it is given no
-//! function of this computer, so it cannot reach files, the network, the clock or other
+//! Runs plugins that suggest new names for files, or report about them. A plugin is a
+//! WebAssembly file. It gets a text and returns a text, and that is all it can do: it is given
+//! no function of this computer, so it cannot reach files, the network, the clock or other
 //! programs. Its time and memory are limited. `docs/plugins/README.md` describes the format.
 
 use wasmi::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, TrapCode};
@@ -11,6 +11,18 @@ const MOST_MEMORY: usize = 64 << 20;
 /// Steps of the interpreter. Used up after a second or two.
 const MOST_WORK: u64 = 1_000_000_000;
 pub const LARGEST_FILE: u64 = 8 << 20;
+/// All contents for one report together.
+pub const MOST_CONTENT: u64 = 16 << 20;
+const LONGEST_REPORT: usize = 4 << 20;
+
+/// What a plugin offers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Abilities {
+    pub renames: bool,
+    pub reports: bool,
+    /// Its reports are about the contents, too.
+    pub reads_content: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -31,7 +43,7 @@ pub enum Error {
     TooLong,
     #[error("it failed: {0}")]
     Failed(String),
-    #[error("it did not return one name for each item")]
+    #[error("its answer cannot be used")]
     WrongAnswer,
     /// The words of the plugin.
     #[error("{0}")]
@@ -46,14 +58,30 @@ fn failed(error: impl Into<wasmi::Error>) -> Error {
     }
 }
 
-/// The names that the plugin suggests, in the order of the items.
-pub fn suggest(plugin: &[u8], items: &[Item]) -> Result<Vec<String>, Error> {
+fn load(plugin: &[u8]) -> Result<(Engine, Module), Error> {
     let bad = |error: wasmi::Error| Error::NotAPlugin(error.to_string());
     let engine = Engine::new(Config::default().consume_fuel(true));
     let module = Module::new(&engine, plugin).map_err(bad)?;
-    if module.imports().next().is_some() {
-        return Err(Error::WantsMore);
+    match module.imports().next() {
+        Some(_) => Err(Error::WantsMore),
+        None => Ok((engine, module)),
     }
+}
+
+/// Runs nothing of it.
+pub fn abilities(plugin: &[u8]) -> Result<Abilities, Error> {
+    let (_, module) = load(plugin)?;
+    let has = |name: &str| module.exports().any(|export| export.name() == name);
+    Ok(Abilities {
+        renames: has("rename"),
+        reports: has("report"),
+        reads_content: has("reads_content"),
+    })
+}
+
+/// Calls `function` with the input, and returns its text.
+fn run(plugin: &[u8], function: &str, input: &[u8]) -> Result<String, Error> {
+    let (engine, module) = load(plugin)?;
     let limits = StoreLimitsBuilder::new()
         .memory_size(MOST_MEMORY)
         .table_elements(100_000)
@@ -75,17 +103,16 @@ pub fn suggest(plugin: &[u8], items: &[Item]) -> Result<Vec<String>, Error> {
     let allocate = instance
         .get_typed_func::<u32, u32>(&store, "allocate")
         .map_err(|_| missing("allocate"))?;
-    let rename = instance
-        .get_typed_func::<(u32, u32), u64>(&store, "rename")
-        .map_err(|_| missing("rename"))?;
+    let work = instance
+        .get_typed_func::<(u32, u32), u64>(&store, function)
+        .map_err(|_| missing(function))?;
 
-    let input = lines(items);
     let length = u32::try_from(input.len()).map_err(|_| Error::TooLong)?;
     let place = allocate.call(&mut store, length).map_err(failed)?;
     memory
-        .write(&mut store, place as usize, input.as_bytes())
-        .map_err(|_| Error::Failed("it has no room for the names".to_owned()))?;
-    let answer = rename.call(&mut store, (place, length)).map_err(failed)?;
+        .write(&mut store, place as usize, input)
+        .map_err(|_| Error::Failed("it has no room for the input".to_owned()))?;
+    let answer = work.call(&mut store, (place, length)).map_err(failed)?;
     let (start, length) = ((answer >> 32) as usize, answer as u32 as usize);
     let output = start
         .checked_add(length)
@@ -96,10 +123,38 @@ pub fn suggest(plugin: &[u8], items: &[Item]) -> Result<Vec<String>, Error> {
         let words = words.chars().filter(|c| !c.is_control()).take(200);
         return Err(Error::Says(words.collect()));
     }
+    Ok(output.to_owned())
+}
+
+/// The names that the plugin suggests, in the order of the items.
+pub fn suggest(plugin: &[u8], items: &[Item]) -> Result<Vec<String>, Error> {
+    let output = run(plugin, "rename", lines(items).as_bytes())?;
     let names: Vec<String> = output.lines().map(str::to_owned).collect();
     match names.len() == items.len() {
         true => Ok(names),
         false => Err(Error::WrongAnswer),
+    }
+}
+
+/// What the plugin says about the items. `contents` has one part for each item, which is empty
+/// for folders, and for everything if the plugin does not read contents.
+pub fn report(plugin: &[u8], items: &[Item], contents: &[Vec<u8>]) -> Result<String, Error> {
+    let sizes = contents.iter().map(Vec::len).chain(std::iter::repeat(0));
+    let mut input = String::new();
+    for (line, size) in lines(items).lines().zip(sizes) {
+        input += &format!("{line}\t{size}\n");
+    }
+    input.push('\n');
+    let mut input = input.into_bytes();
+    input.extend(contents.iter().flatten());
+    let text = run(plugin, "report", &input)?;
+    let text = text
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'));
+    let text: String = text.collect();
+    match text.len() > LONGEST_REPORT || text.trim().is_empty() {
+        true => Err(Error::WrongAnswer),
+        false => Ok(text),
     }
 }
 
@@ -153,6 +208,26 @@ mod tests {
         let many = vec!["a_long_name_that_is_repeated"; 20_000];
         let names = suggest(&binary, &items(&many)).unwrap();
         assert!(names.len() == many.len() && names[19_999] == "a long name that is repeated");
+    }
+
+    #[test]
+    fn a_plugin_reports_about_contents() {
+        let binary = wat::parse_str(include_str!("../../../docs/plugins/count.wat")).unwrap();
+        assert_eq!(binary, include_bytes!("../../../docs/plugins/count.wasm"));
+        let can = abilities(&binary).unwrap();
+        assert!(can.reports && can.reads_content && !can.renames);
+        let given = items(&["a.txt", "b.txt", "c"]);
+        let contents = [b"1\n2\n\n3\n".to_vec(), "සි\n".into(), Vec::new()];
+        let text = report(&binary, &given, &contents).unwrap();
+        assert_eq!(text, "5 lines in the selected files\n");
+        let large = vec![b'\n'; 1_234_567];
+        let text = report(&binary, &items(&["x"]), &[large]).unwrap();
+        assert_eq!(text, "1234567 lines in the selected files\n");
+        assert!(report(&binary, &[], &[]).unwrap().starts_with("0 lines"));
+        let other = wat::parse_str(SAMPLE).unwrap();
+        let can = abilities(&other).unwrap();
+        assert!(can.renames && !can.reports && !can.reads_content);
+        assert!(report(&other, &given, &[]).is_err());
     }
 
     #[test]

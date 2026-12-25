@@ -24,6 +24,7 @@ use gpui_component::tooltip::Tooltip;
 
 use crate::browser::{Browser, Overlay};
 use crate::context::About;
+use crate::direction::{self, Directed as _, from_start, onward};
 use crate::drag::Dragged;
 use crate::format;
 use crate::group::{Row, Rows};
@@ -170,6 +171,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::ShowHiddenData => "\u{e8d7}",
         Command::EditMarks | Command::ShowMarked => "\u{e8ec}",
         Command::Lock | Command::ChangeLockPassword => "\u{e72e}",
+        Command::LookInside => "\u{e7b3}",
         Command::Unlock => "\u{e785}",
         Command::Shred => "\u{e75c}",
         Command::TestArchive => "\u{e9d5}",
@@ -177,7 +179,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::MeasureSpace => "\u{eb05}",
         Command::CompareFolders | Command::CompareFiles => "\u{e9d9}",
         Command::ConvertImages => "\u{e91b}",
-        Command::RenameWithPlugin => "\u{ea86}",
+        Command::RenameWithPlugin | Command::ReportWithPlugin => "\u{ea86}",
         Command::Checksums => "\u{e928}",
         _ => return None,
     })
@@ -226,7 +228,7 @@ pub fn button(
         .focus_visible(move |style| style.border_color(ring))
         .role(Role::Button)
         .aria_label(label.clone())
-        .flex()
+        .row()
         .flex_none()
         .items_center()
         .justify_center()
@@ -341,7 +343,8 @@ impl Browser {
     fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         const PAGE: usize = 15;
         let modifiers = event.keystroke.modifiers;
-        let turn = match event.keystroke.key.as_str() {
+        let key = direction::key(&event.keystroke.key);
+        let turn = match key {
             "left" => -1,
             "right" => 1,
             _ => 0,
@@ -372,7 +375,7 @@ impl Browser {
         // The first arrow key selects the first item instead of skipping it.
         let forward = |step: usize| if current.is_some() { at + step } else { 0 };
         let mut pick = pick;
-        let target = match event.keystroke.key.as_str() {
+        let target = match key {
             "down" | "up" => match current {
                 Some(at) => rows.neighbor(at, event.keystroke.key == "down"),
                 None => 0,
@@ -464,7 +467,7 @@ impl Browser {
         let last = crumbs.len().saturating_sub(1);
         let items = crumbs.into_iter().enumerate().map(|(index, (name, path))| {
             div()
-                .flex()
+                .row()
                 .flex_none()
                 .items_center()
                 .child(
@@ -520,7 +523,7 @@ impl Browser {
                     .border_1()
                     .border_color(transparent_black())
                     .focus_visible(move |style| style.border_color(ring))
-                    .flex()
+                    .row()
                     .flex_none()
                     .items_center()
                     .gap_2()
@@ -660,7 +663,7 @@ impl Browser {
         let Some(place) = places.get(at) else {
             return;
         };
-        let target = match event.keystroke.key.as_str() {
+        let target = match direction::key(&event.keystroke.key) {
             "down" => at + 1,
             "up" => at.saturating_sub(1),
             "home" => 0,
@@ -716,6 +719,7 @@ impl Browser {
         }
 
         div()
+            .debug_selector(|| "sidebar".to_owned())
             .flex()
             .flex_none()
             .flex_col()
@@ -764,11 +768,12 @@ impl Browser {
             div()
                 .absolute()
                 .bottom(px(2.))
-                .left(px(24.))
-                .right(px(8.))
+                .at_start(px(24.))
+                .at_end(px(8.))
                 .h(px(3.))
                 .rounded(px(2.))
                 .bg(theme.border)
+                .row()
                 .child(div().h_full().w(relative(used)).rounded(px(2.)).bg(color))
         });
         let here = self.tab().path == place.path;
@@ -779,14 +784,14 @@ impl Browser {
                 .id("arrow")
                 .flex_none()
                 .size(px(16.))
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.toggle_tree(toggle.clone(), cx);
                 }))
-                .child(icon(if expanded { DOWN } else { RIGHT }).text_size(px(9.)))
+                .child(icon(if expanded { DOWN } else { onward() }).text_size(px(9.)))
         });
         div()
             .id((place.section, place.index))
@@ -797,12 +802,12 @@ impl Browser {
             .aria_selected(here)
             .when_some(place.expanded, |row, expanded| row.aria_expanded(expanded))
             .when(focused, |row| row.aria_active_descendant())
-            .flex()
+            .row()
             .items_center()
             .gap_1()
             .h(row_height(&self.settings))
-            .pl(px(4. + 14. * place.depth as f32))
-            .pr_1()
+            .pad_start(px(4. + 14. * place.depth as f32))
+            .pad_end(px(4.))
             .rounded(px(6.))
             .border_1()
             .border_color(if focused { ring } else { transparent_black() })
@@ -990,7 +995,7 @@ impl Browser {
                 .id(("header", id))
                 .role(Role::ColumnHeader)
                 .aria_label(text.clone())
-                .flex()
+                .row()
                 .items_center()
                 .gap_1()
                 .text_sm()
@@ -1018,7 +1023,7 @@ impl Browser {
                 .w(column_width(column))
         });
         div()
-            .flex()
+            .row()
             .flex_none()
             .h(px(32.))
             .px_2()
@@ -1081,7 +1086,7 @@ impl Browser {
         let title = groups[group].title.clone();
         let count = end - groups[group].start;
         div()
-            .flex()
+            .row()
             .w_full()
             .h(height)
             .px_3()
@@ -1108,7 +1113,7 @@ impl Browser {
     ) -> Div {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let in_cloud = self.in_onedrive(&tab.path);
-        let row = div().flex().w_full().px_1();
+        let row = div().row().w_full().px_1();
         row.children(items.filter_map(|position| {
             let entry = tab.entry(position)?;
             Some(self.render_item(pane, position, entry, in_cloud, columns, cx))
@@ -1144,7 +1149,7 @@ impl Browser {
             .aria_position_in_set(position + 1)
             .aria_size_of_set(tab.shown.order.len())
             .when(current, |item| item.aria_active_descendant())
-            .flex()
+            .row()
             .items_center()
             .px_1()
             .rounded(px(6.))
@@ -1214,7 +1219,7 @@ impl Browser {
         let label = || {
             let label = div().flex_1().min_w_0().truncate().child(name.clone());
             let row = div()
-                .flex()
+                .row()
                 .flex_1()
                 .min_w_0()
                 .items_center()
@@ -1240,7 +1245,7 @@ impl Browser {
                     .h(px(GRID_HEIGHT))
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .flex_none()
                             .size(px(PICTURE_SIZE))
                             .items_center()
@@ -1268,7 +1273,7 @@ impl Browser {
                     )
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .w_full()
                             .items_center()
                             .justify_center()
@@ -1293,7 +1298,7 @@ impl Browser {
                 .children(
                     entry
                         .is_dir()
-                        .then(|| icon(RIGHT).text_size(px(9.)).text_color(muted)),
+                        .then(|| icon(onward()).text_size(px(9.)).text_color(muted)),
                 ),
             ViewMode::Details => item
                 .gap_2()
@@ -1361,7 +1366,7 @@ impl Browser {
         }
         let message = self.message.clone().filter(|_| pane == self.active_pane);
         div()
-            .flex()
+            .row()
             .flex_none()
             .h(px(24.))
             .px_2()
@@ -1435,7 +1440,7 @@ impl Browser {
             div()
                 .absolute()
                 .inset_0()
-                .flex()
+                .row()
                 .justify_center()
                 .items_start()
                 .pt(px(top))
@@ -1536,7 +1541,7 @@ impl Browser {
                 .when(index == self.palette_selected, |row| {
                     row.aria_active_descendant()
                 })
-                .flex()
+                .row()
                 .flex_none()
                 .items_center()
                 .gap_2()
@@ -1657,7 +1662,7 @@ impl Render for Browser {
         for pane in 0..self.panes.len() {
             let drawn = self.render_pane(pane, window, cx).into_any_element();
             if self.pane_place(pane).column == 0 {
-                rows.push(div().flex().flex_1().min_h_0().w_full().gap_1());
+                rows.push(div().row().flex_1().min_h_0().w_full().gap_1());
             }
             rows = match rows.pop() {
                 Some(row) => {
@@ -1689,7 +1694,7 @@ impl Render for Browser {
                     cx.listener(|this, _, _, _| this.resizing_preview = true),
                 );
             div()
-                .flex()
+                .row()
                 .flex_none()
                 .h_full()
                 .pb_1()
@@ -1712,6 +1717,7 @@ impl Render for Browser {
             .relative()
             .flex()
             .flex_col()
+            .when(crate::direction::is_right_to_left(), |div| div.text_right())
             .text_color(cx.theme().foreground)
             .bg(match self.mica {
                 true => {
@@ -1760,9 +1766,11 @@ impl Render for Browser {
                     return;
                 }
                 if this.resizing_sidebar {
-                    this.set_sidebar_width(event.position.x, cx);
+                    let width = window.viewport_size().width;
+                    this.set_sidebar_width(from_start(event.position.x, width), cx);
                 } else if this.resizing_preview {
-                    let width = window.viewport_size().width - event.position.x;
+                    let width = window.viewport_size().width;
+                    let width = width - from_start(event.position.x, width);
                     this.set_preview_width(width, cx);
                 }
             }))
@@ -1792,7 +1800,7 @@ impl Render for Browser {
             })
             .child(
                 div()
-                    .flex()
+                    .row()
                     .flex_1()
                     .min_h_0()
                     .when(self.settings.show_sidebar, |main| {

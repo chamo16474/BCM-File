@@ -8,3 +8,4 @@ pub mod file_header;
 pub mod marks;
 pub mod provenance;
 pub mod settings;
+pub mod signed;

@@ -20,6 +20,7 @@ use gpui::{
 use gpui_component::ActiveTheme;
 
 use crate::browser::{Browser, Overlay, lock};
+use crate::direction::Directed as _;
 use crate::format;
 use crate::history;
 use crate::language::tr;
@@ -107,9 +108,11 @@ const TOOLS: Part = Sub(
         Command::SplitFile,
         Command::JoinParts,
         Command::RenameWithPlugin,
+        Command::ReportWithPlugin,
         Command::ShowHiddenData,
         Command::Lock,
         Command::Unlock,
+        Command::LookInside,
         Command::ChangeLockPassword,
         Command::Shred,
     ],
@@ -641,7 +644,7 @@ impl Browser {
             Command::EditDetails => paths.iter().all(|path| Media::of(path).is_some()),
             Command::ShowHiddenData => paths.len() == 1,
             Command::Lock => paths.len() == 1 && !is_locked(&paths[0]),
-            Command::Unlock | Command::ChangeLockPassword => {
+            Command::Unlock | Command::LookInside | Command::ChangeLockPassword => {
                 paths.len() == 1 && is_locked(&paths[0])
             }
             Command::Shred => about != About::Folder,
@@ -809,7 +812,7 @@ impl Browser {
         let in_top = menu.chosen.is_some_and(|at| at < menu.top(level));
         let chosen = menu.chosen.and_then(|at| menu.level(level)?.get(at));
         let is_submenu = chosen.is_some_and(|node| matches!(node.does, Does::Submenu(_)));
-        match event.keystroke.key.as_str() {
+        match crate::direction::key(&event.keystroke.key) {
             "down" => menu.chosen = menu.step(true),
             "up" => menu.chosen = menu.step(false),
             "right" if in_top => menu.chosen = menu.step(true),
@@ -951,7 +954,9 @@ impl Browser {
         let menu = self.context.as_ref()?;
         let size = window.viewport_size();
         let size = (f32::from(size.width), f32::from(size.height));
-        let x = f32::from(menu.position.x).min(size.0 - WIDTH - MARGIN);
+        // From the side where the reading begins, like all places below.
+        let x = crate::direction::from_start(menu.position.x, px(size.0));
+        let x = f32::from(x).min(size.0 - WIDTH - MARGIN);
         let mut place = (x.max(MARGIN), menu.y);
         let mut panels = Vec::new();
         for level in 0..=menu.open.len() {
@@ -1045,7 +1050,7 @@ impl Browser {
                 .role(Role::MenuItem)
                 .aria_label(label)
                 .when(chosen, |row| row.aria_active_descendant().bg(active))
-                .flex()
+                .row()
                 .flex_none()
                 .items_center()
                 .rounded(px(4.))
@@ -1085,7 +1090,7 @@ impl Browser {
         });
         let buttons = (top > 0).then(|| {
             div()
-                .flex()
+                .row()
                 .flex_none()
                 .h(px(TOP - LINE / 2.))
                 .mb(px(LINE / 2.))
@@ -1097,7 +1102,7 @@ impl Browser {
             let keys = match node.does {
                 Does::Separator => {
                     return div()
-                        .flex()
+                        .row()
                         .flex_none()
                         .items_center()
                         .h(px(LINE))
@@ -1118,7 +1123,7 @@ impl Browser {
                 .px_2()
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .flex_none()
                         .justify_center()
                         .w(px(20.))
@@ -1132,7 +1137,11 @@ impl Browser {
                         .child(tr(node.text.clone())),
                 )
                 .children(keys.map(|keys| div().text_xs().text_color(muted).child(keys)))
-                .children(arrow.then(|| icon("\u{e76c}").text_size(px(10.)).text_color(muted)))
+                .children(arrow.then(|| {
+                    icon(crate::direction::onward())
+                        .text_size(px(10.))
+                        .text_color(muted)
+                }))
                 .into_any_element()
         });
         let note = match &menu.host.windows {
@@ -1142,7 +1151,7 @@ impl Browser {
         };
         let note = note.filter(|_| level == 0).map(|note| {
             div()
-                .flex()
+                .row()
                 .flex_none()
                 .items_center()
                 .h(px(ROW))
@@ -1154,7 +1163,7 @@ impl Browser {
         div()
             .id(("menu-panel", level))
             .absolute()
-            .left(px(x))
+            .at_start(px(x))
             .top(px(y))
             .w(px(WIDTH))
             .h(px(height))

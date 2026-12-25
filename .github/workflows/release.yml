@@ -20,6 +20,7 @@ jobs:
       - run: cargo xtask package
         env:
           BCM_SIGN: ${{ vars.BCM_SIGN }}
+          BCM_UPDATE_KEY: ${{ secrets.BCM_UPDATE_KEY }}
       - run: cargo xtask verify-signature --release
       - run: gh release create "$env:GITHUB_REF_NAME" (Get-ChildItem target/package/*).FullName --draft --verify-tag --title "BCM Files $env:GITHUB_REF_NAME"
         env:

@@ -11,6 +11,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
 
 use crate::browser::Browser;
+use crate::direction::Directed as _;
 use crate::format;
 use crate::language::tr;
 use crate::operations::{Naming, Reply, job_title, limit_text};
@@ -101,7 +102,7 @@ impl Browser {
                     .text_color(cx.theme().muted_foreground)
                     .child(tr(line))
             }))
-            .child(div().pt_2().flex().flex_wrap().gap_2().children(buttons));
+            .child(div().pt_2().row().flex_wrap().gap_2().children(buttons));
         Some(content.into_any_element())
     }
 
@@ -225,7 +226,7 @@ impl Browser {
             .gap_1()
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().truncate().child(title))
@@ -285,7 +286,7 @@ fn render_task(task: &Task, cx: &mut Context<Browser>) -> AnyElement {
         .gap_1()
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap_2()
                 .child(

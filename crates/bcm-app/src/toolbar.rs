@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, Context, Div, Stateful, Window, div, prelude::*, px}
 use gpui_component::ActiveTheme;
 
 use crate::browser::Browser;
+use crate::direction::Directed as _;
 use crate::format;
 use crate::language::tr;
 use crate::launch;
@@ -151,7 +152,7 @@ impl Browser {
     /// Back, forward, up and refresh, the path, and the search.
     pub fn render_navigation(&self, cx: &mut Context<Self>) -> Div {
         let row = div()
-            .flex()
+            .row()
             .flex_none()
             .items_center()
             .gap_1()

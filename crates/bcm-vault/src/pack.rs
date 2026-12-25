@@ -283,6 +283,104 @@ fn is_name_unit(unit: u16) -> bool {
     unit >= 32 && !"\\/:*?\"<>|".encode_utf16().any(|bad| bad == unit)
 }
 
+/// The path of the item that an extra stream belongs to.
+fn owner(header: &Header) -> PathBuf {
+    if header.kind != STREAM {
+        return header.path.clone();
+    }
+    let units: Vec<u16> = header.path.as_os_str().encode_wide().collect();
+    let colon = units.iter().position(|unit| *unit == u16::from(b':'));
+    OsString::from_wide(&units[..colon.unwrap_or(units.len())]).into()
+}
+
+/// One item of a locked file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inside {
+    pub path: PathBuf,
+    pub folder: bool,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+/// Lists all items. Nothing is written, and everything is checked.
+pub fn list(from: &mut impl Read, control: &Control) -> Result<Vec<Inside>> {
+    let mut items = Vec::new();
+    visit(from, control, |header, _| {
+        if header.kind != STREAM {
+            items.push(Inside {
+                path: header.path.clone(),
+                folder: header.kind == FOLDER,
+                size: header.length,
+                modified: system_time(header.modified),
+            });
+        }
+        Ok(true)
+    })?;
+    Ok(items)
+}
+
+/// The start of one file, in memory only.
+pub fn read(from: &mut impl Read, item: &Path, most: u64, control: &Control) -> Result<Vec<u8>> {
+    let mut found = None;
+    visit(from, control, |header, data| {
+        if header.kind != FILE || header.path != item {
+            return Ok(true);
+        }
+        let mut bytes = Vec::new();
+        data.take(most).read_to_end(&mut bytes).map_err(damaged)?;
+        if bytes.len() as u64 != header.length.min(most) {
+            return Err(Error::Damaged("it ends too early".into()));
+        }
+        found = Some(bytes);
+        Ok(false)
+    })?;
+    found.ok_or_else(|| Error::Refused("this file is not in it".into()))
+}
+
+/// Goes through all items without writing. `each` may read the data, and says whether to go on.
+fn visit<R: Read>(
+    from: &mut R,
+    control: &Control,
+    mut each: impl FnMut(&Header, &mut dyn Read) -> Result<bool>,
+) -> Result<()> {
+    let mut items = 0;
+    let mut folders = HashSet::new();
+    loop {
+        let header = match Header::read(from)? {
+            Ok(header) => header,
+            Err(count) if count == items => break,
+            Err(_) => return Err(Error::Damaged("items are missing".into())),
+        };
+        allowed(&header, items, &folders)?;
+        items += u64::from(header.kind != STREAM);
+        if header.kind == FOLDER {
+            folders.insert(header.path.clone());
+        }
+        let mut data = from.by_ref().take(header.length);
+        if !each(&header, &mut data)? {
+            return Ok(());
+        }
+        let left = data.limit();
+        copy(from, left, &mut std::io::sink(), control)?;
+    }
+    end(from)
+}
+
+/// There is one item at the top. Everything else is below it.
+fn allowed(header: &Header, items: u64, folders: &HashSet<PathBuf>) -> Result<()> {
+    let stream = header.kind == STREAM;
+    let top = header.path.components().count() == 1;
+    let good = is_safe(&header.path, stream, folders)
+        && match stream {
+            true => items > 0,
+            false => top == (items == 0),
+        };
+    match good {
+        true => Ok(()),
+        false => Err(Error::Damaged("a path in it is not allowed".into())),
+    }
+}
+
 /// Reads everything without writing, to check that it is complete.
 pub fn check(from: &mut impl Read, control: &Control) -> Result<u64> {
     let mut items = 0;
@@ -335,9 +433,17 @@ pub struct Unpacked {
     pub problems: Vec<String>,
 }
 
-/// Writes all items into an empty folder.
-pub fn unpack(from: &mut impl Read, folder: &Path, control: &Control) -> Result<Unpacked> {
+/// Writes all items into an empty folder, or only one item with everything in it.
+pub fn unpack(
+    from: &mut impl Read,
+    only: Option<&Path>,
+    folder: &Path,
+    control: &Control,
+) -> Result<Unpacked> {
     let folder = long(folder)?;
+    let above = only.and_then(Path::parent).unwrap_or(Path::new(""));
+    let place =
+        |header: &Header| folder.join(header.path.strip_prefix(above).unwrap_or(&header.path));
     let mut done = Unpacked::default();
     let mut items = 0;
     let mut folders = HashSet::new();
@@ -351,22 +457,20 @@ pub fn unpack(from: &mut impl Read, folder: &Path, control: &Control) -> Result<
             Err(_) => return Err(Error::Damaged("items are missing".into())),
         };
         let stream = header.kind == STREAM;
-        if !is_safe(&header.path, stream, &folders) || (stream && items == 0) {
-            return Err(Error::Damaged("a path in it is not allowed".into()));
-        }
-        // There is one item at the top. Everything else is below it.
-        let top = header.path.components().count() == 1;
-        if !stream && top != (items == 0) {
-            return Err(Error::Damaged("a path in it is not allowed".into()));
-        }
-        let path = folder.join(&header.path);
+        allowed(&header, items, &folders)?;
         items += u64::from(!stream);
+        if header.kind == FOLDER {
+            folders.insert(header.path.clone());
+        }
+        let owner = owner(&header);
+        if only.is_some_and(|only| !owner.starts_with(only)) {
+            copy(from, header.length, &mut std::io::sink(), control)?;
+            continue;
+        }
+        let path = place(&header);
         done.bytes += header.length;
         match header.kind {
-            FOLDER => {
-                fs::create_dir(&path)?;
-                folders.insert(header.path.clone());
-            }
+            FOLDER => fs::create_dir(&path)?,
             FILE => {
                 let mut file = File::create_new(&path)?;
                 copy(from, header.length, &mut file, control)?;
@@ -387,14 +491,17 @@ pub fn unpack(from: &mut impl Read, folder: &Path, control: &Control) -> Result<
                 continue;
             }
         }
-        if top {
-            done.name = header.path.clone().into();
+        if done.name.is_empty() {
+            done.name = header.path.file_name().unwrap_or_default().to_owned();
         }
         finish.push(header);
     }
     end(from)?;
+    if finish.is_empty() {
+        return Err(Error::Refused("this item is not in it".into()));
+    }
     for header in finish.iter().rev() {
-        let path = folder.join(&header.path);
+        let path = place(header);
         if let Err(error) = restore(&path, header) {
             let shown = header.path.display();
             done.problems.push(format!(

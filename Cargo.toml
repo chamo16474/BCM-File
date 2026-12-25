@@ -40,6 +40,8 @@ bcm-vault = { path = "crates/bcm-vault" }
 bcm-shell-host = { path = "crates/bcm-shell-host" }
 blake3 = "1.8.9"
 gpui = "=0.3.0"
+# A part of the one below, for the direction of the layout.
+gpui-base = "=1.1.0"
 gpui-component = "=1.1.0"
 gpui_platform = "=0.3.0"
 regex = "1.13.2"

@@ -263,6 +263,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Self {
         crate::language::set(settings.language);
+        crate::direction::set(settings.right_to_left, cx);
         let mut input = |placeholder: &'static str| {
             cx.new(|cx| InputState::new(window, cx).placeholder(tr(placeholder)))
         };
@@ -1282,6 +1283,7 @@ impl Browser {
             self.pending = None;
             self.confirmation = None;
             self.form = None;
+            self.forget_inside(window, cx);
             self.results = None;
             self.close_menu();
             self.stop_search();
@@ -1629,6 +1631,7 @@ impl Browser {
             Command::ShowMarked => self.show_marked(window, cx),
             Command::Lock => self.ask_lock(window, cx),
             Command::Unlock => self.unlock_selected(window, cx),
+            Command::LookInside => self.look_inside(None, window, cx),
             Command::ChangeLockPassword => self.ask_new_password(window, cx),
             Command::Shred => self.ask_shred(window, cx),
             Command::ForgetPasswords => self.forget_passwords(),
@@ -1642,6 +1645,7 @@ impl Browser {
             Command::CompareFolders => self.ask_compare_folders(window, cx),
             Command::CompareFiles => self.compare_files(window, cx),
             Command::RenameWithPlugin => self.ask_plugins(window, cx),
+            Command::ReportWithPlugin => self.ask_reports(window, cx),
             Command::ConvertImages => self.ask_images(window, cx),
             Command::Undo => self.undo(false, window, cx),
             Command::Redo => self.undo(true, window, cx),
@@ -1752,6 +1756,7 @@ pub fn works_in_archives(command: Command) -> bool {
             | Command::EditDetails
             | Command::Lock
             | Command::Unlock
+            | Command::LookInside
             | Command::ChangeLockPassword
             | Command::Shred
             | Command::Checksums
@@ -1763,6 +1768,7 @@ pub fn works_in_archives(command: Command) -> bool {
             | Command::CompareFiles
             | Command::ConvertImages
             | Command::RenameWithPlugin
+            | Command::ReportWithPlugin
     )
 }
 

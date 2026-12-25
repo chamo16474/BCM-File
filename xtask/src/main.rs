@@ -3,6 +3,7 @@
 mod fingerprint;
 mod package;
 mod signature;
+mod update_key;
 
 use std::process::ExitCode;
 
@@ -10,6 +11,7 @@ const USAGE: &str = "Usage: cargo xtask <command>
 
   fingerprint                   Print the ownership fingerprint for a secret phrase
   package                       Build the portable ZIP and the setup program
+  update-key                    Make the key that signs updates
   verify-signature [--release]  Check the author signature; --release also checks
                                 the built executables and the real fingerprint";
 
@@ -19,6 +21,7 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["fingerprint"] => fingerprint::run(),
         ["package"] => package::run(),
+        ["update-key"] => update_key::run(),
         ["verify-signature"] => signature::run(false),
         ["verify-signature", "--release"] => signature::run(true),
         _ => Err(USAGE.to_owned()),

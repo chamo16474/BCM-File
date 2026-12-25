@@ -10,15 +10,19 @@ large dependency. A plugin that handles some thousand names does not need that s
 ## Decision
 - `wasmi` 2.0.6, an interpreter (MIT or Apache-2.0, maintained, few dependencies), in the crate
   `bcm-plugin`.
-- The first kind of plugin gets the names, sizes and dates of the selected items, and suggests new
+- A plugin has one or both of two abilities: new names, and a report.
+- For new names, a plugin gets the names, sizes and dates of the selected items, and suggests new
   names. The app shows them, checks them like any other rename, and renames only after the user
   agrees. Undo works.
+- For a report, a plugin gets the same list, returns text, and can ask for the contents of the selected
+  files (16 MB together). The app shows the text and can save it as a new file. Files that are only
+  online are never read for this.
 - Plugins get no function from outside. Work is limited to one billion steps and memory to 64 MB.
 - The feature `portable-dispatch` is on. The faster way of `wasmi` relies on an optimization of the
   compiler to save the stack. A sandbox must not depend on that.
 
 ## Consequences
-- Plugins cannot add menus, previews or file systems. Each of these needs its own decision about
+- Plugins cannot add menus or file systems, and cannot change files. Each of these needs its own decision about
   what a plugin may see.
 - Scripts of the user run through their own toolbar buttons, with a question the first time.
   They are normal programs and are not in a sandbox.

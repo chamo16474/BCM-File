@@ -13,6 +13,7 @@ use gpui_component::ActiveTheme;
 
 use crate::browser::{Browser, lock};
 use crate::clipboard;
+use crate::direction::Directed as _;
 use crate::form::{Ask, Tone};
 use crate::format;
 use crate::operations::items_text;
@@ -63,7 +64,7 @@ fn problem_of(password: &str, again: &str) -> Result<(), String> {
 }
 
 impl Browser {
-    fn one_target(&mut self) -> Option<PathBuf> {
+    pub fn one_target(&mut self) -> Option<PathBuf> {
         let mut targets = self.targets();
         if targets.len() != 1 {
             self.message = Some("Select one file or folder.".into());
@@ -197,7 +198,7 @@ impl Browser {
             .child(
                 div()
                     .debug_selector(|| "recovery-key".to_owned())
-                    .flex()
+                    .row()
                     .flex_wrap()
                     .gap_x_3()
                     .gap_y_1()
@@ -232,7 +233,7 @@ impl Browser {
                     .debug_selector(|| "overwrite-originals".to_owned())
                     .role(Role::CheckBox)
                     .aria_toggled(on.into())
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
@@ -248,7 +249,7 @@ impl Browser {
             .when(on, |view| view.child(text(page.medium.note().into())))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .gap_2()
                     .child(
                         tool(
@@ -538,7 +539,7 @@ fn measure(targets: &[PathBuf], control: &Control) -> (u64, u64) {
 }
 
 /// Recovery keys are recognized by their start.
-fn key_of(text: &str) -> Result<Key, String> {
+pub fn key_of(text: &str) -> Result<Key, String> {
     if text.is_empty() {
         return Err("Type the password".into());
     }

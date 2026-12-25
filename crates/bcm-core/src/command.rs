@@ -112,6 +112,7 @@ commands! {
     CompareFiles, "tools.compare-files", "Compare two files", [];
     ConvertImages, "tools.images", "Convert, resize or rotate pictures...", [];
     RenameWithPlugin, "tools.plugin", "Rename with a plugin...", [];
+    ReportWithPlugin, "tools.report", "Report from a plugin...", [];
     EditDetails, "tools.details", "Details of photos and music...", [];
     ShowHiddenData, "tools.hidden", "Hidden data and permissions", [];
     ShowChanges, "git.changes", "Git: changes and commits", ["ctrl-shift-g"];
@@ -119,6 +120,7 @@ commands! {
     ShowMarked, "marks.show", "Show marked items", [];
     Lock, "security.lock", "Lock with a password (beta)...", [];
     Unlock, "security.unlock", "Unlock...", [];
+    LookInside, "security.look", "Look inside a locked file...", [];
     ChangeLockPassword, "security.password", "Change the password of a locked file...", [];
     Shred, "security.shred", "Shred for good...", [];
     ForgetPasswords, "security.forget", "Forget the passwords of archives", [];

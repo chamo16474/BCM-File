@@ -52,9 +52,14 @@ pub fn read_text(path: &Path, most: u64) -> io::Result<Option<String>> {
     open_without_download(path)?
         .take(most)
         .read_to_end(&mut bytes)?;
+    Ok(text_in(bytes))
+}
+
+/// The text in some bytes. `None` if they are not text.
+pub fn text_in(bytes: Vec<u8>) -> Option<String> {
     let text = text_of(bytes).map(|text| String::from_utf8_lossy(&text).into_owned());
     // Some programs put a mark at the start of UTF-8 files.
-    Ok(text.map(|text| text.trim_start_matches('\u{feff}').to_owned()))
+    text.map(|text| text.trim_start_matches('\u{feff}').to_owned())
 }
 
 /// UTF-8, or UTF-16 with its mark at the start. `None` if it looks like binary data.

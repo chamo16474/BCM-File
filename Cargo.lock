@@ -573,6 +573,7 @@ dependencies = [
  "bcm-vault",
  "flate2",
  "gpui",
+ "gpui-base",
  "gpui-component",
  "gpui_platform",
  "image",
@@ -581,6 +582,7 @@ dependencies = [
  "quick-xml 0.41.0",
  "raw-window-handle",
  "serde_json",
+ "sha2",
  "smallvec",
  "tempfile",
  "tracing",
@@ -610,9 +612,11 @@ name = "bcm-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "sha2",
  "tempfile",
  "thiserror 2.0.24",
  "toml 1.2.3+spec-1.1.0",
+ "windows 0.62.2",
 ]
 
 [[package]]

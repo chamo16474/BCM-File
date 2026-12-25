@@ -16,7 +16,7 @@ use bcm_core::file_header;
 use bcm_ops::items::move_to_free_name;
 use bcm_ops::win::Item;
 
-use crate::pack::{self, Seen, damaged, display};
+use crate::pack::{self, Inside, Seen, damaged, display};
 use crate::shred::{Shredded, shred_file};
 use crate::{Control, Error, Result};
 
@@ -231,8 +231,12 @@ fn explain(error: DecryptError) -> Error {
 fn open(file: File, key: &Key) -> Result<impl Read + use<>> {
     let mut file = BufReader::with_capacity(1 << 20, file);
     let secret = secret(&mut file, key)?;
+    decrypt(file, &secret)
+}
+
+fn decrypt(file: Input, secret: &pq::Identity) -> Result<impl Read + use<>> {
     let decryptor = Decryptor::new_buffered(file).map_err(explain)?;
-    let identities = std::iter::once(&secret as &dyn age::Identity);
+    let identities = std::iter::once(secret as &dyn age::Identity);
     let reader = decryptor.decrypt(identities).map_err(explain)?;
     Ok(BufReader::with_capacity(1 << 18, reader))
 }
@@ -248,10 +252,18 @@ pub struct Unlocked {
 
 /// Writes the items into a folder, under a free name. The locked file stays.
 pub fn unlock(path: &Path, key: &Key, folder: &Path, control: &Control) -> Result<Unlocked> {
-    let mut reader = open(File::open(path)?, key)?;
+    write_items(&mut open(File::open(path)?, key)?, None, folder, control)
+}
+
+fn write_items(
+    reader: &mut impl Read,
+    only: Option<&Path>,
+    folder: &Path,
+    control: &Control,
+) -> Result<Unlocked> {
     let part = Part::new(folder);
     fs::create_dir(&part.0)?;
-    let done = pack::unpack(&mut reader, &part.0, control)?;
+    let done = pack::unpack(reader, only, &part.0, control)?;
     let ready = part.0.join(&done.name);
     let path = move_to_free_name(&ready, folder, &done.name)
         .map_err(|error| Error::Refused(error.to_string()))?;
@@ -261,6 +273,45 @@ pub fn unlock(path: &Path, key: &Key, folder: &Path, control: &Control) -> Resul
         bytes: done.bytes,
         problems: done.problems,
     })
+}
+
+/// A locked file that the user looks into. Its contents are only read into memory. The key is
+/// kept until this is dropped, so the password is needed once.
+pub struct Opened {
+    path: PathBuf,
+    key: Key,
+    pub items: Vec<Inside>,
+}
+
+impl Opened {
+    pub fn look(path: &Path, key: &Key, control: &Control) -> Result<Self> {
+        let mut file = BufReader::with_capacity(1 << 20, File::open(path)?);
+        let secret = secret(&mut file, key)?;
+        let items = pack::list(&mut decrypt(file, &secret)?, control)?;
+        Ok(Self {
+            path: path.to_owned(),
+            key: Key::Recovery(secret.to_string()),
+            items,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn reader(&self) -> Result<impl Read + use<>> {
+        open(File::open(&self.path)?, &self.key)
+    }
+
+    /// The start of one file, in memory.
+    pub fn read(&self, item: &Path, most: u64, control: &Control) -> Result<Vec<u8>> {
+        pack::read(&mut self.reader()?, item, most, control)
+    }
+
+    /// Writes one item, with everything in it, into a folder under a free name.
+    pub fn take_out(&self, item: &Path, folder: &Path, control: &Control) -> Result<Unlocked> {
+        write_items(&mut self.reader()?, Some(item), folder, control)
+    }
 }
 
 /// Writes a new version of the locked file with another password. The recovery key stays valid.
@@ -487,6 +538,54 @@ mod tests {
             let unlocked = unlock(&locked.path, &key, guard.path(), &none).unwrap();
             assert_eq!(fs::read_to_string(unlocked.path).unwrap(), "my secret text");
         }
+    }
+
+    #[test]
+    fn single_items_are_read_and_taken_out() {
+        let (guard, root) = sample();
+        let none = Control::default();
+        let before = describe(&root);
+        let locked = lock(&root, "p", &none).unwrap();
+        fs::write(root.join("deep/large.bin"), "changed later").unwrap();
+        let wrong = Opened::look(&locked.path, &Key::password("q"), &none);
+        assert!(matches!(wrong, Err(Error::WrongKey)));
+        let opened = Opened::look(&locked.path, &Key::password("p"), &none).unwrap();
+        let top = Path::new("රහස් folder");
+        let find = |name: &str| opened.items.iter().find(|item| item.path == top.join(name));
+        assert_eq!(opened.items.len(), 6);
+        assert_eq!(find("deep/large.bin").unwrap().size, 1_000_000);
+        assert!(find("deep/empty").unwrap().folder);
+        let text = opened.read(&top.join("secret.txt"), 9, &none).unwrap();
+        assert_eq!(text, b"my secret");
+        for missing in ["deep", "other.txt"] {
+            let result = opened.read(&top.join(missing), 9, &none);
+            assert!(matches!(result, Err(Error::Refused(_))), "{missing}");
+        }
+        // Looking writes nothing.
+        assert_eq!(fs::read_dir(guard.path()).unwrap().count(), 2);
+
+        let out = guard.path().join("out");
+        fs::create_dir(&out).unwrap();
+        let take = |name: &str| opened.take_out(&top.join(name), &out, &none);
+        let file = take("secret.txt").unwrap();
+        assert_eq!((file.path.clone(), file.files), (out.join("secret.txt"), 1));
+        let mark = fs::read_to_string(out.join("secret.txt:Zone.Identifier")).unwrap();
+        assert_eq!(mark, "[ZoneTransfer]");
+        let deep = take("deep").unwrap();
+        assert_eq!((deep.path.clone(), deep.files), (out.join("deep"), 2));
+        let part: Vec<_> = before
+            .iter()
+            .filter_map(|(path, a, c, m, text)| {
+                let path = path.strip_prefix("deep").ok()?.to_owned();
+                Some((path, *a, *c, *m, text.clone()))
+            })
+            .collect();
+        assert_eq!(describe(&out.join("deep")), part);
+        assert!(matches!(take("sec"), Err(Error::Refused(_))));
+        // A second time gets a free name, and nothing else is left.
+        assert_ne!(take("secret.txt").unwrap().path, file.path);
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 3);
+        bcm_ops::win::set_attributes(&out.join("deep/nothing"), 128).unwrap();
     }
 
     #[test]

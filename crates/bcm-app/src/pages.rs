@@ -21,8 +21,10 @@ use gpui_component::scroll::ScrollableElement;
 
 use crate::browser::{Browser, Overlay};
 use crate::details::Hidden;
+use crate::direction::Directed as _;
 use crate::form::Tone;
 use crate::format;
+use crate::inside::Inside;
 use crate::language::tr;
 use crate::marks::Marked;
 use crate::operations::items_text;
@@ -50,6 +52,8 @@ pub enum Page {
     Workspaces,
     /// The recovery key after locking.
     Recovery(Box<Recovery>),
+    /// The contents of a locked file.
+    Inside(Box<Inside>),
 }
 
 pub struct Lines {
@@ -215,7 +219,7 @@ pub fn check(on: bool, cx: &App) -> Div {
         .rounded(px(4.))
         .border_1()
         .border_color(cx.theme().border)
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .text_xs()
@@ -246,7 +250,7 @@ pub fn row(id: (&'static str, usize), cx: &App) -> Stateful<Div> {
         .id(id)
         .debug_selector(move || format!("{}-{}", id.0, id.1))
         .role(Role::ListItem)
-        .flex()
+        .row()
         .flex_none()
         .items_center()
         .gap_2()
@@ -288,6 +292,7 @@ impl Browser {
             Some(Page::Hidden(page)) => Self::hidden_title(page),
             Some(Page::Workspaces) => "Workspaces".into(),
             Some(Page::Recovery(_)) => "Locked".into(),
+            Some(Page::Inside(page)) => format!("Inside {}", name_of(page.opened.path())),
             None => String::new(),
         }
     }
@@ -305,9 +310,10 @@ impl Browser {
             Page::Hidden(page) => self.render_hidden(page, cx),
             Page::Workspaces => self.render_workspaces(cx),
             Page::Recovery(page) => self.render_recovery(page, cx),
+            Page::Inside(page) => self.render_inside(page, cx),
         };
         let head = div()
-            .flex()
+            .row()
             .flex_none()
             .items_center()
             .gap_2()
@@ -365,7 +371,7 @@ impl Browser {
 
     pub fn bar(&self) -> Div {
         div()
-            .flex()
+            .row()
             .flex_none()
             .flex_wrap()
             .items_center()
@@ -610,7 +616,7 @@ impl Browser {
             )
             .child(div().text_color(muted).child(status));
         let names = div()
-            .flex()
+            .row()
             .flex_none()
             .gap_2()
             .px_4()
@@ -731,7 +737,7 @@ impl Browser {
             let side = |line: Option<usize>, text: &[SharedString], color: Hsla| {
                 let content = line.and_then(|line| text.get(line)).cloned();
                 div()
-                    .flex()
+                    .row()
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -768,7 +774,7 @@ impl Browser {
             .child(bar)
             .child(
                 div()
-                    .flex()
+                    .row()
                     .flex_none()
                     .gap_2()
                     .px_4()
@@ -941,7 +947,7 @@ impl Browser {
             )
             .child(
                 div()
-                    .flex()
+                    .row()
                     .flex_1()
                     .min_h_0()
                     .gap_3()

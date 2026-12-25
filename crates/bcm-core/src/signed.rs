@@ -42,7 +42,9 @@ fn bytes(hex: &str) -> Option<Vec<u8>> {
         return None;
     }
     let pairs = (0..hex.len()).step_by(2).map(|at| &hex[at..at + 2]);
-    pairs.map(|pair| u8::from_str_radix(pair, 16).ok()).collect()
+    pairs
+        .map(|pair| u8::from_str_radix(pair, 16).ok())
+        .collect()
 }
 
 fn import(kind: PCWSTR, magic: u32, numbers: &[u8]) -> Result<Key, String> {
@@ -72,8 +74,7 @@ fn export(key: &Key, kind: PCWSTR, numbers: usize) -> Result<Vec<u8>, String> {
 pub fn new_key() -> Result<(String, String), String> {
     let mut handle = BCRYPT_KEY_HANDLE::default();
     // SAFETY: the pointer is to a local, and 256 is the only size of this curve.
-    let made =
-        unsafe { BCryptGenerateKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, &mut handle, 256, 0) };
+    let made = unsafe { BCryptGenerateKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, &mut handle, 256, 0) };
     check(made)?;
     let key = Key(handle);
     // SAFETY: the key was made above.

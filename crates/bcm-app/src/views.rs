@@ -22,6 +22,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::scroll::ScrollableElement;
 
 use crate::browser::{Browser, lock};
+use crate::direction::Directed as _;
 use crate::format;
 use crate::remote::is_remote;
 use crate::tab::{Pick, Tab};
@@ -306,7 +307,7 @@ impl Browser {
                             .debug_selector(|| format!("level-{}", entry.name.to_string_lossy()))
                             .role(Role::ListItem)
                             .aria_label(name.clone())
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_2()
                             .h(row_height(&this.settings))
@@ -364,7 +365,7 @@ impl Browser {
                     .flex_none()
                     .w(px(LEVEL))
                     .h_full()
-                    .border_r_1()
+                    .line_at_end()
                     .border_color(border)
                     .child(self.render_level(pane, &path, Some(child), cx))
             })
@@ -385,7 +386,7 @@ impl Browser {
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .border_l_1()
+                .line_at_start()
                 .border_color(border)
                 .child(content)
         });
@@ -401,7 +402,7 @@ impl Browser {
             })
             .child(self.render_items(pane, window, cx));
         div()
-            .flex()
+            .row()
             .flex_1()
             .min_h_0()
             .children(before)
@@ -434,7 +435,7 @@ impl Browser {
             false => {
                 let (glyph, color) = item_icon(entry, cx);
                 div()
-                    .flex()
+                    .row()
                     .flex_1()
                     .items_center()
                     .justify_center()

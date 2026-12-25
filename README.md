@@ -24,7 +24,10 @@ programs are not signed yet, so Windows shows a warning.
 | `Ctrl+Z` | Undo, also for moves, renames and the Recycle Bin |
 
 - Up to four panes, tabs, five views, tags and stars, and workspaces that remember all of it.
-- Archives open like folders. Servers do, too: `sftp://user@server/folder` in the address bar.
+- Archives open like folders. Servers do, too: SFTP, FTP, FTPS, WebDAV and S3, through "Connect to a server..."
+  or an address such as `sftp://user@server/folder`. Phones appear in the sidebar.
+- Lock files and folders with a password, look inside without unpacking, and shred for good.
+- Plugins in a sandbox suggest names or write reports.
 - Tools: batch rename, checksums, duplicates, disk space, comparing files and folders, pictures.
 - English, Sinhala and Tamil.
 - Nothing is sent anywhere. The check for updates is off until you switch it on.
@@ -37,6 +40,7 @@ cargo run --release --bin bcm-files     start it
 cargo test --workspace                  all tests that touch only temporary folders
 cargo xtask package                     portable version and setup in target/package
 cargo xtask fingerprint                 the owner's signature, needed once before a release
+cargo xtask update-key              the key for signed updates, needed once before a release
 ```
 
 Tests that need the Recycle Bin, the registry, a network share or a server are marked `#[ignore]`

@@ -27,6 +27,7 @@ use gpui_component::tooltip::Tooltip;
 
 use crate::browser::{Browser, Overlay, lock};
 use crate::context::menu_client;
+use crate::direction::Directed as _;
 use crate::format;
 use crate::history::Shell;
 use crate::language::tr;
@@ -469,7 +470,7 @@ impl Browser {
         let entry = tab.selected.and_then(|at| tab.entry(at));
         let Some(entry) = entry else {
             return div()
-                .flex()
+                .row()
                 .size_full()
                 .items_center()
                 .justify_center()
@@ -640,7 +641,7 @@ impl Browser {
                 .debug_selector(|| format!("detail-{label}"))
                 .role(Role::Button)
                 .aria_label(format!("{label}: {value}"))
-                .flex()
+                .row()
                 .gap_2()
                 .px_1()
                 .py(px(3.))
@@ -697,7 +698,7 @@ impl Browser {
                     .px_3()
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_center()
                             .size(px(96.))
@@ -717,7 +718,7 @@ impl Browser {
                     .gap_3()
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .flex_none()
                             .items_center()
                             .gap_2()
@@ -739,7 +740,7 @@ impl Browser {
                     )
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .flex_none()
                             .flex_wrap()
                             .gap_1()
@@ -818,7 +819,7 @@ impl Browser {
                             .text_sm()
                             .children(facts.iter().map(|(name, text)| {
                                 div()
-                                    .flex()
+                                    .row()
                                     .gap_3()
                                     .child(
                                         div().w(px(90.)).flex_none().text_color(muted).child(*name),
@@ -857,7 +858,7 @@ impl Browser {
                         lines
                             .map(|(at, line)| {
                                 div()
-                                    .flex()
+                                    .row()
                                     .gap_3()
                                     .h(px(19.))
                                     .whitespace_nowrap()
@@ -903,7 +904,7 @@ impl Browser {
         };
         Some(
             div()
-                .flex()
+                .row()
                 .flex_none()
                 .items_center()
                 .justify_center()
