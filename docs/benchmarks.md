@@ -47,3 +47,23 @@ exists. Target: under 500 ms.
 - Times vary with the load on the computer: the "before" version had medians of 744 and 761 ms
   in two earlier runs on the same evening.
 - This does not yet measure when the first rows are drawn.
+
+## Search, 2026-12-25, machine A
+
+Release build, `cargo run --release -p bcm-search --example speed`: one million invented names in
+10,000 folders, the best 200 matches, 15 runs of each search. Target: under 50 ms.
+
+| Search | Found | Median | Worst |
+|---|---|---|---|
+| `a` | 524,303 | 4.2 ms | 5.4 ms |
+| `report` | 120,507 | 3.5 ms | 4.2 ms |
+| `annual report` | 7,614 | 3.6 ms | 3.7 ms |
+| `98765` | 49 | 9.7 ms | 10.4 ms |
+| `*.pdf` | 164,354 | 14.7 ms | 22.1 ms |
+| `anrep` (letters in order) | 6,407 | 10.9 ms | 11.7 ms |
+| a word that is nowhere | 0 | 11.7 ms | 13.1 ms |
+
+- This measures the search itself. Reading all folders for the first time takes much longer, and
+  depends on the disk. Later starts load the stored index.
+- The Windows service that would read the NTFS file table directly is not built, because it has
+  to be installed by an administrator. Without it, only the first scan is slower.

@@ -1298,3 +1298,13 @@ fn what_windows_refuses_is_offered_to_the_administrator(cx: &mut TestAppContext)
     rights(&["/remove:d", "*S-1-1-0"]);
     assert_eq!(fs::read_dir(&to).unwrap().count(), 0);
 }
+
+#[gpui::test]
+fn new_drives_are_noticed(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    let real = bcm_fs::places::drives().len();
+    let browser = window.browser.clone();
+    window.wait("all drives", |browser| browser.drives.len() == real);
+    window.update(|_, cx| browser.update(cx, |browser, _| browser.drives.clear()));
+    window.wait("the drives again", |browser| browser.drives.len() == real);
+}

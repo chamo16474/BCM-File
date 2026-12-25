@@ -24,10 +24,17 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: bash .github/test.sh --workspace --no-fail-fast
       - run: bash .github/test.sh --workspace --test recycle -- --ignored
+        if: "!cancelled()"
       - run: bash .github/test.sh -p bcm-ops --lib -- --ignored
+        if: "!cancelled()"
       - run: bash .github/test.sh -p bcm-app -- --ignored
+        if: "!cancelled()"
       - run: bash .github/test.sh --workspace --test eject -- --ignored
+        if: "!cancelled()"
       - run: bash .github/test.sh --workspace --test menu -- --ignored
+        if: "!cancelled()"
+      - run: bash .github/test.sh --workspace --test pictures -- --ignored
+        if: "!cancelled()"
       - run: cargo xtask verify-signature
 
   licenses:

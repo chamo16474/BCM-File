@@ -110,7 +110,7 @@ P1-P5 = the phase in which the feature is built.
 
 \## Search
 
-\- \[ ] P3 Instant name search on local NTFS drives
+\- \[x] P3 Instant name search on local NTFS drives
 
 \- \[x] P3 Fuzzy, wildcard and regex search
 

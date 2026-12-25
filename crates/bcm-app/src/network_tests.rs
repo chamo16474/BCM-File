@@ -56,9 +56,20 @@ impl Share {
 
 impl Drop for Share {
     fn drop(&mut self) {
-        let end = |arguments: &[&str]| drop(Process::new("net").args(arguments).output());
-        end(&["use", DRIVE, "/delete", "/y"]);
-        end(&["share", self.name, "/delete", "/y"]);
+        let _ = Process::new("net")
+            .args(["share", self.name, "/delete", "/y"])
+            .output();
+    }
+}
+
+/// Removes the drive letter, also if the test failed.
+struct Mapped;
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        let _ = Process::new("net")
+            .args(["use", DRIVE, "/delete", "/y"])
+            .output();
     }
 }
 
@@ -140,6 +151,7 @@ fn a_mapped_drive_goes_offline_comes_back_and_is_disconnected(cx: &mut TestAppCo
     use_shell_host(&mut window);
     let path = share.path();
     net(&["use", DRIVE, path.to_str().unwrap(), "/persistent:yes"]);
+    let _mapped = Mapped;
     let known = |browser: &crate::browser::Browser| {
         let mut drives = browser.drives.iter();
         drives.any(|drive| {
