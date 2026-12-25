@@ -619,6 +619,7 @@ dependencies = [
 name = "bcm-fs"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tempfile",
  "thiserror 2.0.24",
  "windows 0.62.2",
@@ -665,8 +666,13 @@ name = "bcm-remote"
 version = "0.1.0"
 dependencies = [
  "bcm-ops",
+ "hmac",
+ "quick-xml 0.41.0",
+ "schannel",
+ "sha2",
  "tempfile",
  "thiserror 2.0.24",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -6003,6 +6009,12 @@ checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
 ]
+
+[[package]]
+name = "schannel"
+version = "0.1.31"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 
 [[package]]
 name = "schemars"

@@ -50,6 +50,7 @@ const DRIVE: &str = "\u{eda2}";
 const NETWORK_DRIVE: &str = "\u{e8ce}";
 const LINUX_SYSTEM: &str = "\u{e756}";
 const CLOUD: &str = "\u{e753}";
+const PHONE: &str = "\u{e8ea}";
 const CHECK: &str = "\u{e73e}";
 const KEPT: &str = "\u{e930}";
 const STAR: &str = "\u{e734}";
@@ -620,8 +621,10 @@ impl Browser {
             let drive = self.drives.iter().find(|drive| drive.root == row.path);
             let glyph = match drive.map(|drive| drive.kind) {
                 Some(DriveKind::Network) => NETWORK_DRIVE,
+                Some(_) if drive.is_some_and(|drive| drive.is_online()) => CLOUD,
                 Some(_) => DRIVE,
                 None if row.depth == 0 && row.path.starts_with(LINUX) => LINUX_SYSTEM,
+                None if row.depth == 0 && is_remote(&row.path) => PHONE,
                 None if row.depth == 0 => CLOUD,
                 None => FOLDER,
             };

@@ -36,6 +36,8 @@ jobs:
         if: "!cancelled()"
       - run: .\.github\test-server.ps1
         if: "!cancelled()"
+      - run: .\.github\test-storage.ps1
+        if: "!cancelled()"
       - run: cargo xtask verify-signature
 
   licenses:

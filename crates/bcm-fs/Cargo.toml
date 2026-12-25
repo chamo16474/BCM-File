@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+serde_json.workspace = true
 thiserror.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",

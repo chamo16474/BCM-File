@@ -1,23 +1,25 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! Folders on servers over SFTP, in the window. They have paths like
+//! Folders on servers and phones, in the window. They have paths like
 //! `\\sftp:\user@server\folder`, which no real share can have.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use bcm_core::command::Command;
 use bcm_fs::entry::Entry;
 use bcm_ops::Kind;
-use bcm_remote::{Client, Error, Item, Server, Transfer};
+use bcm_remote::{Client, Error, Item, Scheme, Server, Transfer, secret};
 use gpui::{Context, Window};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 use crate::archives::{self, files_text};
 use crate::browser::{Browser, Overlay, lock, works_in_archives};
-use crate::form::Ask;
+use crate::form::{Ask, Tone};
 use crate::operations::{Naming, items_text};
 use crate::tab::name_of;
 use crate::{history, launch};
@@ -25,13 +27,73 @@ use crate::{history, launch};
 /// Connections that wait for more work, for each server.
 const MOST_IDLE: usize = 2;
 
-type Connect = Arc<dyn Fn(&Server) -> Result<Client, Error> + Send + Sync>;
+const PASSWORD: &str = "The password can be saved in Windows, if you want it.";
+const OPEN: &str = "Without encryption. Others in the network can read everything.";
+
+/// For the dialog: name, example and notes.
+const KINDS: [(Scheme, &str, &str, &[&str]); 6] = [
+    (
+        Scheme::Sftp,
+        "SFTP",
+        "me@example.com or me@example.com:2222/folder",
+        &[
+            "Uses the SSH program of Windows, and your keys.",
+            "Passwords are not saved.",
+        ],
+    ),
+    (
+        Scheme::Ftps,
+        "FTPS",
+        "me@ftp.example.com",
+        &["FTP with encryption.", PASSWORD],
+    ),
+    (
+        Scheme::Ftp,
+        "FTP",
+        "ftp.example.com or me@example.com",
+        &[OPEN],
+    ),
+    (
+        Scheme::Https,
+        "WebDAV",
+        "me@cloud.example.com/remote.php/dav/files/me",
+        &["Nextcloud, ownCloud, and many NAS devices.", PASSWORD],
+    ),
+    (Scheme::Http, "WebDAV (http)", "me@nas/dav", &[OPEN]),
+    (
+        Scheme::S3,
+        "S3",
+        "ACCESSKEY@s3.eu-west-1.amazonaws.com/bucket",
+        &[
+            "Amazon S3, MinIO, Backblaze B2, Cloudflare R2, Wasabi.",
+            PASSWORD,
+        ],
+    ),
+];
+
+type Connect = Arc<dyn Fn(&Server, &str) -> Result<Client, Error> + Send + Sync>;
+
+/// A password that was typed or loaded. Only in memory, until the program ends.
+#[derive(Clone)]
+struct Password {
+    text: String,
+    /// The user wants it to be saved, once it has worked.
+    save: bool,
+}
+
+#[derive(Default)]
+struct Passwords {
+    known: HashMap<Server, Password>,
+    /// The saved one was wrong.
+    refused: HashSet<Server>,
+}
 
 /// The open connections. Browsing and copying each take their own, so that a long copy does
 /// not stop the browsing.
 #[derive(Clone)]
 pub struct Remote {
     idle: Arc<Mutex<HashMap<Server, Vec<Client>>>>,
+    passwords: Arc<Mutex<Passwords>>,
     pub connect: Connect,
 }
 
@@ -39,36 +101,134 @@ impl Default for Remote {
     fn default() -> Self {
         Self {
             idle: Arc::default(),
+            passwords: Arc::default(),
             connect: Arc::new(connect),
         }
     }
 }
 
-fn connect(server: &Server) -> Result<Client, Error> {
+fn connect(server: &Server, password: &str) -> Result<Client, Error> {
     if cfg!(test) {
         return Err(Error::Local("tests never use a network".to_owned()));
     }
-    // The question about the password may then come to the front.
+    let_ask();
+    server.connect(&history::host_program(), password)
+}
+
+/// The question about a password may then come to the front.
+fn let_ask() {
     // SAFETY: takes only a number.
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    server.connect(&history::host_program())
+}
+
+/// Asks in a window of its own, with the dialog of Windows for passwords.
+fn ask_password(server: &Server) -> Result<Password, Error> {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let none = || Error::Local("no password was given".to_owned());
+    if cfg!(test) {
+        return Err(none());
+    }
+    let_ask();
+    let question = match (server.scheme, server.scheme.is_open()) {
+        (Scheme::S3, _) => "The secret access key for",
+        (_, true) => "Others in the network can read this password. The password for",
+        _ => "The password for",
+    };
+    let place = server.address("");
+    let answer = std::process::Command::new(history::host_program())
+        .arg(format!("{question} {place}"))
+        .env("BCM_ASKPASS", format!("{}@{}", server.user, server.host))
+        .env("BCM_ASKPASS_SAVE", "1")
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| Error::Local(error.to_string()))?;
+    let text = String::from_utf8(answer.stdout).map_err(|_| none())?;
+    let mut lines = text.lines();
+    let password = lines.next().filter(|_| answer.status.success());
+    Ok(Password {
+        text: password.ok_or_else(none)?.to_owned(),
+        save: lines.next() == Some("save"),
+    })
 }
 
 impl Remote {
-    /// Runs `work` with a connection. Can take long, so never on the thread of the window.
+    fn password(&self, server: &Server) -> Result<Password, Error> {
+        /// One question at a time. The second one may already have its answer then.
+        static ASKING: Mutex<()> = Mutex::new(());
+        if !server.needs_password() {
+            return Ok(Password {
+                text: String::new(),
+                save: false,
+            });
+        }
+        let _asking = lock(&ASKING);
+        let refused = {
+            let passwords = lock(&self.passwords);
+            if let Some(password) = passwords.known.get(server) {
+                return Ok(password.clone());
+            }
+            passwords.refused.contains(server)
+        };
+        let saved = (!refused && !cfg!(test)).then(|| secret::load(server));
+        let password = match saved.flatten() {
+            Some(text) => Password { text, save: false },
+            None => ask_password(server)?,
+        };
+        let passwords = &mut *lock(&self.passwords);
+        passwords.known.insert(server.clone(), password.clone());
+        Ok(password)
+    }
+
+    fn open(&self, server: &Server) -> Result<Client, Error> {
+        (self.connect)(server, &self.password(server)?.text)
+    }
+
+    /// Asks once more after a wrong password.
     fn with<T>(
         &self,
         server: &Server,
         mut work: impl FnMut(&mut Client) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut result = self.try_with(server, &mut work);
+        if matches!(result, Err(Error::Login)) && server.needs_password() {
+            {
+                let passwords = &mut *lock(&self.passwords);
+                passwords.known.remove(server);
+                passwords.refused.insert(server.clone());
+            }
+            lock(&self.idle).remove(server);
+            result = self.try_with(server, &mut work);
+        }
+        if result.is_ok() {
+            let mut passwords = lock(&self.passwords);
+            let password = passwords.known.get_mut(server);
+            if let Some(password) = password.filter(|password| password.save) {
+                password.save = false;
+                // Without it, the question comes again the next time. Nothing else is lost.
+                let _ = secret::save(server, &password.text);
+                passwords.refused.remove(server);
+            }
+        } else if matches!(result, Err(Error::Login)) {
+            lock(&self.passwords).known.remove(server);
+        }
+        result
+    }
+
+    /// Runs `work` with a connection. Can take long, so never on the thread of the window.
+    fn try_with<T>(
+        &self,
+        server: &Server,
+        work: &mut impl FnMut(&mut Client) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let known = lock(&self.idle).get_mut(server).and_then(Vec::pop);
         // An idle connection may have ended without notice, for example during standby.
         let mut client = match known {
             Some(mut client) => match client.full_path(".") {
                 Ok(_) => client,
-                Err(_) => (self.connect)(server)?,
+                Err(_) => self.open(server)?,
             },
-            None => (self.connect)(server)?,
+            None => self.open(server)?,
         };
         let result = work(&mut client);
         if !client.is_broken() {
@@ -182,36 +342,49 @@ impl Browser {
         let refused = self.on_server() && (!works(command) || several) || uses_other && other;
         if refused {
             self.message = Some(match several {
-                true => "On a server, rename one item at a time.".into(),
-                false => "This does not work on a server. Copy the files to this PC first.".into(),
+                true => "Here, rename one item at a time.".into(),
+                false => "This does not work here. Copy the files to this PC first.".into(),
             });
         }
         refused
     }
 
     pub fn ask_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let lines = vec![
-            "Such as user@example.com, or user@example.com:2222/folder".to_owned(),
-            "The SSH program of Windows connects, with your keys if you have any. Passwords are \
-             not saved."
-                .to_owned(),
-        ];
+        let kinds = Ask::Choice {
+            label: "Kind",
+            options: KINDS.iter().map(|kind| kind.1.to_owned()).collect(),
+            start: 0,
+        };
         let address = Ask::Text {
             label: "Address",
             start: String::new(),
         };
         self.ask(
-            "Connect to a server (SFTP)",
-            lines,
-            vec![address],
+            "Connect to a server",
+            Vec::new(),
+            vec![kinds, address],
             "Connect",
             window,
             cx,
             |this, answers, window, cx| {
-                let text = answers.text(0).to_owned();
+                let text = answers.text(1).trim();
+                let text = match text.contains("://") {
+                    true => text.to_owned(),
+                    false => format!("{}://{text}", KINDS[answers.choice(0)].0.text()),
+                };
                 this.connect_to(&text, window, cx)
             },
         );
+        self.show_outlook(|answers| {
+            let (scheme, _, example, note) = KINDS[answers.choice(0)];
+            let tone = match scheme.is_open() {
+                true => Tone::Problem,
+                false => Tone::Quiet,
+            };
+            let mut lines = vec![(format!("Such as {example}"), Tone::Normal)];
+            lines.extend(note.iter().map(|line| ((*line).to_owned(), tone)));
+            lines
+        });
     }
 
     /// Shows the folder of an address, or the home folder if it has none.
@@ -269,7 +442,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         if kind != Kind::Copy {
-            let text = "Files can only be copied to and from a server, not moved.";
+            let text = "Files can only be copied to and from there, not moved.";
             self.message = Some(text.into());
             return;
         }
@@ -336,7 +509,7 @@ impl Browser {
         if paths.len() > lines.len() {
             lines.push(format!("and {} more", paths.len() - lines.len()));
         }
-        lines.push("A server has no Recycle Bin. This cannot be undone.".to_owned());
+        lines.push("There is no Recycle Bin for it. This cannot be undone.".to_owned());
         let title = format!(
             "Permanently delete {} on {}?",
             items_text(paths.len()),
@@ -450,7 +623,7 @@ impl Browser {
             },
             |this, result, _, cx| match result {
                 Ok(copy) => {
-                    this.message = Some("Opened a copy. Changes do not reach the server.".into());
+                    this.message = Some("Opened a copy. Changes do not reach the original.".into());
                     this.start("Cannot open the file", cx, move || launch::open(&copy));
                 }
                 Err(Error::Cancelled) => this.message = Some("Stopped.".into()),
@@ -464,6 +637,9 @@ fn outcome(verb: &str, result: Result<Transfer, Error>) -> String {
     match result {
         Ok(done) => {
             let mut text = format!("{verb} {}.", files_text(done.files));
+            if done.undated > 0 {
+                text.push_str(" The other side has kept no dates, only the time of the copy.");
+            }
             archives::add_problems(&mut text, &done.problems);
             text
         }

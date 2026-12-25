@@ -19,7 +19,7 @@ fn a_real_server_is_used_with_a_password() {
     let answer = places.find(|place| place.is_file()).unwrap();
 
     let (server, _) = Server::parse(&address).unwrap();
-    let mut client = server.connect(&answer).unwrap();
+    let mut client = server.connect(&answer, "").unwrap();
     let home = client.full_path(".").unwrap();
     // Goes through the form of the path that the window uses.
     let (again, folder) = Server::locate(&server.path(&home)).unwrap();
@@ -52,11 +52,11 @@ fn a_real_server_is_used_with_a_password() {
 
     // A user that does not exist gets a clear answer.
     let wrong = Server::parse("nobody-here@localhost").unwrap().0;
-    let error = wrong.connect(&answer).err().unwrap().to_string();
+    let error = wrong.connect(&answer, "").err().unwrap().to_string();
     assert!(error.contains("Permission denied"), "{error}");
     // And so does a server that does not exist.
     let wrong = Server::parse("x@localhost:9").unwrap().0;
-    let error = wrong.connect(&answer).err().unwrap().to_string();
+    let error = wrong.connect(&answer, "").err().unwrap().to_string();
     println!("no server: {error}");
     let known = ["connect to host", "does not answer"];
     assert!(known.iter().any(|text| error.contains(text)), "{error}");

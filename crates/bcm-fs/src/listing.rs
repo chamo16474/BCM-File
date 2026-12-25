@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    CreateFileW, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAGS_AND_ATTRIBUTES, FILE_FULL_DIR_INFO, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE,
     FILE_SHARE_READ, FILE_SHARE_WRITE, FileFullDirectoryInfo, GetFileInformationByHandleEx,
     OPEN_EXISTING,
@@ -54,6 +54,7 @@ pub fn list(
     cancel: &Cancel,
     mut batch: impl FnMut(Vec<Entry>),
 ) -> Result<(), ListError> {
+    let streamed = crate::places::is_streamed(path);
     let folder = Folder::open(path, FILE_FLAGS_AND_ATTRIBUTES(0))?;
     // u64 gives the 8-byte alignment that the entries need.
     let mut buffer = vec![0u64; BUFFER_BYTES / size_of::<u64>()];
@@ -71,7 +72,15 @@ pub fn list(
             )
         };
         match result {
-            Ok(()) => batch(parse(&buffer)),
+            Ok(()) => {
+                let mut entries = parse(&buffer);
+                if streamed {
+                    for entry in entries.iter_mut().filter(|entry| !entry.is_dir()) {
+                        entry.attributes |= FILE_ATTRIBUTE_OFFLINE.0;
+                    }
+                }
+                batch(entries);
+            }
             Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => return Ok(()),
             Err(error) => return Err(error.into()),
         }

@@ -129,6 +129,8 @@ pub struct Browser {
     pub accounts: Vec<CloudAccount>,
     /// Linux systems on this computer.
     pub linux: Vec<CloudAccount>,
+    /// Phones, cameras and players that are connected with a cable.
+    pub phones: Vec<String>,
     expanded: HashSet<PathBuf>,
     children: HashMap<PathBuf, Vec<String>>,
     pub mica: bool,
@@ -295,6 +297,7 @@ impl Browser {
             drives: Vec::new(),
             accounts: Vec::new(),
             linux: Vec::new(),
+            phones: Vec::new(),
             expanded: HashSet::new(),
             children: HashMap::new(),
             mica: false,
@@ -365,6 +368,7 @@ impl Browser {
         this.restore_session(start, cx);
         this.apply_theme(window, cx);
         this.find_places(cx);
+        this.watch_devices(cx);
         this.load_marks(cx);
         this.follow_windows(window, cx);
         this.focus_list(window, cx);
@@ -828,7 +832,7 @@ impl Browser {
                 .spawn(async {
                     (
                         places::drives(),
-                        places::onedrive_accounts(),
+                        [places::onedrive_accounts(), places::dropbox_accounts()].concat(),
                         places::known_folders(),
                         places::linux_systems(),
                     )
@@ -842,6 +846,32 @@ impl Browser {
         .detach();
     }
 
+    /// Shows phones soon after they are connected.
+    fn watch_devices(&self, cx: &mut Context<Self>) {
+        const PAUSE: Duration = Duration::from_secs(4);
+        if cfg!(test) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                let look = async { bcm_remote::phones() };
+                let phones = cx.background_executor().spawn(look).await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.phones != phones {
+                        this.phones = phones;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(PAUSE).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Whether the path is in a folder that OneDrive or Dropbox keeps in sync.
     pub fn in_onedrive(&self, path: &Path) -> bool {
         self.accounts.iter().any(|a| path.starts_with(&a.folder))
     }
@@ -859,6 +889,10 @@ impl Browser {
                 label => format!("{label} ({letter})"),
             };
             self.add_tree_row(drive.root.clone(), label, 0, &mut rows);
+        }
+        for phone in &self.phones {
+            let folder = bcm_remote::Server::phone(phone).path("");
+            self.add_tree_row(folder, phone.clone(), 0, &mut rows);
         }
         for system in &self.linux {
             let label = format!("{} (Linux)", system.name);
@@ -1143,7 +1177,7 @@ impl Browser {
     ) {
         if let InputEvent::PressEnter { .. } = event {
             let text = input.read(cx).value();
-            if text.trim().starts_with("sftp://") {
+            if text.contains("://") {
                 if let Err(problem) = self.connect_to(&text.clone(), window, cx) {
                     self.message = Some(problem.into());
                     cx.notify();

@@ -8,6 +8,7 @@ use std::io::{BufReader, Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, SystemTime};
 
+use crate::storage::{Give, Item, Kind, Storage, Take, changed};
 use crate::{Error, Result};
 
 const INIT: u8 = 1;
@@ -43,28 +44,8 @@ const ON_THE_WAY: usize = 32;
 const MOST_LINKS: usize = 1000;
 const LARGEST_ANSWER: u32 = 1 << 20;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Folder,
-    File,
-    /// Never followed when copying or deleting.
-    Link,
-    /// Such as a device.
-    Other,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Item {
-    pub name: String,
-    pub kind: Kind,
-    pub size: u64,
-    pub modified: Option<SystemTime>,
-    /// A folder, or a link to one. For links, only `list` knows it.
-    pub leads_to_folder: bool,
-}
-
 /// One connection. A failure of the connection itself makes all later calls fail, too.
-pub struct Client {
+pub struct Sftp {
     child: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
@@ -73,7 +54,7 @@ pub struct Client {
     broken: bool,
 }
 
-impl Drop for Client {
+impl Drop for Sftp {
     fn drop(&mut self) {
         // Closing its input ends the program. Killing is for one that hangs.
         self.input = None;
@@ -187,7 +168,7 @@ fn is_end(kind: u8, content: &[u8]) -> bool {
     kind == STATUS && content.get(..4) == Some(&1u32.to_be_bytes())
 }
 
-impl Client {
+impl Sftp {
     /// `command` must start a program that speaks SFTP over its input and output.
     pub fn start(mut command: Command) -> Result<Self> {
         let mut child = command
@@ -215,10 +196,6 @@ impl Client {
             return Err(client.wrong());
         }
         Ok(client)
-    }
-
-    pub fn is_broken(&self) -> bool {
-        self.broken
     }
 
     fn wrong(&mut self) -> Error {
@@ -338,8 +315,34 @@ impl Client {
         self.act(CLOSE, Message::default().bytes(handle))
     }
 
-    /// The full form of a path. "." is the folder in which the user starts.
-    pub fn full_path(&mut self, path: &str) -> Result<String> {
+    /// Finds out which links lead to folders, only for showing them.
+    fn follow_links(&mut self, folder: &str, items: &mut [Item]) -> Result<()> {
+        let links = items.iter_mut().filter(|item| item.kind == Kind::Link);
+        let mut links: Vec<&mut Item> = links.take(MOST_LINKS).collect();
+        for some in links.chunks_mut(ON_THE_WAY) {
+            let mut numbers = Vec::new();
+            for link in some.iter() {
+                let path = format!("{}/{}", folder.trim_end_matches('/'), link.name);
+                numbers.push(self.ask(STAT, Message::default().text(&path))?);
+            }
+            self.flush()?;
+            for (link, number) in some.iter_mut().zip(numbers) {
+                if let (ATTRS, content) = self.answer(number)? {
+                    let target = Reader(&content).details(String::new())?;
+                    link.leads_to_folder = target.kind == Kind::Folder;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Storage for Sftp {
+    fn is_broken(&self) -> bool {
+        self.broken
+    }
+
+    fn full_path(&mut self, path: &str) -> Result<String> {
         match self.call(REALPATH, Message::default().text(path))? {
             (NAME, content) => {
                 let mut reader = Reader(&content);
@@ -354,8 +357,7 @@ impl Client {
         }
     }
 
-    /// Details of the item itself, not of what a link points to.
-    pub fn details(&mut self, path: &str) -> Result<Item> {
+    fn details(&mut self, path: &str) -> Result<Item> {
         let name = path.rsplit('/').next().unwrap_or(path).to_owned();
         match self.call(LSTAT, Message::default().text(path))? {
             (ATTRS, content) => Reader(&content).details(name),
@@ -364,16 +366,7 @@ impl Client {
         }
     }
 
-    pub fn exists(&mut self, path: &str) -> Result<bool> {
-        match self.details(path) {
-            Ok(_) => Ok(true),
-            Err(Error::NotFound) => Ok(false),
-            Err(error) => Err(error),
-        }
-    }
-
-    /// The items of a folder, and the number of those with a name that Windows cannot write.
-    pub fn list(&mut self, folder: &str) -> Result<(Vec<Item>, usize)> {
+    fn list(&mut self, folder: &str) -> Result<(Vec<Item>, usize)> {
         let handle = self.handle(OPENDIR, Message::default().text(folder))?;
         let (mut items, mut unusable) = (Vec::new(), 0);
         let result = loop {
@@ -408,62 +401,35 @@ impl Client {
         Ok((items, unusable))
     }
 
-    /// Finds out which links lead to folders, only for showing them.
-    fn follow_links(&mut self, folder: &str, items: &mut [Item]) -> Result<()> {
-        let links = items.iter_mut().filter(|item| item.kind == Kind::Link);
-        let mut links: Vec<&mut Item> = links.take(MOST_LINKS).collect();
-        for some in links.chunks_mut(ON_THE_WAY) {
-            let mut numbers = Vec::new();
-            for link in some.iter() {
-                let path = format!("{}/{}", folder.trim_end_matches('/'), link.name);
-                numbers.push(self.ask(STAT, Message::default().text(&path))?);
-            }
-            self.flush()?;
-            for (link, number) in some.iter_mut().zip(numbers) {
-                if let (ATTRS, content) = self.answer(number)? {
-                    let target = Reader(&content).details(String::new())?;
-                    link.leads_to_folder = target.kind == Kind::Folder;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub fn make_folder(&mut self, path: &str) -> Result<()> {
+    fn make_folder(&mut self, path: &str) -> Result<()> {
         self.act(MKDIR, Message::default().text(path).number(0))
     }
 
-    /// Only empty folders.
-    pub fn remove_folder(&mut self, path: &str) -> Result<()> {
+    fn remove_folder(&mut self, path: &str) -> Result<()> {
         self.act(RMDIR, Message::default().text(path))
     }
 
-    /// A file, or a link itself.
-    pub fn remove_file(&mut self, path: &str) -> Result<()> {
+    fn remove_file(&mut self, path: &str) -> Result<()> {
         self.act(REMOVE, Message::default().text(path))
     }
 
-    /// Fails if there is something with the new name: asked first, and OpenSSH refuses, too.
-    pub fn rename(&mut self, from: &str, to: &str) -> Result<()> {
-        if self.exists(to)? {
-            return Err(Error::Refused("this name is there already".to_owned()));
-        }
+    /// OpenSSH refuses to replace something, too.
+    fn rename(&mut self, from: &str, to: &str) -> Result<()> {
         self.act(RENAME, Message::default().text(from).text(to))
     }
 
-    pub fn set_modified(&mut self, path: &str, time: SystemTime) -> Result<()> {
+    fn set_modified(&mut self, path: &str, time: SystemTime) -> Result<()> {
         let seconds = time.duration_since(SystemTime::UNIX_EPOCH);
         let seconds = seconds.map_or(0, |time| u32::try_from(time.as_secs()).unwrap_or(u32::MAX));
         let content = Message::default().text(path).number(8);
         self.act(SETSTAT, content.number(seconds).number(seconds))
     }
 
-    /// Reads a whole file. `part` gets the content in order, and can stop it.
-    pub fn read(&mut self, path: &str, mut part: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    fn read(&mut self, path: &str, take: Take) -> Result<()> {
         let open = Message::default().text(path).number(FOR_READING).number(0);
         let handle = self.handle(OPEN, open)?;
         let mut waiting: VecDeque<(u32, u64)> = VecDeque::new();
-        // The next place that nobody has asked for, and the next that is given to `part`.
+        // The next place that nobody has asked for, and the next that is given to `take`.
         let (mut asked, mut given, mut end) = (0u64, 0u64, false);
         let mut result = Ok(());
         while result.is_ok() || !waiting.is_empty() {
@@ -485,7 +451,7 @@ impl Client {
                         return Err(self.wrong());
                     }
                     given += data.len() as u64;
-                    result = part(data);
+                    result = take(data);
                     if data.len() < PART as usize {
                         // Allowed also in the middle of a file, so go on from here.
                         while let Some((number, _)) = waiting.pop_front() {
@@ -503,12 +469,7 @@ impl Client {
         result
     }
 
-    /// Writes a new file. `part` fills the buffer, and returns zero at the end.
-    pub fn write(
-        &mut self,
-        path: &str,
-        mut part: impl FnMut(&mut [u8]) -> Result<usize>,
-    ) -> Result<()> {
+    fn write(&mut self, path: &str, size: u64, give: Give) -> Result<()> {
         let open = Message::default().text(path).number(FOR_NEW_FILE).number(0);
         let handle = self.handle(OPEN, open)?;
         let mut waiting = VecDeque::new();
@@ -516,7 +477,8 @@ impl Client {
         let (mut at, mut end, mut result) = (0u64, false, Ok(()));
         loop {
             while !end && result.is_ok() && waiting.len() < ON_THE_WAY {
-                match part(&mut buffer) {
+                match give(&mut buffer) {
+                    Ok(0) if at != size => result = Err(changed()),
                     Ok(0) => end = true,
                     Ok(count) => {
                         let message = Message::default().bytes(&handle).long(at);
@@ -559,15 +521,15 @@ mod tests {
         let mut command = Command::new("cmd.exe");
         command.args(["/c", "echo Permission denied (publickey).>&2"]);
         command.stderr(Stdio::piped());
-        let error = Client::start(command).err().unwrap().to_string();
+        let error = Sftp::start(command).err().unwrap().to_string();
         assert!(error.contains("Permission denied"), "{error}");
         // It ends without a reason.
         let mut command = Command::new("cmd.exe");
         command.args(["/c", "exit 1"]).stderr(Stdio::piped());
-        let error = Client::start(command).err().unwrap().to_string();
+        let error = Sftp::start(command).err().unwrap().to_string();
         assert!(error.contains("does not answer"), "{error}");
         let mut command = Command::new("cmd.exe");
         command.args(["/c", "echo Welcome to this server"]);
-        assert!(matches!(Client::start(command), Err(Error::NotUnderstood)));
+        assert!(matches!(Sftp::start(command), Err(Error::NotUnderstood)));
     }
 }

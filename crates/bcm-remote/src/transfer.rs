@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use bcm_ops::Control;
 use bcm_ops::items::move_to_free_name;
 
+use crate::storage::changed;
 use crate::{Client, Error, Item, Kind, Result};
 
 const DEEPEST: usize = 100;
@@ -22,6 +23,8 @@ pub struct Transfer {
     pub problems: Vec<String>,
     /// The new names of what was asked for.
     pub results: Vec<String>,
+    /// The other side has another date for them. Common for some kinds of servers.
+    pub undated: u64,
 }
 
 fn local(error: std::io::Error) -> Error {
@@ -255,10 +258,15 @@ fn put_file(
     done: &mut Transfer,
 ) -> Result<String> {
     let mut file = File::open(source).map_err(local)?;
-    let modified = file.metadata().and_then(|details| details.modified());
-    let part = join(to, &part_name(done.files as usize));
+    let details = file.metadata().map_err(local)?;
+    let expected = details.len();
+    let whole = client.is_whole();
+    let part = match whole {
+        true => join(to, &free_name(client, to, name)?),
+        false => join(to, &part_name(done.files as usize)),
+    };
     let mut size = 0;
-    let written = client.write(&part, |buffer| {
+    let written = client.write(&part, expected, |buffer| {
         let count = file.read(buffer).map_err(local)?;
         size += count as u64;
         match control.advance(count as u64) {
@@ -268,12 +276,22 @@ fn put_file(
     });
     let finish = |client: &mut Client| {
         written?;
+        if size != expected {
+            return Err(changed());
+        }
         if client.details(&part)?.size != size {
             return Err(Error::Refused("the copy has another size".to_owned()));
         }
-        if let Ok(time) = modified {
-            // Not every server allows it, and the content is complete.
-            let _ = client.set_modified(&part, time);
+        // Not every server allows it, and the content is complete.
+        let dated = details.modified().map_err(local);
+        if dated
+            .and_then(|time| client.set_modified(&part, time))
+            .is_err()
+        {
+            done.undated += 1;
+        }
+        if whole {
+            return Ok(part.rsplit('/').next().unwrap_or(name).to_owned());
         }
         let name = free_name(client, to, name)?;
         client.rename(&part, &join(to, &name))?;
@@ -282,8 +300,9 @@ fn put_file(
     let result = finish(client);
     match &result {
         Ok(_) => done.files += 1,
-        // Has the name from above, so it can only be ours.
-        Err(_) if !client.is_broken() => {
+        // Has the name from above, so it can only be ours. A name without our mark could be
+        // that of somebody else, and nothing appears there before it is complete.
+        Err(_) if !whole && !client.is_broken() => {
             let _ = client.remove_file(&part);
         }
         Err(_) => {}

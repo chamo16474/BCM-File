@@ -574,7 +574,7 @@ impl Browser {
         add("Attributes", entry.attribute_names().join(", "));
         if self.in_onedrive(&tab.path) {
             add(
-                "OneDrive",
+                "Kept in sync",
                 match entry.cloud_state() {
                     CloudState::OnlineOnly => "Only online".to_owned(),
                     CloudState::AlwaysKept => "Always kept on this device".to_owned(),

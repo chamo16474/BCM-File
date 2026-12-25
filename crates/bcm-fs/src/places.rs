@@ -5,6 +5,8 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Storage::FileSystem::{
@@ -171,6 +173,80 @@ pub fn is_network(path: &Path, drives: &[Drive]) -> bool {
         .any(|drive| drive.kind == DriveKind::Network && path.starts_with(&drive.root))
 }
 
+/// The name that "Google Drive for desktop" gives to its drive.
+const GOOGLE: &str = "Google Drive";
+
+impl Drive {
+    /// Whether the files are on the internet, although Windows takes it for a drive of this PC.
+    pub fn is_online(&self) -> bool {
+        self.kind == DriveKind::Local && self.label.starts_with(GOOGLE)
+    }
+}
+
+/// Whether files here may come from the internet when they are read, without a mark on them.
+/// Google Drive has no such mark, so nothing on its drive is read without being asked for.
+pub fn is_streamed(folder: &Path) -> bool {
+    /// Letters can go to other drives, so nothing is remembered for long.
+    const REMEMBERED: Duration = Duration::from_secs(20);
+    static KNOWN: Mutex<[Option<(Instant, bool)>; 26]> = Mutex::new([None; 26]);
+    let Some(Component::Prefix(prefix)) = folder.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return false;
+    };
+    let place = usize::from(letter.to_ascii_uppercase().wrapping_sub(b'A'));
+    let known = |known: &[Option<(Instant, bool)>; 26]| {
+        let (time, streamed) = (*known.get(place)?)?;
+        (time.elapsed() < REMEMBERED).then_some(streamed)
+    };
+    let lock = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(streamed) = known(&lock()) {
+        return streamed;
+    }
+    let root = PathBuf::from(format!(r"{}:\", letter as char));
+    // SAFETY: a null-terminated root path.
+    let local = matches!(
+        unsafe { GetDriveTypeW(&HSTRING::from(root.as_path())) },
+        3 | 6
+    );
+    let streamed = local && describe(&root).0.starts_with(GOOGLE);
+    if let Some(known) = lock().get_mut(place) {
+        *known = Some((Instant::now(), streamed));
+    }
+    streamed
+}
+
+/// The folders of Dropbox, which it writes into a file for other programs.
+pub fn dropbox_accounts() -> Vec<CloudAccount> {
+    let places = ["LOCALAPPDATA", "APPDATA"].into_iter();
+    let texts = places.filter_map(|variable| {
+        let file = PathBuf::from(std::env::var_os(variable)?).join(r"Dropbox\info.json");
+        std::fs::read_to_string(file).ok()
+    });
+    texts
+        .map(|text| dropbox_in(&text))
+        .next()
+        .unwrap_or_default()
+}
+
+fn dropbox_in(text: &str) -> Vec<CloudAccount> {
+    let accounts: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let accounts = accounts.as_object().into_iter().flatten();
+    let folders = accounts.filter_map(|(kind, account)| {
+        let folder = PathBuf::from(account.get("path")?.as_str()?);
+        let name = match kind.as_str() {
+            "business" => "Dropbox - Business",
+            _ => "Dropbox",
+        };
+        folder.is_absolute().then(|| CloudAccount {
+            name: name.to_owned(),
+            folder,
+        })
+    });
+    folders.collect()
+}
+
 /// Work and personal accounts that have a sync folder on this PC.
 pub fn onedrive_accounts() -> Vec<CloudAccount> {
     const ACCOUNTS: &str = r"Software\Microsoft\OneDrive\Accounts";
@@ -280,6 +356,30 @@ fn value(key: &str, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_folders_are_found() {
+        let text = r#"{"personal": {"path": "C:\\Users\\me\\Dropbox", "host": 1},
+            "business": {"path": "D:\\Work"}, "other": {}, "bad": {"path": "relative"}}"#;
+        let mut found = dropbox_in(text);
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].folder, Path::new(r"C:\Users\me\Dropbox"));
+        assert_eq!(found[1].name, "Dropbox - Business");
+        assert!(dropbox_in("not json").is_empty() && dropbox_in("[1]").is_empty());
+        for folder in [r"C:\Windows", r"\\?\C:\Windows", r"\\server\share", "x"] {
+            assert!(!is_streamed(Path::new(folder)) && !is_streamed(Path::new(folder)));
+        }
+        let drive = |label: &str, kind| Drive {
+            root: r"G:\".into(),
+            kind,
+            label: label.to_owned(),
+            space: None,
+        };
+        assert!(drive("Google Drive", DriveKind::Local).is_online());
+        assert!(!drive("Data", DriveKind::Local).is_online());
+        assert!(!drive("Google Drive", DriveKind::Removable).is_online());
+    }
 
     #[test]
     fn linux_systems_have_a_folder() {

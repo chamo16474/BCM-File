@@ -36,8 +36,9 @@ fn open_server<'a>(cx: &'a mut TestAppContext, files: &[&str]) -> Option<(Fixtur
     let browser = fixture.browser.clone();
     fixture.update(|_, cx| {
         browser.update(cx, |browser, _| {
-            browser.remote.connect =
-                Arc::new(move |_: &Server| Client::start(std::process::Command::new(&program)));
+            browser.remote.connect = Arc::new(move |_: &Server, _: &str| {
+                Client::start(std::process::Command::new(&program))
+            });
         });
     });
     let address = format!("sftp://me@test{there}");

@@ -12,7 +12,22 @@ workspace = true
 
 [dependencies]
 bcm-ops.workspace = true
+hmac.workspace = true
+quick-xml.workspace = true
+schannel.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Devices_PortableDevices",
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Security_Credentials",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Time",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -308,10 +308,9 @@ fn view_of(settings: &Settings, path: &Path) -> FolderView {
 
 pub fn name_of(path: &Path) -> String {
     if path.file_name().is_none() && is_remote(path) {
-        return text_of(path)
-            .trim_start_matches("sftp://")
-            .trim_end_matches('/')
-            .to_owned();
+        let text = text_of(path);
+        let place = text.split_once("://").map_or(&text[..], |(_, place)| place);
+        return place.trim_end_matches('/').to_owned();
     }
     let name = path.file_name().unwrap_or(path.as_os_str());
     name.to_string_lossy()

@@ -15,5 +15,5 @@ if (Get-LocalGroup 'OpenSSH Users' -ErrorAction SilentlyContinue) {
 Start-Service sshd
 $env:BCM_TEST_SERVER = 'bcm-sftp@localhost'
 $env:BCM_TEST_PASSWORD = $password
-bash .github/test.sh -p bcm-remote -- --ignored --nocapture
+bash .github/test.sh -p bcm-remote --test server -- --ignored --nocapture
 exit $LASTEXITCODE
