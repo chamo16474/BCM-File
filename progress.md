@@ -35,7 +35,9 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   for developers in your name.
 - *Plugins:* they can suggest names, and nothing else yet.
 - *Vault as a drive:* needs the WinFsp driver, so it needs your agreement and a look at its license.
-- *Phones (MTP) and right-to-left layout:* not built. The interface library has no right-to-left layout.
+- *Phones (MTP):* not built.
+- *Right-to-left layout:* not built, because the program has no language that needs it yet. The interface
+  library supports it, so it can come together with Arabic, for example.
 
 ## 2026-12-25
 
