@@ -340,7 +340,7 @@ impl Browser {
                 .into_any_element();
         };
         let name = format::name(entry, true);
-        let mut details = vec![format::kind(entry)];
+        let mut details = vec![crate::language::tr(format::kind(entry)).to_string()];
         if !entry.is_dir() {
             details.push(format::size(entry));
         }

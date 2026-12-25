@@ -27,6 +27,7 @@ use crate::context::About;
 use crate::drag::Dragged;
 use crate::format;
 use crate::group::{Row, Rows};
+use crate::language::tr;
 use crate::marks::{dot, signs};
 use crate::repository::letter_color;
 use crate::tab::{LoadState, Pick, name_of};
@@ -210,6 +211,7 @@ pub fn button(
     let label = label.into();
     let (hover, ring) = (cx.theme().list_hover, cx.theme().ring);
     let selector = label.clone();
+    let label = tr(label);
     div()
         .id(id)
         .debug_selector(move || format!("button-{selector}"))
@@ -641,6 +643,7 @@ impl Browser {
                         format::bytes(space.free),
                         format::bytes(space.total)
                     );
+                    let free = tr(free).to_string();
                     (1. - space.free as f32 / space.total.max(1) as f32, free)
                 }),
             });
@@ -877,7 +880,7 @@ impl Browser {
                 .justify_center()
                 .gap_2()
                 .text_color(cx.theme().muted_foreground)
-                .child(message)
+                .child(tr(message))
                 .when(failed, |content| {
                     content.child(
                         button(("retry", pane), "Try again", cx)
@@ -889,7 +892,7 @@ impl Browser {
                                 this.activate_pane(pane, window, cx);
                                 this.run(Command::Refresh, window, cx);
                             }))
-                            .child("Try again"),
+                            .child(tr("Try again")),
                     )
                 })
                 .when(failed && mapped, |content| {
@@ -903,7 +906,7 @@ impl Browser {
                                 this.activate_pane(pane, window, cx);
                                 this.run(Command::ReconnectDrive, window, cx);
                             }))
-                            .child("Reconnect"),
+                            .child(tr("Reconnect")),
                     )
                 })
                 .into_any_element(),
@@ -973,6 +976,7 @@ impl Browser {
     ) -> impl IntoElement {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let title = |id: usize, text: &'static str, key: Option<SortKey>| {
+            let text = tr(text);
             let arrow = (key == Some(tab.view.sort)).then(|| {
                 icon(if tab.view.descending {
                     "\u{e70d}"
@@ -984,7 +988,7 @@ impl Browser {
             div()
                 .id(("header", id))
                 .role(Role::ColumnHeader)
-                .aria_label(text)
+                .aria_label(text.clone())
                 .flex()
                 .items_center()
                 .gap_1()
@@ -1089,7 +1093,7 @@ impl Browser {
                 div()
                     .text_color(cx.theme().foreground)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(title),
+                    .child(tr(title)),
             )
             .child(format!("{count}"))
     }
@@ -1297,7 +1301,7 @@ impl Browser {
                     match column {
                         Column::Modified => cell.child(format::date(entry.modified)),
                         Column::Created => cell.child(format::date(entry.created)),
-                        Column::Type => cell.child(format::kind(entry)),
+                        Column::Type => cell.child(tr(format::kind(entry))),
                         Column::Size => match tab.folder_sizes.get(&entry.name) {
                             Some(size) if entry.is_dir() => cell.child(format::bytes(*size)),
                             _ => cell.child(format::size(entry)),
@@ -1321,18 +1325,19 @@ impl Browser {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let count = tab.shown.order.len();
         let mut text = match tab.state {
-            LoadState::Loading => "Loading...".to_owned(),
+            LoadState::Loading => tr("Loading...").to_string(),
             LoadState::Slow | LoadState::Failed(_) => String::new(),
-            LoadState::Ready if count == 1 => "1 item".to_owned(),
-            LoadState::Ready => format!("{count} items"),
+            LoadState::Ready if count == 1 => tr("1 item").to_string(),
+            LoadState::Ready => tr(format!("{count} items")).to_string(),
         };
         if tab.flat {
-            text += "  |  All subfolders";
+            text += &format!("  |  {}", tr("All subfolders"));
         }
         if tab.marked.len() > 1 {
             let bytes = tab.marked_entries().map(|entry| entry.size).sum();
             let folders = tab.marked_entries().any(Entry::is_dir);
-            text += &format!("  |  {} selected", tab.marked.len());
+            text += "  |  ";
+            text += &tr(format!("{} selected", tab.marked.len()));
             // Folder sizes are not known, so a sum would be wrong.
             if !folders {
                 text += &format!("  {}", format::bytes(bytes));
@@ -1362,7 +1367,7 @@ impl Browser {
                     .min_w_0()
                     .truncate()
                     .text_color(cx.theme().foreground)
-                    .child(message)
+                    .child(tr(message))
             }))
     }
 
@@ -1403,7 +1408,7 @@ impl Browser {
                         .border_1()
                         .border_color(cx.theme().border)
                         .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)))
-                        .child("Close"),
+                        .child(tr("Close")),
                 )
                 .into_any_element(),
         };
@@ -1516,7 +1521,7 @@ impl Browser {
             div()
                 .id(("command", index))
                 .role(Role::ListBoxOption)
-                .aria_label(command.title())
+                .aria_label(tr(command.title()))
                 .aria_selected(index == self.palette_selected)
                 .when(index == self.palette_selected, |row| {
                     row.aria_active_descendant()
@@ -1535,9 +1540,20 @@ impl Browser {
                     this.dismiss(window, cx);
                     this.run(command, window, cx);
                 }))
-                .child(div().w(px(20.)).children(command_icon(command).map(icon)))
-                .child(div().flex_1().child(command.title()))
-                .child(div().text_sm().text_color(muted).child({
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(20.))
+                        .children(command_icon(command).map(icon)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(tr(command.title())),
+                )
+                .child(div().flex_none().text_sm().text_color(muted).child({
                     let keys = self.settings.keys(command);
                     let keys = keys.iter().map(|keys| format::keys(keys));
                     keys.collect::<Vec<_>>().join(", ")
@@ -1566,7 +1582,12 @@ impl Browser {
                     .track_scroll(&self.palette_scroll)
                     .children(rows)
                     .when(empty, |list| {
-                        list.child(div().p_2().text_color(muted).child("No matching command"))
+                        list.child(
+                            div()
+                                .p_2()
+                                .text_color(muted)
+                                .child(tr("No matching command")),
+                        )
                     }),
             )
             .into_any_element()
@@ -1600,7 +1621,7 @@ fn heading(title: &'static str, cx: &App) -> AnyElement {
         .px_1()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
-        .child(title)
+        .child(tr(title))
         .into_any_element()
 }
 

@@ -7,6 +7,13 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+### 06:31 Sinhala, Tamil, and search speed
+
+- Settings > Language: English, Sinhala or Tamil. It changes at once. Commands, menus, settings, columns, buttons and everyday messages are translated. English command names still work in the command palette.
+- **Please have both checked by native speakers.** I wrote them, and nobody has reviewed them. Long warnings about passwords, shredding and permanent loss stay in English on purpose, because a wrong word there could cost data. Names of files are never translated.
+- Search in one million names takes 1 to 15 ms (target: 50 ms). See `docs/benchmarks.md`.
+- New CI tests: a picture of a font and of a video, made by Windows.
+- 228 tests pass here.
 ### 06:06 Administrator helper, network drives, and a hidden race
 
 - When Windows refuses to copy, move, delete, rename or make a folder, the app offers to continue as administrator. Only the small program `bcm-admin.exe` gets those rights, for this one order. It never replaces anything.

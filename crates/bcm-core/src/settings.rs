@@ -10,6 +10,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::Command;
 
+/// Of the interface. File names always stay as they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Language {
+    #[default]
+    English,
+    Sinhala,
+    Tamil,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeChoice {
@@ -192,6 +202,7 @@ pub struct SavedSearch {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
+    pub language: Language,
     pub theme: ThemeChoice,
     pub density: Density,
     pub show_hidden: bool,
@@ -257,6 +268,7 @@ impl Default for Settings {
             Some(Command::CommandPalette),
         ];
         Self {
+            language: Language::default(),
             theme: ThemeChoice::default(),
             density: Density::default(),
             show_hidden: false,

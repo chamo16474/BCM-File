@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use bcm_core::command::Command;
 use bcm_core::settings::{
-    CustomButton, Density, Place, SEPARATOR, Settings, SettingsFile, ThemeChoice, ToolSize,
+    CustomButton, Density, Language, Place, SEPARATOR, Settings, SettingsFile, ThemeChoice,
+    ToolSize,
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, Render, Role, SharedString, Stateful,
@@ -18,8 +19,13 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 
 use crate::browser::{Browser, Overlay};
+use crate::language::{self, tr};
 use crate::toolbar::{Tool, tool};
 use crate::ui::{button, command_icon, icon};
+
+const PROFILE_HINT: &str = "Name of the profile";
+const NAME_HINT: &str = "Name";
+const PROGRAM_HINT: &str = "Program and arguments. {files} and {folder} are filled in";
 
 pub struct SettingsPage {
     translucency: Entity<SliderState>,
@@ -98,10 +104,10 @@ fn profile_file(name: &str) -> Option<String> {
 impl SettingsPage {
     pub fn new(settings: &Settings, window: &mut Window, cx: &mut Context<Browser>) -> Self {
         let mut input =
-            |text: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(text));
-        let profile_name = input("Name of the profile");
-        let button_name = input("Name");
-        let button_program = input("Program and arguments. {files} and {folder} are filled in");
+            |text: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(tr(text)));
+        let profile_name = input(PROFILE_HINT);
+        let button_name = input(NAME_HINT);
+        let button_program = input(PROGRAM_HINT);
         let value = settings.translucency as f32;
         let translucency = cx.new(|_| {
             let state = SliderState::new().min(0.).max(100.).step(5.);
@@ -137,7 +143,7 @@ fn section(title: &'static str) -> Div {
         .pt_4()
         .pb_1()
         .font_weight(FontWeight::SEMIBOLD)
-        .child(title)
+        .child(tr(title))
 }
 
 fn row(label: &'static str, control: impl IntoElement) -> Div {
@@ -147,7 +153,7 @@ fn row(label: &'static str, control: impl IntoElement) -> Div {
         .justify_between()
         .gap_4()
         .min_h(px(36.))
-        .child(div().text_sm().child(label))
+        .child(div().text_sm().child(tr(label)))
         .child(control)
 }
 
@@ -313,8 +319,22 @@ impl Browser {
         });
     }
 
+    fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.language = language;
+        language::set(language);
+        let page = [
+            (&self.page.profile_name, PROFILE_HINT),
+            (&self.page.button_name, NAME_HINT),
+            (&self.page.button_program, PROGRAM_HINT),
+        ];
+        for (input, hint) in self.hints().into_iter().chain(page) {
+            input.update(cx, |input, cx| input.set_placeholder(tr(hint), window, cx));
+        }
+    }
+
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::ui::bind_keys(&self.settings, cx);
+        self.set_language(self.settings.language, window, cx);
         self.apply_theme(window, cx);
         self.rearrange_all(cx);
         self.save(cx);
@@ -370,7 +390,7 @@ impl Browser {
                     this.save(cx);
                     cx.notify();
                 }))
-                .child(label)
+                .child(tr(label))
         });
         div().flex().gap_1().children(buttons.collect::<Vec<_>>())
     }
@@ -397,7 +417,7 @@ impl Browser {
             .h(px(30.))
             .text_sm()
             .border_color(cx.theme().border)
-            .child(label)
+            .child(tr(label))
     }
 
     fn chip(&self, id: gpui::ElementId, entry: &str, cx: &App) -> Option<Stateful<Div>> {
@@ -421,7 +441,7 @@ impl Browser {
                 .bg(cx.theme().background)
                 .cursor_grab()
                 .children(glyph.map(icon))
-                .child(label),
+                .child(tr(label)),
         )
     }
 
@@ -518,7 +538,9 @@ impl Browser {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Drag to arrange. Click or drag one from below to add it."),
+                    .child(tr(
+                        "Drag to arrange. Click or drag one from below to add it.",
+                    )),
             )
             .child(
                 area("other-tools")
@@ -543,6 +565,12 @@ impl Browser {
             ("Light", ThemeChoice::Light),
             ("Dark", ThemeChoice::Dark),
         ];
+        // In their own letters, so that everybody finds the way back.
+        let languages = [
+            ("English", Language::English),
+            ("සිංහල", Language::Sinhala),
+            ("தமிழ்", Language::Tamil),
+        ];
         let sizes = [
             ("Small", ToolSize::Small),
             ("Medium", ToolSize::Medium),
@@ -566,7 +594,7 @@ impl Browser {
         });
         let profiles: Vec<_> = profiles.collect();
         let folders = match settings.search_folders.len() {
-            0 => "All local drives".to_owned(),
+            0 => tr("All local drives").to_string(),
             _ => settings
                 .search_folders
                 .iter()
@@ -584,7 +612,17 @@ impl Browser {
             .px_5()
             .pb_5()
             .overflow_y_scroll()
-            .child(section("Look"))
+            .child(section("Appearance"))
+            .child(row(
+                "Language",
+                self.choice(
+                    "language",
+                    &languages,
+                    settings.language,
+                    cx,
+                    |this, language, window, cx| this.set_language(language, window, cx),
+                ),
+            ))
             .child(row(
                 "Theme",
                 self.choice(
@@ -729,9 +767,9 @@ impl Browser {
                     )),
             )
             .child(div().pt_2().flex().flex_wrap().gap_1().children(profiles))
-            .child(div().pt_1().text_xs().text_color(muted).child(
+            .child(div().pt_1().text_xs().text_color(muted).child(tr(
                 "To import a profile, select its file and run \"Import the selected profile\".",
-            ))
+            )))
             .into_any_element()
     }
 }

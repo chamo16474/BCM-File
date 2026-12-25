@@ -39,6 +39,7 @@ use crate::context::{self, ContextMenu};
 use crate::form::Form;
 use crate::group::{Order, Shown};
 use crate::history::{self, History, Shell};
+use crate::language::tr;
 use crate::launch;
 use crate::operations::{Confirmation, Naming, Rate};
 use crate::pages::Page;
@@ -228,7 +229,23 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+const PATH_HINT: &str = "Type a folder path";
+const FILTER_HINT: &str = "Filter this folder";
+const PLACES_HINT: &str = "Filter places";
+const PALETTE_HINT: &str = "Type a command";
+
 impl Browser {
+    /// The fields that always exist, and what they say while they are empty.
+    pub fn hints(&self) -> [(&Entity<InputState>, &'static str); 5] {
+        [
+            (&self.path_input, PATH_HINT),
+            (&self.filter_input, FILTER_HINT),
+            (&self.sidebar_input, PLACES_HINT),
+            (&self.palette_input, PALETTE_HINT),
+            (&self.name_input, "Name"),
+        ]
+    }
+
     pub fn new(
         settings: Settings,
         file: SettingsFile,
@@ -238,13 +255,14 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::language::set(settings.language);
         let mut input = |placeholder: &'static str| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr(placeholder)))
         };
-        let path_input = input("Type a folder path");
-        let filter_input = input("Filter this folder");
-        let sidebar_input = input("Filter places");
-        let palette_input = input("Type a command");
+        let path_input = input(PATH_HINT);
+        let filter_input = input(FILTER_HINT);
+        let sidebar_input = input(PLACES_HINT);
+        let palette_input = input(PALETTE_HINT);
         let name_input = input("Name");
         let search_input = input(search::HINT);
         let subscriptions = vec![
@@ -1676,7 +1694,9 @@ fn matches(text: &str) -> Vec<Command> {
         .copied()
         .filter(|command| *command != Command::CommandPalette)
         .filter(|command| {
-            let title = command.title().to_lowercase();
+            let title = command.title();
+            // The English title still works, for guides and for habits.
+            let title = format!("{title} {}", tr(title)).to_lowercase();
             text.split_whitespace().all(|word| title.contains(word))
         })
         .collect()

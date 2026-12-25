@@ -18,6 +18,7 @@ mod format;
 mod group;
 mod history;
 mod images;
+mod language;
 mod launch;
 mod layout;
 mod marks;

@@ -12,6 +12,7 @@ use gpui_component::input::Input;
 
 use crate::browser::Browser;
 use crate::format;
+use crate::language::tr;
 use crate::operations::{Naming, Reply, job_title, limit_text};
 use crate::tasks::Task;
 use crate::ui::button;
@@ -24,7 +25,7 @@ fn text_button(id: impl Into<gpui::ElementId>, label: String, cx: &App) -> State
         .py_1()
         .text_sm()
         .border_color(cx.theme().border)
-        .child(label)
+        .child(tr(label))
 }
 
 impl Browser {
@@ -54,13 +55,13 @@ impl Browser {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(tr(title)))
             .child(Input::new(&self.name_input))
             .child(match &self.name_problem {
                 Some(problem) => div().text_color(cx.theme().danger).child(problem.clone()),
                 None => div()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Enter to confirm, Escape to cancel"),
+                    .child(tr("Enter to confirm, Escape to cancel")),
             })
             .into_any_element()
     }
@@ -72,7 +73,7 @@ impl Browser {
             let switch = reply == Reply::ForAll;
             let on = switch && self.for_all;
             let label = if on {
-                format!("\u{2713} {label}")
+                format!("\u{2713} {}", tr(label))
             } else {
                 label.to_owned()
             };
@@ -89,12 +90,16 @@ impl Browser {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(dialog.title))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr(dialog.title)),
+            )
             .children(dialog.lines.into_iter().map(|line| {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(line)
+                    .child(tr(line))
             }))
             .child(div().pt_2().flex().flex_wrap().gap_2().children(buttons));
         Some(content.into_any_element())
@@ -174,7 +179,8 @@ impl Browser {
             Some(total) if total > 0 && !phase.is_over() => (bytes as f32 / total as f32).min(1.),
             _ => 0.,
         };
-        let title = job_title(&job.operation);
+        let title = tr(job_title(&job.operation)).to_string();
+        let status = tr(status).to_string();
         let mut buttons = Vec::new();
         if phase.is_over() {
             let close = text_button(("close-job", id as usize), CLOSE.to_owned(), cx);

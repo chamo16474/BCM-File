@@ -1308,3 +1308,25 @@ fn new_drives_are_noticed(cx: &mut TestAppContext) {
     window.update(|_, cx| browser.update(cx, |browser, _| browser.drives.clear()));
     window.wait("the drives again", |browser| browser.drives.len() == real);
 }
+
+#[gpui::test]
+fn the_language_changes_at_once_and_english_commands_still_work(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["Copy.txt"]);
+    window.simulate_keystrokes("ctrl-,");
+    let button = window.debug_bounds("button-සිංහල").unwrap();
+    window.simulate_click(button.center(), Modifiers::none());
+    let chosen = window.read(|browser| browser.settings.language);
+    assert_eq!(chosen, bcm_core::settings::Language::Sinhala);
+    assert_ne!(crate::language::tr("Settings"), "Settings");
+    window.simulate_keystrokes("escape");
+    // The names of files are never translated.
+    assert!(window.debug_bounds("item-Copy.txt").is_some());
+    for text in ["dark theme", "අඳුරු"] {
+        window.run(Command::ThemeLight);
+        window.simulate_keystrokes("ctrl-shift-p");
+        window.simulate_input(text);
+        window.simulate_keystrokes("enter");
+        let theme = window.read(|browser| browser.settings.theme);
+        assert_eq!(theme, ThemeChoice::Dark, "{text}");
+    }
+}

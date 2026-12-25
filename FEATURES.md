@@ -234,7 +234,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Keyboard access and screen reader labels
 
-\- \[ ] P3 Translations, including Sinhala and Tamil
+\- \[x] P3 Translations, including Sinhala and Tamil
 
 \- \[ ] P3 Installer and portable version
 

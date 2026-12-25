@@ -12,6 +12,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::input::{Input, InputEvent, InputState};
 
 use crate::browser::{Browser, Overlay};
+use crate::language::tr;
 use crate::ui::button;
 
 /// What the user is asked for.
@@ -241,7 +242,7 @@ impl Browser {
         let muted = cx.theme().muted_foreground;
         let fields = form.fields.iter().enumerate().map(|(index, field)| {
             let row = div().flex().flex_col().gap_1().text_sm();
-            let label = |text: &'static str| div().text_color(muted).child(text);
+            let label = |text: &'static str| div().text_color(muted).child(tr(text));
             match field {
                 Field::Text(name, input) => row.child(label(name)).child(Input::new(input)),
                 Field::Choice(name, options, chosen) => {
@@ -262,7 +263,7 @@ impl Browser {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.change_field(index, at, cx);
                                     }))
-                                    .child(option.clone())
+                                    .child(tr(option.clone()))
                             }),
                         ))
                 }
@@ -293,7 +294,7 @@ impl Browser {
                                         .child("\u{2713}")
                                 }),
                         )
-                        .child(*name),
+                        .child(tr(*name)),
                 ),
             }
         });
@@ -326,7 +327,7 @@ impl Browser {
                 .py_1()
                 .text_sm()
                 .border_color(cx.theme().border)
-                .child(label)
+                .child(tr(label))
         };
         let body = div()
             .flex_1()
@@ -337,7 +338,7 @@ impl Browser {
             .children(
                 form.lines
                     .iter()
-                    .map(|line| div().text_sm().text_color(muted).child(line.clone())),
+                    .map(|line| div().text_sm().text_color(muted).child(tr(line.clone()))),
             )
             .children(fields);
         let content = div()
@@ -350,7 +351,7 @@ impl Browser {
                 div()
                     .flex_none()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(form.title.clone()),
+                    .child(tr(form.title.clone())),
             )
             .child(
                 div()

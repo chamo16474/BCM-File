@@ -23,6 +23,7 @@ use crate::browser::{Browser, Overlay};
 use crate::details::Hidden;
 use crate::form::Tone;
 use crate::format;
+use crate::language::tr;
 use crate::marks::Marked;
 use crate::operations::items_text;
 use crate::repository::Changes;
@@ -236,7 +237,7 @@ pub fn tool(
         .py_1()
         .text_sm()
         .border_color(cx.theme().border)
-        .child(label)
+        .child(tr(label))
 }
 
 pub fn row(id: (&'static str, usize), cx: &App) -> Stateful<Div> {
@@ -319,7 +320,7 @@ impl Browser {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.page_title()),
+                    .child(tr(self.page_title())),
             )
             .child(
                 button("close-page", "Close", cx)

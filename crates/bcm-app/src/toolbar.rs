@@ -12,6 +12,7 @@ use gpui_component::ActiveTheme;
 
 use crate::browser::Browser;
 use crate::format;
+use crate::language::tr;
 use crate::launch;
 use crate::ui::{button, command_icon, icon};
 
@@ -113,8 +114,8 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let label = match self.settings.keys(command).first() {
-            Some(keys) => format!("{} ({})", command.title(), format::keys(keys)),
-            None => command.title().to_owned(),
+            Some(keys) => format!("{} ({})", tr(command.title()), format::keys(keys)),
+            None => tr(command.title()).to_string(),
         };
         let (enabled, on) = (self.is_enabled(command), self.is_on(command));
         let glyph = command_icon(command);
@@ -124,7 +125,7 @@ impl Browser {
             .on_click(cx.listener(move |this, _, window, cx| this.run(command, window, cx)))
             .children(glyph.map(icon))
             .when(labels || glyph.is_none(), |button| {
-                button.child(div().text_sm().child(command.short_title()))
+                button.child(div().text_sm().child(tr(command.short_title())))
             })
     }
 

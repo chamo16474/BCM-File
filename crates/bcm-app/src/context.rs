@@ -22,6 +22,7 @@ use gpui_component::ActiveTheme;
 use crate::browser::{Browser, Overlay, lock};
 use crate::format;
 use crate::history;
+use crate::language::tr;
 use crate::media::Media;
 use crate::ui::{command_icon, icon};
 use crate::vault::is_locked;
@@ -499,7 +500,7 @@ impl Browser {
                 }
                 Line::Command(command) => (
                     command_icon(command),
-                    command.title().to_owned(),
+                    tr(command.title()).to_string(),
                     self.settings
                         .keys(command)
                         .first()
@@ -555,7 +556,7 @@ impl Browser {
             .id("context-menu")
             .debug_selector(|| "context-menu".to_owned())
             .role(Role::Menu)
-            .aria_label("Actions")
+            .aria_label(tr("Actions"))
             .track_focus(&self.menu_focus)
             .on_key_down(cx.listener(Self::on_menu_key))
             .occlude()
