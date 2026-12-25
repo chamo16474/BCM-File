@@ -8,7 +8,7 @@ use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::time::{Duration, SystemTime};
 
 use schannel::schannel_cred::{Direction, Protocol, SchannelCred};
-use schannel::tls_stream::{self, TlsStream};
+use schannel::tls_stream::{self, HandshakeError, TlsStream};
 
 use crate::storage::{Give, Item, Kind, Storage, Take, changed, split};
 use crate::{Error, Result, time};
@@ -63,6 +63,10 @@ impl Wire {
     }
 }
 
+fn no_encryption() -> Error {
+    Error::Ended("the server closed it before the encryption began".to_owned())
+}
+
 struct Security {
     host: String,
     login: SchannelCred,
@@ -82,18 +86,32 @@ impl Security {
         })
     }
 
-    fn wrap(&self, stream: TcpStream) -> Result<Wire> {
+    /// `None` if the server ended the connection before the encryption began. Nothing was sent.
+    fn try_wrap(&self, stream: TcpStream) -> Result<Option<Wire>> {
+        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
         let secure = tls_stream::Builder::new()
             .domain(&self.host)
             .connect(self.login.clone(), stream);
         match secure {
-            Ok(stream) => Ok(Wire::Secure(Box::new(stream))),
+            Ok(stream) => Ok(Some(Wire::Secure(Box::new(stream)))),
+            Err(HandshakeError::Failure(error))
+                if matches!(
+                    error.kind(),
+                    BrokenPipe | ConnectionAborted | ConnectionReset | UnexpectedEof
+                ) =>
+            {
+                Ok(None)
+            }
             Err(error) => {
                 let text = "the certificate of the server is not valid for Windows, so nothing \
                             secret was sent";
                 Err(Error::Ended(format!("{text} ({error:?})")))
             }
         }
+    }
+
+    fn wrap(&self, stream: TcpStream) -> Result<Wire> {
+        self.try_wrap(stream)?.ok_or_else(no_encryption)
     }
 }
 
@@ -345,13 +363,23 @@ impl Ftp {
             return Err(refused(reply));
         }
         let wire = match &self.security {
-            Some(security) => security.wrap(stream),
-            None => Ok(Wire::Plain(stream)),
+            Some(security) => security.try_wrap(stream),
+            None => Ok(Some(Wire::Plain(stream))),
         };
+        // Some servers close the connection at once if they have nothing to send, such as the
+        // list of an empty folder. The answer below comes over the first connection, which is
+        // encrypted, so nobody else can pretend that there is nothing.
+        let sends_nothing = matches!(wire, Ok(None)) && !command.starts_with("STOR ");
         // Whatever happens, the server answers once more.
-        let result = wire.and_then(work);
-        let reply = self.reply()?;
+        let result = wire.and_then(|wire| match wire {
+            Some(wire) => work(wire),
+            None if sends_nothing => Ok(()),
+            None => Err(no_encryption()),
+        });
+        let reply = self.reply();
+        // The first reason is the one that matters.
         result?;
+        let reply = reply?;
         match reply.code {
             200..=299 => Ok(()),
             _ => Err(refused(reply)),
@@ -631,7 +659,15 @@ impl Storage for Ftp {
             let mut buffer = vec![0; PART];
             let mut total = 0;
             loop {
-                let count = give(&mut buffer)?;
+                let count = match give(&mut buffer) {
+                    Ok(count) => count,
+                    Err(error) => {
+                        // Some servers never answer if the encryption just breaks off. The caller
+                        // deletes what is there.
+                        let _ = wire.finish();
+                        return Err(error);
+                    }
+                };
                 if count == 0 {
                     break;
                 }
