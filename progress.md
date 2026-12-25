@@ -7,6 +7,12 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+### 07:34 Servers over SFTP
+- New command "Connect to a server (SFTP)...", and the address bar understands `sftp://user@server/folder`.
+- Browse, copy to and from this PC, new folder, rename, delete (asks first), open a copy. Everything else is refused with a message; a test runs every command to prove it.
+- The SSH program of Windows does all encryption, keys and server checks. No new dependency. Passwords are asked for in a Windows dialog and never stored. Decision: `docs/decisions/0008-servers-over-sftp.md`.
+- Tested here against the real OpenSSH SFTP server program (from Git) without a network: 11 new tests, among them 5 MB files both ways, stopping, taken names, links that must not be followed. A real login with a password is tested only in CI.
+- Not tested: the password dialog itself, because no server is reachable here.
 ### 06:57 Crash reports, updates, and proven network features
 
 - **Network, proven in CI with real shares:** browsing, changes by others, searching, the warning before a permanent delete, a mapped drive that goes offline and comes back, disconnecting, and a dead server that delays nothing else. Your own `Z:` was not touched, so please try it once.

@@ -549,12 +549,7 @@ impl Browser {
         let Some(inner) = inner(&place.file, &path) else {
             return;
         };
-        let to = self.data_folder.join(OPENED).join(format!(
-            "{:x}",
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .map_or(0, |time| time.as_nanos())
-        ));
+        let to = new_opened(&self.data_folder);
         let password = self.archives.password(&place.file);
         let file = place.file.clone();
         self.run_task(
@@ -570,12 +565,7 @@ impl Browser {
                 let done = bcm_archive::extract(&file, password.as_deref(), only, &to, control)?;
                 match done.results.into_iter().next() {
                     Some(result) => {
-                        // A hint for editors, because changes would not reach the archive.
-                        if let Ok(data) = std::fs::metadata(&result) {
-                            let mut permissions = data.permissions();
-                            permissions.set_readonly(true);
-                            let _ = std::fs::set_permissions(&result, permissions);
-                        }
+                        protect(&result);
                         Ok(result)
                     }
                     None => Err(Error::Damaged(done.problems.join(", "))),
@@ -594,6 +584,25 @@ impl Browser {
                 }
             },
         );
+    }
+}
+
+/// A new folder for a file that is only opened, not kept.
+pub fn new_opened(data_folder: &Path) -> PathBuf {
+    data_folder.join(OPENED).join(format!(
+        "{:x}",
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos())
+    ))
+}
+
+/// A hint for editors, because changes would not reach the original.
+pub fn protect(copy: &Path) {
+    if let Ok(data) = std::fs::metadata(copy) {
+        let mut permissions = data.permissions();
+        permissions.set_readonly(true);
+        let _ = std::fs::set_permissions(copy, permissions);
     }
 }
 
@@ -633,7 +642,7 @@ pub fn files_text(count: u64) -> String {
     }
 }
 
-fn add_problems(text: &mut String, problems: &[String]) {
+pub fn add_problems(text: &mut String, problems: &[String]) {
     if let Some(first) = problems.first() {
         *text += &format!(" Left out {}: {first}.", items_text(problems.len()));
     }

@@ -566,6 +566,7 @@ dependencies = [
  "bcm-core",
  "bcm-fs",
  "bcm-ops",
+ "bcm-remote",
  "bcm-search",
  "bcm-shell-host",
  "bcm-vault",
@@ -647,6 +648,15 @@ dependencies = [
  "tempfile",
  "windows 0.62.2",
  "winresource",
+]
+
+[[package]]
+name = "bcm-remote"
+version = "0.1.0"
+dependencies = [
+ "bcm-ops",
+ "tempfile",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

@@ -30,6 +30,7 @@ bcm-archive = { path = "crates/bcm-archive" }
 bcm-core = { path = "crates/bcm-core" }
 bcm-fs = { path = "crates/bcm-fs" }
 bcm-ops = { path = "crates/bcm-ops" }
+bcm-remote = { path = "crates/bcm-remote" }
 bcm-search = { path = "crates/bcm-search" }
 bcm-vault = { path = "crates/bcm-vault" }
 bcm-shell-host = { path = "crates/bcm-shell-host" }

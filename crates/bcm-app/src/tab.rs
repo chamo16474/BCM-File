@@ -18,6 +18,7 @@ use gpui::{ScrollStrategy, UniformListScrollHandle};
 
 use crate::archives::Place;
 use crate::group::{Order, Rows, Shown};
+use crate::remote::{is_remote, text_of};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadState {
@@ -306,6 +307,12 @@ fn view_of(settings: &Settings, path: &Path) -> FolderView {
 }
 
 pub fn name_of(path: &Path) -> String {
+    if path.file_name().is_none() && is_remote(path) {
+        return text_of(path)
+            .trim_start_matches("sftp://")
+            .trim_end_matches('/')
+            .to_owned();
+    }
     let name = path.file_name().unwrap_or(path.as_os_str());
     name.to_string_lossy()
         .trim_end_matches('\\')

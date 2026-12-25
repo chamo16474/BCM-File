@@ -31,6 +31,9 @@ mod operations;
 mod pages;
 mod picture;
 mod preview;
+mod remote;
+#[cfg(test)]
+mod remote_tests;
 mod repository;
 mod search;
 mod settings_page;

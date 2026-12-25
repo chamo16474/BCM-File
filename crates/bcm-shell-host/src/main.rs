@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ask;
 mod document;
 mod menu;
 mod network;
@@ -29,6 +30,11 @@ fn main() -> windows::core::Result<()> {
     if std::env::args_os().nth(1).is_some_and(|a| a == "--about") {
         println!("BCM Files shell host. (c) 2026 {}", provenance::AUTHOR);
         return Ok(());
+    }
+    if let Some(server) = std::env::var_os(ask::VARIABLE) {
+        let question = std::env::args_os().nth(1).unwrap_or_default();
+        let answered = ask::run(&server.to_string_lossy(), &question.to_string_lossy());
+        std::process::exit(i32::from(!answered));
     }
     if std::env::args_os()
         .nth(1)

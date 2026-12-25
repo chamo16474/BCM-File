@@ -252,6 +252,10 @@ impl Browser {
             return;
         };
         let (folder, paths) = (self.tab().path.clone(), self.tab().marked_paths());
+        if crate::remote::is_remote(&folder) {
+            self.message = Some("Other programs cannot work on this server.".into());
+            return;
+        }
         if custom.confirmed {
             self.start_custom(&custom, folder, paths, cx);
             return;

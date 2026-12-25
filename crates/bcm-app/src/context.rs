@@ -24,6 +24,7 @@ use crate::format;
 use crate::history;
 use crate::language::tr;
 use crate::media::Media;
+use crate::remote;
 use crate::ui::{command_icon, icon};
 use crate::vault::is_locked;
 
@@ -76,6 +77,13 @@ const PACKED: &[&[Command]] = &[
     &[Command::ExtractHere, Command::ExtractToOtherPane],
     &[Command::Delete],
     &[Command::SelectAll, Command::CopyPath],
+];
+/// On a server.
+const REMOTE: &[&[Command]] = &[
+    &[Command::Open, Command::OpenInNewTab],
+    &[Command::CopyToOtherPane],
+    &[Command::Rename, Command::Delete],
+    &[Command::NewFolder, Command::SelectAll, Command::CopyPath],
 ];
 const FOLDER: &[&[Command]] = &[
     &[Command::Paste, Command::NewFolder, Command::NewFile],
@@ -251,9 +259,14 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let packed = self.tab().archive.is_some() && matches!(about, About::Items | About::Folder);
+        let remote = match (about, place) {
+            (About::Items | About::Folder, _) => remote::is_remote(&self.tab().path),
+            (_, place) => place.is_some_and(remote::is_remote),
+        };
         let (paths, groups) = match about {
             About::Items if packed => (self.tab().marked_paths(), PACKED),
             About::Folder if packed => (vec![self.tab().path.clone()], &PACKED[1..]),
+            About::Items if remote => (self.tab().marked_paths(), REMOTE),
             About::Items => (self.tab().marked_paths(), ITEM),
             About::Folder => (vec![self.tab().path.clone()], FOLDER),
             About::Place => (place.map(Path::to_owned).into_iter().collect(), PLACE),
@@ -270,6 +283,8 @@ impl Browser {
         let archives = packed || paths.iter().all(|path| Format::of(path).is_some());
         let two_panes = self.panes.len() > 1;
         let fits = |command: &Command| match command {
+            command if remote && !remote::works(*command) => false,
+            Command::CopyToOtherPane => two_panes,
             Command::ExtractHere => archives,
             Command::ExtractToOtherPane => archives && two_panes,
             Command::TestArchive => archives && paths.len() == 1,
@@ -315,7 +330,7 @@ impl Browser {
             position,
             paths: paths.clone(),
             commands,
-            windows: if packed {
+            windows: if packed || remote {
                 Windows::Ready(Vec::new())
             } else if too_many {
                 Windows::Failed("Too many items for the Windows menu".to_owned())
@@ -331,7 +346,7 @@ impl Browser {
         self.overlay = Overlay::Menu;
         self.menu_focus.focus(window, cx);
         cx.notify();
-        if too_many || packed {
+        if too_many || packed || remote {
             return;
         }
         let shell = self.menu_shell.clone();

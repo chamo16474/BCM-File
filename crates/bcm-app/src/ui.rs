@@ -3,7 +3,7 @@
 //! Draws the main window. Nothing here may touch the disk, the network or the shell.
 
 use std::ops::Range;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use bcm_core::category::Category;
 use bcm_core::command::Command;
@@ -29,6 +29,7 @@ use crate::format;
 use crate::group::{Row, Rows};
 use crate::language::tr;
 use crate::marks::{dot, signs};
+use crate::remote::is_remote;
 use crate::repository::letter_color;
 use crate::tab::{LoadState, Pick, name_of};
 
@@ -133,7 +134,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::DeletePermanently => "\u{e74d}",
         Command::KeepOnDevice => "\u{e896}",
         Command::FreeUpSpace => CLOUD,
-        Command::MapDrive => NETWORK_DRIVE,
+        Command::MapDrive | Command::ConnectServer => NETWORK_DRIVE,
         Command::ShowInFolder => "\u{e838}",
         Command::ThemeLight => "\u{e706}",
         Command::ThemeDark => "\u{e708}",
@@ -300,18 +301,9 @@ fn fitting_columns(columns: &[Column], width: f32) -> Vec<Column> {
 
 /// Every folder from the drive or share down to `path`, with its name.
 fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
-    let mut crumbs = Vec::new();
-    let mut current = PathBuf::new();
-    for component in path.components() {
-        current.push(component);
-        match component {
-            Component::Normal(name) => {
-                crumbs.push((name.to_string_lossy().into_owned(), current.clone()));
-            }
-            Component::RootDir => crumbs.push((name_of(&current), current.clone())),
-            _ => {}
-        }
-    }
+    let crumb = |folder: &Path| (name_of(folder), folder.to_owned());
+    let mut crumbs: Vec<_> = path.ancestors().map(crumb).collect();
+    crumbs.reverse();
     crumbs
 }
 
@@ -914,7 +906,9 @@ impl Browser {
                 .into_any_element(),
             None => match tab.view.mode {
                 ViewMode::Gallery => self.render_gallery(pane, window, cx),
-                ViewMode::Columns if tab.archive.is_none() => self.render_columns(pane, window, cx),
+                ViewMode::Columns if tab.archive.is_none() && !is_remote(&tab.path) => {
+                    self.render_columns(pane, window, cx)
+                }
                 _ => self.render_items(pane, window, cx),
             },
         };
@@ -1837,5 +1831,8 @@ mod tests {
         assert_eq!(names(r"C:\"), ["C:"]);
         assert_eq!(names(r"C:\a\b c"), ["C:", "a", "b c"]);
         assert_eq!(names(r"\\server\share\x"), [r"\\server\share", "x"]);
+        // A server that runs Windows.
+        let windows = names(r"\\sftp:\me@host,23\C:\Users");
+        assert_eq!(windows, ["me@host:23", "C:", "Users"]);
     }
 }

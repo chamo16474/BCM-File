@@ -27,6 +27,7 @@ use windows::core::{Error, Result};
 use crate::browser::Browser;
 use crate::clipboard::encode;
 use crate::operations::items_text;
+use crate::remote;
 
 /// What GPUI drags. The paths are in `Browser::dragged`.
 #[derive(Clone, Copy, Debug)]
@@ -90,8 +91,8 @@ impl Browser {
         if event.bounds.contains(&event.event.position) || self.dragged.is_empty() {
             return;
         }
-        if self.tab().archive.is_some() {
-            // Other programs cannot read what is inside an archive.
+        if self.tab().archive.is_some() || remote::is_remote(&self.tab().path) {
+            // Other programs cannot read what is inside an archive or on a server.
             return;
         }
         cx.stop_active_drag(window);
@@ -137,7 +138,9 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let mut kind = kind_of_drop(&sources, target, control, shift);
-        if !shift && self.archive_at(target).is_some() {
+        let elsewhere =
+            remote::is_remote(target) || sources.iter().any(|path| remote::is_remote(path));
+        if !shift && (elsewhere || self.archive_at(target).is_some()) {
             kind = Kind::Copy;
         }
         // Dropping a folder on itself, or a file where it already is, means nothing.

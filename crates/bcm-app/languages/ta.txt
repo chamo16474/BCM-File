@@ -95,6 +95,7 @@ Forget the passwords of archives = காப்பகங்களின் க�
 Verify copies by checksum, on or off = நகல்களைச் சரிபார்ப்புத் தொகையால் சோதி
 Always keep on this device = எப்போதும் இந்தச் சாதனத்தில் வை
 Free up space = இடத்தைக் காலியாக்கு
+Connect to a server (SFTP)... = சேவையகத்துடன் இணை (SFTP)...
 Map a network drive... = பிணைய இயக்ககத்தை இணை...
 Reconnect this network drive = இந்தப் பிணைய இயக்ககத்தை மீண்டும் இணை
 Disconnect this network drive = இந்தப் பிணைய இயக்ககத்தைத் துண்டி

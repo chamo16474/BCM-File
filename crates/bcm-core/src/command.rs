@@ -121,6 +121,7 @@ commands! {
     VerifyCopies, "edit.verify-copies", "Verify copies by checksum, on or off", [];
     KeepOnDevice, "cloud.keep", "Always keep on this device", [];
     FreeUpSpace, "cloud.free", "Free up space", [];
+    ConnectServer, "network.connect", "Connect to a server (SFTP)...", [];
     MapDrive, "network.map", "Map a network drive...", [];
     ReconnectDrive, "network.reconnect", "Reconnect this network drive", [];
     DisconnectDrive, "network.disconnect", "Disconnect this network drive", [];

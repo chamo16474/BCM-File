@@ -22,6 +22,7 @@ use crate::browser::{Browser, Overlay, POLL_LOADING, lock};
 use crate::clipboard::{self, Files};
 use crate::format;
 use crate::history::Action;
+use crate::remote;
 use crate::tab::name_of;
 
 const FOLLOW: Duration = Duration::from_millis(100);
@@ -99,6 +100,11 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Job>> {
+        if remote::is_remote(&destination) || sources.iter().any(|path| remote::is_remote(path)) {
+            self.send_remote(kind, sources, destination, window, cx);
+            cx.notify();
+            return None;
+        }
         let from = sources
             .first()
             .and_then(|source| source.parent())
@@ -349,7 +355,10 @@ impl Browser {
         if paths.is_empty() {
             paths.push(self.tab().path.clone());
         }
-        let lines: Option<Vec<&str>> = paths.iter().map(|path| path.to_str()).collect();
+        let lines: Option<Vec<String>> = paths
+            .iter()
+            .map(|path| path.to_str().map(|_| remote::text_of(path)))
+            .collect();
         self.message = Some(match lines {
             Some(lines) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\r\n")));
@@ -488,6 +497,10 @@ impl Browser {
         let place = match &naming {
             Naming::Folder(path) | Naming::File(path) | Naming::Item(path) => path.clone(),
         };
+        if remote::is_remote(&place) {
+            self.name_remote(naming, name, window, cx);
+            return;
+        }
         let work = move || match naming {
             Naming::Folder(parent) => {
                 items::create_folder(&parent, &name).map(Change::CreatedFolder)

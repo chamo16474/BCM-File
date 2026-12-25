@@ -23,6 +23,7 @@ use gpui_component::scroll::ScrollableElement;
 
 use crate::browser::{Browser, lock};
 use crate::format;
+use crate::remote::is_remote;
 use crate::tab::{Pick, Tab};
 use crate::ui::{icon, item_icon, row_height};
 
@@ -170,7 +171,7 @@ impl Browser {
         let mut wanted: Vec<(PathBuf, (u64, bool), Option<OsString>)> = Vec::new();
         for pane in &self.panes {
             let tab = &pane.tabs[pane.active];
-            if tab.view.mode != ViewMode::Columns || tab.archive.is_some() {
+            if tab.view.mode != ViewMode::Columns || tab.archive.is_some() || is_remote(&tab.path) {
                 continue;
             }
             let version = (tab.generation, hidden);

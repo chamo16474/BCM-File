@@ -44,6 +44,7 @@ use crate::launch;
 use crate::operations::{Confirmation, Naming, Rate};
 use crate::pages::Page;
 use crate::preview::{Preview, Thumbnails};
+use crate::remote::{self, Remote};
 use crate::repository::Repository;
 use crate::search::{self, Finder};
 use crate::settings_page::SettingsPage;
@@ -205,6 +206,7 @@ pub struct Browser {
     pub results: Option<Page>,
     pub results_scroll: UniformListScrollHandle,
     pub archives: Archives,
+    pub remote: Remote,
     window: AnyWindowHandle,
     /// For our own files that belong to this computer.
     pub data_folder: PathBuf,
@@ -352,6 +354,7 @@ impl Browser {
             results: None,
             results_scroll: UniformListScrollHandle::new(),
             archives: Archives::default(),
+            remote: Remote::default(),
             window: window.window_handle(),
             data_folder: journals.parent().map(Path::to_owned).unwrap_or_default(),
             known: Vec::new(),
@@ -514,6 +517,7 @@ impl Browser {
         let settings = self.settings.clone();
         let workers = self.workers.clone();
         let archives = self.archives.clone();
+        let remote = self.remote.clone();
         let Some(tab) = self.tab_by_id(id) else {
             return;
         };
@@ -528,7 +532,8 @@ impl Browser {
         let network = {
             let (path, flat) = (tab.path.clone(), tab.flat);
             // Reading all subfolders again and again would be too much for a server.
-            places::is_network(&path, &self.drives) && !flat
+            // Listing a remote folder again would keep the connection busy for nothing.
+            places::is_network(&path, &self.drives) && !flat && !remote::is_remote(&path)
         };
         let Some(tab) = self.tab_by_id(id) else {
             return;
@@ -543,6 +548,15 @@ impl Browser {
             let flat = tab.flat;
             move || {
                 if cancel.is_cancelled() {
+                    return;
+                }
+                if remote::is_remote(&path) {
+                    let result = remote.read(&path);
+                    let mut progress = lock(&progress);
+                    progress.done = Some(result.map(|(entries, note)| {
+                        progress.entries = entries;
+                        progress.note = note;
+                    }));
                     return;
                 }
                 if let Some(place) = archives::locate(&path) {
@@ -877,19 +891,25 @@ impl Browser {
         };
         let result = Arc::new(Mutex::new(None));
         let job = {
-            let (path, result) = (path.clone(), result.clone());
+            let (path, result, remote) = (path.clone(), result.clone(), self.remote.clone());
             move || {
                 let mut folders = Vec::new();
-                let outcome = list(&path, &Cancel::default(), |batch| {
+                let add = |batch: Vec<Entry>| {
                     folders.extend(batch.into_iter().filter(Entry::is_dir));
-                });
+                };
+                let outcome = match remote::is_remote(&path) {
+                    true => remote.read(&path).map(|(entries, _)| entries).map(add),
+                    false => {
+                        list(&path, &Cancel::default(), add).map_err(|error| error.to_string())
+                    }
+                };
                 let names = arrange(&folders, &how)
                     .into_iter()
                     // A name that is not valid Unicode cannot be shown as a tree label
                     // without changing it. It is still reachable in the file list.
                     .filter_map(|i| folders[i as usize].name.to_str().map(str::to_owned))
                     .collect();
-                *lock(&result) = Some(outcome.map(|()| names).map_err(|e| e.to_string()));
+                *lock(&result) = Some(outcome.map(|()| names));
             }
         };
         if let Err(error) = self.workers.submit(&path, job) {
@@ -1042,7 +1062,9 @@ impl Browser {
     }
 
     fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tab().archive.is_some() && !self.acting_elsewhere {
+        if remote::is_remote(&path) {
+            self.open_remote(path, window, cx);
+        } else if self.tab().archive.is_some() && !self.acting_elsewhere {
             self.open_from_archive(path, window, cx);
         } else if vault::is_locked(&path) {
             self.ask_unlock(path, None, window, cx);
@@ -1119,6 +1141,13 @@ impl Browser {
     ) {
         if let InputEvent::PressEnter { .. } = event {
             let text = input.read(cx).value();
+            if text.trim().starts_with("sftp://") {
+                if let Err(problem) = self.connect_to(&text.clone(), window, cx) {
+                    self.message = Some(problem.into());
+                    cx.notify();
+                }
+                return;
+            }
             let path = PathBuf::from(text.trim().trim_matches('"'));
             if bcm_fs::path::verbatim(&path).is_none() {
                 self.message =
@@ -1375,6 +1404,10 @@ impl Browser {
             cx.notify();
             return;
         }
+        if self.refuse_remote(command) {
+            cx.notify();
+            return;
+        }
         let settings = self.settings.clone();
         match command {
             Command::CommandPalette => {
@@ -1454,7 +1487,7 @@ impl Browser {
             Command::GoToFolder => self.open_jump(window, cx),
             Command::EditPath => {
                 self.editing_path = true;
-                let text = self.tab().path.to_string_lossy().into_owned();
+                let text = remote::text_of(&self.tab().path);
                 self.path_input.update(cx, |input, cx| {
                     input.set_value(text, window, cx);
                     input.focus(window, cx);
@@ -1576,6 +1609,9 @@ impl Browser {
             Command::Delete | Command::DeletePermanently if self.tab().archive.is_some() => {
                 self.remove_from_archive(window, cx);
             }
+            Command::Delete | Command::DeletePermanently if self.on_server() => {
+                self.ask_to_delete_remote(window, cx);
+            }
             Command::Delete => self.recycle_selection(window, cx),
             Command::DeletePermanently => self.ask_to_delete(window, cx),
             Command::SelectAll => self.tab_mut().pick_all(),
@@ -1604,6 +1640,7 @@ impl Browser {
             }
             Command::KeepOnDevice => self.mark_for_cloud(Keep::Always, cx),
             Command::FreeUpSpace => self.mark_for_cloud(Keep::Online, cx),
+            Command::ConnectServer => self.ask_server(window, cx),
             Command::MapDrive => {
                 // The new drive appears by itself.
                 let request = Request::Network(NetworkAction::Map, PathBuf::new());
@@ -1642,7 +1679,7 @@ impl Browser {
 }
 
 /// Commands that make sense for a folder inside an archive.
-fn works_in_archives(command: Command) -> bool {
+pub fn works_in_archives(command: Command) -> bool {
     !matches!(
         command,
         Command::Cut
