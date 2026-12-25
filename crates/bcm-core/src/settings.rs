@@ -217,6 +217,8 @@ pub struct Settings {
     pub pane_layout: PaneLayout,
     /// How much of the wallpaper shines through, in percent. Zero switches it off.
     pub translucency: u32,
+    /// Asks GitHub for a new version at every start.
+    pub check_updates: bool,
     /// Compares every copy with its original.
     pub verify_copies: bool,
     /// Folders for the instant search. Empty means all local drives.
@@ -281,6 +283,7 @@ impl Default for Settings {
             folder_sizes: false,
             pane_layout: PaneLayout::default(),
             translucency: 80,
+            check_updates: false,
             verify_copies: false,
             search_folders: Vec::new(),
             saved_searches: Vec::new(),

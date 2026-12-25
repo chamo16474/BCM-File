@@ -29,6 +29,7 @@ image.workspace = true
 little_exif.workspace = true
 lofty.workspace = true
 raw-window-handle.workspace = true
+serde_json.workspace = true
 smallvec.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -37,6 +38,7 @@ windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Console",

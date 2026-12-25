@@ -363,6 +363,10 @@ impl Browser {
         this.focus_list(window, cx);
         this.clean_up_after_crash(journals, cx);
         this.start_index(cx);
+        this.look_for_crashes(window, cx);
+        if this.settings.check_updates {
+            this.check_for_updates(false, window, cx);
+        }
         if let Some(text) = search {
             this.search_for(text, window, cx);
         }
@@ -1549,6 +1553,8 @@ impl Browser {
             Command::ChangeLockPassword => self.ask_new_password(window, cx),
             Command::Shred => self.ask_shred(window, cx),
             Command::ForgetPasswords => self.forget_passwords(),
+            Command::CheckForUpdates => self.check_for_updates(true, window, cx),
+            Command::ReportProblem => self.report_problem(cx),
             Command::Checksums => self.ask_checksums(window, cx),
             Command::SplitFile => self.ask_split(window, cx),
             Command::JoinParts => self.join_parts(window, cx),

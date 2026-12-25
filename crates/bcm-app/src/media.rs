@@ -66,6 +66,7 @@ fn other(error: impl std::fmt::Display) -> Error {
 
 /// A damaged file must not end the program, even if it surprises one of the libraries.
 fn contained<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let work = || crate::crash::expected(work);
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
         .unwrap_or_else(|_| Err(other("the file is damaged")))
 }

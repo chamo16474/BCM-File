@@ -3,7 +3,7 @@
 //! Pictures that Windows itself makes. It keeps them in a store of the user, so this runs
 //! only in CI.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use bcm_shell_host::wire::Picture;
@@ -26,7 +26,11 @@ fn picture(path: &Path) -> Picture {
 #[test]
 #[ignore = "fills the picture store of Windows, so it runs only in CI"]
 fn a_font_has_a_picture() {
-    let picture = picture(&PathBuf::from(r"C:\Windows\Fonts\arial.ttf"));
+    // The folder of the fonts itself shows families, not files.
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("sample.ttf");
+    std::fs::copy(r"C:\Windows\Fonts\arial.ttf", &file).unwrap();
+    let picture = picture(&file);
     assert!(picture.width >= 32 && picture.height >= 32);
     let first = &picture.bytes[..4];
     assert!(picture.bytes.chunks(4).any(|pixel| pixel != first));

@@ -132,6 +132,8 @@ commands! {
     ExportProfile, "profile.export", "Export the settings as a profile to this folder", [];
     ImportProfile, "profile.import", "Import the selected profile", [];
     ResetSettings, "profile.reset", "Go back to the original settings", [];
+    CheckForUpdates, "app.updates", "Check for updates", [];
+    ReportProblem, "app.report", "Report a problem", [];
     About, "app.about", "About BCM Files", ["f1"];
 }
 

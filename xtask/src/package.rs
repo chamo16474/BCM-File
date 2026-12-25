@@ -52,6 +52,7 @@ pub fn run() -> Result<(), String> {
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     for name in PROGRAMS {
         let name = format!("{name}.exe");
+        sign(&programs.join(&name))?;
         let content = fs::read(programs.join(&name)).map_err(|e| format!("{name}: {e}"))?;
         files.push((name, content));
     }
@@ -75,7 +76,12 @@ pub fn run() -> Result<(), String> {
     ];
     let mut sums = String::new();
     for (name, content) in made {
-        fs::write(folder.join(&name), &content).map_err(text)?;
+        let path = folder.join(&name);
+        fs::write(&path, &content).map_err(text)?;
+        if name.ends_with(".exe") {
+            sign(&path)?;
+        }
+        let content = fs::read(path).map_err(text)?;
         let sum = Sha256::digest(&content);
         let sum: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
         println!("{name}: {:.1} MB", content.len() as f64 / 1e6);
@@ -84,6 +90,19 @@ pub fn run() -> Result<(), String> {
     fs::write(folder.join("SHA256SUMS.txt"), sums).map_err(text)?;
     println!("Written to {}", folder.display());
     Ok(())
+}
+
+/// Runs the program that `BCM_SIGN` names, if it is set, with the file as its argument. The
+/// certificate and its password stay outside of this project.
+fn sign(file: &Path) -> Result<(), String> {
+    let Some(program) = std::env::var_os("BCM_SIGN").filter(|program| !program.is_empty()) else {
+        return Ok(());
+    };
+    let status = Command::new(program).arg(file).status().map_err(text)?;
+    match status.success() {
+        true => Ok(()),
+        false => Err(format!("{} was not signed", file.display())),
+    }
 }
 
 /// Files in the same order and without a date, so that the same input gives the same package.

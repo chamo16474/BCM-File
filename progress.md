@@ -7,6 +7,14 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+### 06:57 Crash reports, updates, and proven network features
+
+- **Network, proven in CI with real shares:** browsing, changes by others, searching, the warning before a permanent delete, a mapped drive that goes offline and comes back, disconnecting, and a dead server that delays nothing else. Your own `Z:` was not touched, so please try it once.
+- The administrator helper was proven there, too, and files on the clipboard to and from PowerShell.
+- After a fault, a report is written on this computer, without names of files. The next start offers to show it. Nothing is ever sent by itself. Faults inside graphics drivers or Windows itself are not covered.
+- "Check for updates" asks GitHub. At every start only if you switch it on in the settings. It never installs anything by itself: that would only be safe with signed files, so "Auto-update and code signing" stays open until you have a certificate.
+- A tag such as `v0.1.0` makes a draft release. It fails until you have set your fingerprint (`cargo xtask fingerprint`), as you wanted.
+- 240 tests pass here.
 ### 06:46 Portable version and setup program
 
 - `cargo xtask package` makes `BCM-Files-0.1.0-portable.zip` (16 MB) and `BCM-Files-0.1.0-setup.exe` (17 MB) in `target/package`, with checksums and the license texts of all 575 crates.

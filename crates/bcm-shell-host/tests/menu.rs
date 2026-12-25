@@ -86,5 +86,20 @@ fn properties_and_open_with_appear() {
         }
     };
     appears(Request::Properties(vec![file.clone()]), "sample file");
-    appears(Request::OpenWith(file), "");
+    let running = || {
+        let list = std::process::Command::new("tasklist").output().unwrap();
+        let list = String::from_utf8_lossy(&list.stdout).to_lowercase();
+        list.contains("openwith.exe") || list.contains("pickerhost.exe")
+    };
+    let before = windows();
+    assert!(!running());
+    client.call(&Request::OpenWith(file), |_| {}).unwrap();
+    let started = std::time::Instant::now();
+    while !running() && !windows().iter().any(|window| !before.contains(window)) {
+        let late = started.elapsed() > Duration::from_secs(30);
+        let list = std::process::Command::new("tasklist").output().unwrap();
+        let list = String::from_utf8_lossy(&list.stdout).into_owned();
+        assert!(!late, "{:?} {list}", windows());
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }

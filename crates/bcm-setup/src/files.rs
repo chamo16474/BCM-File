@@ -179,7 +179,7 @@ mod tests {
 
     use super::*;
 
-    /// With something in front, like the setup program itself.
+    /// With something in front, like the setup program itself, and a digital signature behind.
     fn package(files: &[(&str, &str)]) -> Cursor<Vec<u8>> {
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         for (name, content) in files {
@@ -188,7 +188,7 @@ mod tests {
             writer.write_all(content.as_bytes()).unwrap();
         }
         let zip = writer.finish().unwrap().into_inner();
-        Cursor::new([b"MZ program".to_vec(), zip].concat())
+        Cursor::new([b"MZ program".to_vec(), zip, vec![7; 12_000]].concat())
     }
 
     fn names(folder: &Path) -> Vec<String> {

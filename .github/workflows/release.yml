@@ -1,0 +1,26 @@
+name: Release
+
+# Makes a draft for every version tag, such as v0.1.0. The owner looks at it and publishes it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # BCM_SIGN can name a program that signs one file. Without it, nothing is signed.
+      - run: cargo xtask package
+        env:
+          BCM_SIGN: ${{ vars.BCM_SIGN }}
+      - run: cargo xtask verify-signature --release
+      - run: gh release create "$env:GITHUB_REF_NAME" (Get-ChildItem target/package/*).FullName --draft --verify-tag --title "BCM Files $env:GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}

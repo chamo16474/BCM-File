@@ -9,6 +9,7 @@ mod archives;
 mod browser;
 mod clipboard;
 mod context;
+mod crash;
 mod defaults;
 mod details;
 mod dialogs;
@@ -38,6 +39,7 @@ mod tasks;
 mod toolbar;
 mod tools;
 mod ui;
+mod updates;
 mod vault;
 mod views;
 #[cfg(test)]
@@ -165,6 +167,8 @@ fn main() -> ExitCode {
         eprintln!("APPDATA or LOCALAPPDATA is not set. Use --settings <file>.");
         return ExitCode::FAILURE;
     };
+    // Beside the journals, where the window looks for them.
+    crash::watch(journals.with_file_name("Crashes"));
     let mut file = SettingsFile::new(path);
     let (settings, problem) = match file.load() {
         Ok(settings) => (settings, None),

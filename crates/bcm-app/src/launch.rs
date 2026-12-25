@@ -27,6 +27,14 @@ pub fn storage_settings() -> Result<()> {
         .map(drop)
 }
 
+/// Opens a page in the user's browser. Only for addresses that are written in this program.
+pub fn web_page(address: &'static str) -> Result<()> {
+    Command::new(windows_folder()?.join("explorer.exe"))
+        .arg(address)
+        .spawn()
+        .map(drop)
+}
+
 /// Opens Windows Terminal in a folder, or PowerShell if Terminal is not installed.
 pub fn terminal(folder: &Path) -> Result<()> {
     // The folder is passed as the working directory, because Windows Terminal gives some

@@ -747,6 +747,12 @@ impl Browser {
                 "Instant search covers",
                 div().text_sm().text_color(muted).child(folders),
             ))
+            .child(row(
+                "Look for a new version at every start (asks GitHub)",
+                self.switch("updates", settings.check_updates, cx, |settings, on| {
+                    settings.check_updates = on;
+                }),
+            ))
             .child(section("Profiles"))
             .child(
                 div()

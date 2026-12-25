@@ -64,7 +64,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P2 Show which app is locking a file
 
-\- \[ ] P2 Admin permission only when needed
+\- \[x] P2 Admin permission only when needed
 
 
 
@@ -96,15 +96,15 @@ P1-P5 = the phase in which the feature is built.
 
 \## Network drives
 
-\- \[ ] P1 Mapped drives and UNC paths
+\- \[x] P1 Mapped drives and UNC paths
 
-\- \[ ] P1 Offline status without freezing
+\- \[x] P1 Offline status without freezing
 
-\- \[ ] P2 Reconnect, map and disconnect drives
+\- \[x] P2 Reconnect, map and disconnect drives
 
-\- \[ ] P2 Warning before permanent network delete
+\- \[x] P2 Warning before permanent network delete
 
-\- \[ ] P3 Network folder search
+\- \[x] P3 Network folder search
 
 
 
@@ -236,11 +236,11 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P3 Translations, including Sinhala and Tamil
 
-\- \[ ] P3 Installer and portable version
+\- \[x] P3 Installer and portable version
 
 \- \[ ] P3 Auto-update and code signing
 
-\- \[ ] P3 Opt-in crash reports
+\- \[x] P3 Opt-in crash reports
 
 \- \[ ] P5 Right-to-left layout
 
