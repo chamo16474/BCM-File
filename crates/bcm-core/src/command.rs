@@ -108,6 +108,7 @@ commands! {
     CompareFolders, "tools.compare-folders", "Compare and synchronize folders...", [];
     CompareFiles, "tools.compare-files", "Compare two files", [];
     ConvertImages, "tools.images", "Convert, resize or rotate pictures...", [];
+    RenameWithPlugin, "tools.plugin", "Rename with a plugin...", [];
     EditDetails, "tools.details", "Details of photos and music...", [];
     ShowHiddenData, "tools.hidden", "Hidden data and permissions", [];
     ShowChanges, "git.changes", "Git: changes and commits", ["ctrl-shift-g"];

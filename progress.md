@@ -7,6 +7,13 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+### 07:53 Sandboxed plugins, and results of the build server
+- New command "Rename with a plugin...": plugins are WebAssembly files that suggest names. They cannot reach files or the network, and their time and memory are limited. All names are shown before anything is renamed; Undo works. Description and a sample: `docs/plugins`.
+- New dependency: `wasmi` 2.0.6 (MIT or Apache-2.0), and `wat` only for tests.
+- Found while testing: the default mode of `wasmi` can overflow the stack in builds without optimization. The safe mode is now always used.
+- The build server confirmed: previews of fonts and videos, Open With, Properties, and running a command of the Windows menu. Ticked in `FEATURES.md`.
+- Copies from a server can no longer replace a file that appears at the last moment, on any kind of drive. Files opened from a server are marked as coming from the internet, so Windows checks programs before they run.
+- The first test with a real SSH login failed only because it did not find its own helper program. Corrected, runs again now.
 ### 07:34 Servers over SFTP
 - New command "Connect to a server (SFTP)...", and the address bar understands `sftp://user@server/folder`.
 - Browse, copy to and from this PC, new folder, rename, delete (asks first), open a copy. Everything else is refused with a message; a test runs every command to prove it.

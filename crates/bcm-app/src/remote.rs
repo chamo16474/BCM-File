@@ -437,6 +437,11 @@ impl Browser {
                 match done.results.first() {
                     Some(name) => {
                         let copy = to.join(name);
+                        // Windows then checks programs, and Office is careful, as with
+                        // everything from the internet. Not every drive can note it.
+                        let mut mark = copy.clone().into_os_string();
+                        mark.push(":Zone.Identifier");
+                        let _ = std::fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
                         archives::protect(&copy);
                         Ok(copy)
                     }

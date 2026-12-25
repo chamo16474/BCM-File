@@ -21,6 +21,9 @@ sevenz-rust2 = { version = "0.30", default-features = false, features = [
 ] }
 quick-xml = "0.41"
 tar = { version = "0.4", default-features = false }
+# "portable-dispatch" does not rely on an optimization of the compiler to save the stack.
+wasmi = { version = "2.0.6", default-features = false, features = ["portable-dispatch", "std", "validate"] }
+wat = "1.253"
 zip = { version = "9", default-features = false, features = [
     "aes-crypto",
     "deflate",
@@ -30,6 +33,7 @@ bcm-archive = { path = "crates/bcm-archive" }
 bcm-core = { path = "crates/bcm-core" }
 bcm-fs = { path = "crates/bcm-fs" }
 bcm-ops = { path = "crates/bcm-ops" }
+bcm-plugin = { path = "crates/bcm-plugin" }
 bcm-remote = { path = "crates/bcm-remote" }
 bcm-search = { path = "crates/bcm-search" }
 bcm-vault = { path = "crates/bcm-vault" }
@@ -89,4 +93,8 @@ debug = false
 opt-level = 3
 
 [profile.dev.package.salsa20]
+opt-level = 3
+
+# Without this, the test of endless plugins takes two minutes.
+[profile.dev.package.wasmi]
 opt-level = 3

@@ -14,9 +14,9 @@ fn a_real_server_is_used_with_a_password() {
     assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
     let address = std::env::var("BCM_TEST_SERVER").unwrap();
     let program = std::env::current_exe().unwrap();
-    let target = program.parent().unwrap().parent().unwrap();
-    let answer = target.join(r"examples\answer.exe");
-    assert!(answer.is_file());
+    let built = |folder: &std::path::Path| folder.join(r"examples\answer.exe");
+    let mut places = program.ancestors().map(built);
+    let answer = places.find(|place| place.is_file()).unwrap();
 
     let (server, _) = Server::parse(&address).unwrap();
     let mut client = server.connect(&answer).unwrap();

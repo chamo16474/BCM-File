@@ -9,6 +9,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use bcm_ops::Control;
+use bcm_ops::items::move_to_free_name;
 
 use crate::{Client, Error, Item, Kind, Result};
 
@@ -157,26 +158,16 @@ fn get_file(
         }
         file.sync_all().map_err(local)?;
         drop(file);
-        for number in 1..10_000 {
-            let name = numbered(&item.name, number);
-            // Unlike a rename, a link never replaces a file.
-            match fs::hard_link(&part, to.join(&name)) {
-                Ok(()) => return Ok(name),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                // Not every drive has links. Then the name is only asked for first.
-                Err(_) if !to.join(&name).exists() => {
-                    fs::rename(&part, to.join(&name)).map_err(local)?;
-                    return Ok(name);
-                }
-                Err(_) => {}
-            }
-        }
-        Err(Error::Local("there are too many of this name".to_owned()))
+        let copy = move_to_free_name(&part, to, item.name.as_ref())
+            .map_err(|error| Error::Local(error.to_string()))?;
+        let name = copy.file_name().unwrap_or_default();
+        Ok(name.to_string_lossy().into_owned())
     };
     let result = finish();
-    // Made above, and not needed any more, whatever has happened.
-    let _ = fs::remove_file(&part);
-    if result.is_ok() {
+    if result.is_err() {
+        // Made above, so it is ours.
+        let _ = fs::remove_file(&part);
+    } else {
         done.files += 1;
         if size != item.size {
             let text = "it changed while it was copied, so look at it again";

@@ -175,6 +175,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::MeasureSpace => "\u{eb05}",
         Command::CompareFolders | Command::CompareFiles => "\u{e9d9}",
         Command::ConvertImages => "\u{e91b}",
+        Command::RenameWithPlugin => "\u{ea86}",
         Command::Checksums => "\u{e928}",
         _ => return None,
     })

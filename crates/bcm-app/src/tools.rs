@@ -17,7 +17,7 @@ use bcm_search::content::read_text;
 use gpui::{Context, SharedString, Window};
 
 use crate::archives::files_text;
-use crate::browser::{Browser, Pane};
+use crate::browser::{Browser, Overlay, Pane};
 use crate::form::{Answers, Ask, Tone};
 use crate::history::Action;
 use crate::images::{self, Turn};
@@ -43,6 +43,46 @@ fn rules(answers: &Answers) -> Rules {
         regex: answers.on(4),
         ending: answers.on(5),
     }
+}
+
+type Suggested = (String, Result<Vec<String>, String>);
+
+/// What every plugin in the folder suggests. Fails without a reason if there are none.
+fn ask_all(
+    folder: &Path,
+    items: &[bcm_plugin::Item],
+    control: &Control,
+) -> Result<Vec<Suggested>, Option<std::io::Error>> {
+    std::fs::create_dir_all(folder)?;
+    let mut answers = Vec::new();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)?
+        .map(|file| file.map(|file| file.path()))
+        .collect::<Result<_, _>>()?;
+    files.retain(|file| {
+        file.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("wasm"))
+    });
+    if files.is_empty() {
+        return Err(None);
+    }
+    files.sort();
+    for file in files {
+        if control.is_cancelled() {
+            return Ok(Vec::new());
+        }
+        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        let read = || {
+            if std::fs::metadata(&file).map_err(|e| e.to_string())?.len() > bcm_plugin::LARGEST_FILE
+            {
+                return Err("this file is too large for a plugin".to_owned());
+            }
+            let plugin = std::fs::read(&file).map_err(|error| error.to_string())?;
+            bcm_plugin::suggest(&plugin, items).map_err(|error| error.to_string())
+        };
+        let answer = read().map_err(|error| format!("{name}: {error}"));
+        answers.push((name.into_owned(), answer));
+    }
+    Ok(answers)
 }
 
 fn outlook(plans: Result<Vec<batch::Planned>, String>) -> Vec<(String, Tone)> {
@@ -80,17 +120,19 @@ fn outlook(plans: Result<Vec<batch::Planned>, String>) -> Vec<(String, Tone)> {
     lines
 }
 
+/// The selected items, and the lower-case names of all others in the folder.
+type Renamed = (Vec<batch::Item>, HashSet<String>);
+
 impl Browser {
-    /// Renames all selected items by a pattern, with a live preview.
-    pub fn ask_batch_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// What is selected, for giving new names. `None`, with a message, if that is impossible.
+    fn renamed_items(&mut self) -> Option<Renamed> {
         let tab = self.tab();
-        let folder = tab.path.clone();
         let marked: Vec<_> = tab.marked_entries().collect();
         let mut items = Vec::new();
         for entry in &marked {
             let Some(name) = entry.name.to_str() else {
                 self.message = Some("A name here cannot be edited as text.".into());
-                return;
+                return None;
             };
             let [year, month, day, ..] = local_time(entry.modified).unwrap_or_default();
             items.push(batch::Item {
@@ -106,11 +148,20 @@ impl Browser {
             .filter(|entry| !chosen.contains(&entry.name))
             .map(|entry| entry.name.to_string_lossy().to_lowercase())
             .collect();
-        let shared = std::rc::Rc::new((items, others));
+        Some((items, others))
+    }
+
+    /// Renames all selected items by a pattern, with a live preview.
+    pub fn ask_batch_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self.tab().path.clone();
+        let Some(items) = self.renamed_items() else {
+            return;
+        };
+        let shared = std::rc::Rc::new(items);
         let seen = shared.clone();
         let choices = ["As they are", "lower case", "UPPER CASE", "Title Case"];
         self.ask(
-            format!("Rename {}", items_text(marked.len())),
+            format!("Rename {}", items_text(shared.0.len())),
             vec!["In the new name: {name}, {n}, {n:001} and {date}.".into()],
             vec![
                 Ask::Text {
@@ -144,36 +195,123 @@ impl Browser {
             cx,
             move |this, answers, window, cx| {
                 let plans = batch::plan(&shared.0, &rules(answers), &shared.1)?;
-                if plans.iter().any(|plan| plan.problem.is_some()) {
-                    return Err("Some names do not work yet. Nothing was renamed.".into());
-                }
-                let place = folder.clone();
-                let work = {
-                    let folder = folder.clone();
-                    move || batch::apply(&folder, &plans)
-                };
-                let after = folder.clone();
-                this.ask_disk(&place, work, window, cx, move |this, done, _, cx| {
-                    let (changes, problems) = done;
-                    this.message = Some(match problems.first() {
-                        None => format!("Renamed {}.", items_text(changes.len())).into(),
-                        Some(first) => {
-                            format!("{} not renamed: {first}.", items_text(problems.len())).into()
-                        }
-                    });
-                    this.remember(
-                        Action {
-                            changes,
-                            ..Default::default()
-                        },
-                        cx,
-                    );
-                    this.refresh(&[after], cx);
-                });
-                Ok(())
+                this.rename_all(folder.clone(), plans, window, cx)
             },
         );
         self.show_outlook(move |answers| outlook(batch::plan(&seen.0, &rules(answers), &seen.1)));
+    }
+
+    /// Does what the preview has shown. It can be undone.
+    fn rename_all(
+        &mut self,
+        folder: PathBuf,
+        plans: Vec<batch::Planned>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if plans.iter().any(|plan| plan.problem.is_some()) {
+            return Err("Some names do not work yet. Nothing was renamed.".into());
+        }
+        let place = folder.clone();
+        let work = move || (batch::apply(&folder, &plans), folder);
+        self.ask_disk(&place, work, window, cx, move |this, done, _, cx| {
+            let ((changes, problems), folder) = done;
+            this.message = Some(match problems.first() {
+                None => format!("Renamed {}.", items_text(changes.len())).into(),
+                Some(first) => {
+                    format!("{} not renamed: {first}.", items_text(problems.len())).into()
+                }
+            });
+            this.remember(
+                Action {
+                    changes,
+                    ..Default::default()
+                },
+                cx,
+            );
+            this.refresh(&[folder], cx);
+        });
+        Ok(())
+    }
+
+    /// Asks all plugins for new names, and shows what they suggest.
+    pub fn ask_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.tab();
+        let folder = tab.path.clone();
+        if tab.marked.is_empty() {
+            self.message = Some("Select something first.".into());
+            return;
+        }
+        let details: Vec<_> = tab
+            .marked_entries()
+            .map(|entry| (entry.size, crate::format::date(entry.modified)))
+            .collect();
+        let Some((items, others)) = self.renamed_items() else {
+            return;
+        };
+        let given: Vec<bcm_plugin::Item> = items
+            .iter()
+            .zip(details)
+            .map(|(item, (size, modified))| bcm_plugin::Item {
+                name: item.name.clone(),
+                is_folder: item.folder,
+                size,
+                modified,
+            })
+            .collect();
+        let place = self.data_folder.join("Plugins");
+        let title = format!("Rename {} with a plugin", items_text(items.len()));
+        self.run_task(
+            "Asking the plugins",
+            None,
+            window,
+            cx,
+            move |control| ask_all(&place, &given, control).map_err(|error| (place, error)),
+            move |this, answers, window, cx| {
+                let answers = match answers {
+                    Ok(answers) if answers.is_empty() => return,
+                    Ok(answers) => answers,
+                    Err((place, error)) => {
+                        this.message = Some(match error {
+                            None => format!("Put plugins (.wasm) into {}", place.display()).into(),
+                            Some(error) => format!("Cannot read the plugins: {error}").into(),
+                        });
+                        return;
+                    }
+                };
+                // The user may have opened something else in the meantime.
+                if this.overlay != Overlay::None {
+                    return;
+                }
+                let (options, plans): (Vec<String>, Vec<_>) = answers
+                    .into_iter()
+                    .map(|(name, answer)| {
+                        let plan = answer.map(|names| batch::plan_names(&items, &names, &others));
+                        (name, plan)
+                    })
+                    .unzip();
+                let plans = std::rc::Rc::new(plans);
+                let seen = plans.clone();
+                let choice = Ask::Choice {
+                    label: "Plugin",
+                    options,
+                    start: 0,
+                };
+                this.ask(
+                    title,
+                    vec!["Plugins only suggest names. Nothing is renamed before you agree.".into()],
+                    vec![choice],
+                    "Rename",
+                    window,
+                    cx,
+                    move |this, answers, window, cx| {
+                        let plans = plans[answers.choice(0)].clone()?;
+                        this.rename_all(folder.clone(), plans, window, cx)
+                    },
+                );
+                this.show_outlook(move |answers| outlook(seen[answers.choice(0)].clone()));
+            },
+        );
     }
 }
 

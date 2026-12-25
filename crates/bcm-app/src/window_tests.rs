@@ -1330,3 +1330,36 @@ fn the_language_changes_at_once_and_english_commands_still_work(cx: &mut TestApp
         assert_eq!(theme, ThemeChoice::Dark, "{text}");
     }
 }
+
+#[gpui::test]
+fn a_plugin_suggests_names_that_are_shown_first(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["my_one.txt", "my_two.txt", "other.txt"]);
+    window.select("my_one.txt");
+    window.run(Command::RenameWithPlugin);
+    let message = window.wait_for_tasks();
+    let plugins = window.root.join("Plugins");
+    assert_eq!(
+        message,
+        format!("Put plugins (.wasm) into {}", plugins.display())
+    );
+    let sample = include_bytes!("../../../docs/plugins/spaces.wasm");
+    fs::write(plugins.join("spaces.wasm"), sample).unwrap();
+    fs::write(plugins.join("damaged.wasm"), "MZ").unwrap();
+
+    window.run(Command::SelectAll);
+    window.run(Command::RenameWithPlugin);
+    window.wait("the form", |browser| browser.overlay == Overlay::Form);
+    // The first one is damaged, so it cannot be used.
+    window.fill(&[]);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Form);
+    let browser = window.browser.clone();
+    window.update(|_, cx| browser.update(cx, |this, cx| this.change_field(0, 1, cx)));
+    window.fill(&[]);
+    let from = window.root.join("from");
+    window.wait_for_file(&from.join("my one.txt"), true);
+    window.wait_for_file(&from.join("my two.txt"), true);
+    assert!(from.join("other.txt").exists());
+    window.wait("the history", |browser| browser.message.is_some());
+    window.run(Command::Undo);
+    window.wait_for_file(&from.join("my_one.txt"), true);
+}

@@ -72,9 +72,9 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[ ] P2 Drag and drop with other apps, clipboard
 
-\- \[ ] P2 Windows right-click menu in a separate process
+\- \[x] P2 Windows right-click menu in a separate process
 
-\- \[ ] P2 Open With and Properties
+\- \[x] P2 Open With and Properties
 
 \- \[x] P3 Win+E and default file manager option
 
@@ -128,7 +128,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P3 Quick preview with Space
 
-\- \[ ] P3 Images, video, audio, PDF, Office, code, Markdown, fonts
+\- \[x] P3 Images, video, audio, PDF, Office, code, Markdown, fonts
 
 \- \[x] P4 Edit EXIF and ID3 data
 

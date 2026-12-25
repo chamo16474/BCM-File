@@ -1603,6 +1603,7 @@ impl Browser {
             Command::MeasureSpace => self.measure_space(window, cx),
             Command::CompareFolders => self.ask_compare_folders(window, cx),
             Command::CompareFiles => self.compare_files(window, cx),
+            Command::RenameWithPlugin => self.ask_plugins(window, cx),
             Command::ConvertImages => self.ask_images(window, cx),
             Command::Undo => self.undo(false, window, cx),
             Command::Redo => self.undo(true, window, cx),
@@ -1713,6 +1714,7 @@ pub fn works_in_archives(command: Command) -> bool {
             | Command::CompareFolders
             | Command::CompareFiles
             | Command::ConvertImages
+            | Command::RenameWithPlugin
     )
 }
 

@@ -157,11 +157,31 @@ pub fn plan(
             }
         })
         .collect();
+    find_clashes(&mut plans, others);
+    Ok(plans)
+}
+
+/// The same for names that come from somewhere else, one for each item.
+pub fn plan_names(items: &[Item], names: &[String], others: &HashSet<String>) -> Vec<Planned> {
+    let mut plans: Vec<Planned> = items
+        .iter()
+        .zip(names)
+        .map(|(item, to)| Planned {
+            from: item.name.clone(),
+            to: to.clone(),
+            problem: check_name(OsStr::new(to)).err().map(|e| e.to_string()),
+        })
+        .collect();
+    find_clashes(&mut plans, others);
+    plans
+}
+
+fn find_clashes(plans: &mut [Planned], others: &HashSet<String>) {
     let mut wanted: HashMap<String, usize> = HashMap::new();
-    for plan in &plans {
+    for plan in plans.iter() {
         *wanted.entry(plan.to.to_lowercase()).or_default() += 1;
     }
-    for plan in &mut plans {
+    for plan in plans.iter_mut() {
         let name = plan.to.to_lowercase();
         if plan.problem.is_none() && wanted.get(&name).is_some_and(|count| *count > 1) {
             plan.problem = Some("Two items would get this name".into());
@@ -169,7 +189,6 @@ pub fn plan(
             plan.problem = Some("Something else has this name".into());
         }
     }
-    Ok(plans)
 }
 
 /// Renames in an order in which every name is free when it is needed. Names that go in a circle
