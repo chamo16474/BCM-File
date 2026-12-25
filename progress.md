@@ -5,6 +5,38 @@ Ground rules for the unattended work: nothing outside `C:\bcm\bcm-files` is writ
 deleted. No service, driver or registry change is made. Features are ticked in `FEATURES.md`
 only when they work and were tested.
 
+## For the owner: start here
+
+76 of 91 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
+or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
+
+**Only you can do or decide these**
+1. Run `cargo xtask fingerprint`, and put the result into `provenance.rs`. A release is refused before that.
+2. Free some space on C:, which is 99 % full. `target/debug` (about 6 GB) can be deleted; VS Code builds it again.
+3. Read the decisions that I made while you slept: 0008 (SFTP through the SSH program of Windows instead
+   of `russh`) and 0009 (`wasmi` instead of `wasmtime`).
+4. A certificate for signing programs, which costs money every year. Without it Windows warns at the setup,
+   and automatic updates stay switched off.
+5. Somebody independent has to review the vault before it loses the word "beta".
+6. Somebody who speaks them well has to read the Sinhala and Tamil texts.
+
+**Please test, because it needs a person or your devices**
+- Drag files to File Explorer and back. Type Sinhala into a text field. Use a second screen with another scaling.
+- Switch `Z:` off and on while the program shows it.
+- A OneDrive folder with files that are only online: browsing must not download them.
+- Move files to a USB drive. Unplug one during a copy that does not matter.
+- Something that needs an administrator, such as a new folder in `C:\Program Files`.
+- `sftp://` to a server of yours, with its password question.
+
+**Not finished, and why**
+- *High-DPI, drag and drop, OneDrive, Mica:* built, but not ticked until the tests above.
+- *Linux systems:* shown in the sidebar. There is none on this computer to test with.
+- *Servers:* SFTP works. FTP, S3, Google Drive and Dropbox are not built. The last two need an account
+  for developers in your name.
+- *Plugins:* they can suggest names, and nothing else yet.
+- *Vault as a drive:* needs the WinFsp driver, so it needs your agreement and a look at its license.
+- *Phones (MTP) and right-to-left layout:* not built. The interface library has no right-to-left layout.
+
 ## 2026-12-25
 
 ### 08:20 Copying many small files is three times faster
