@@ -1,13 +1,19 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! Reads the accent color and whether Mica may be used. Never changes a Windows setting.
+//! Reads the accent color and whether the window may be see-through. Never changes a Windows setting.
 
-use gpui::{App, Hsla, Window};
+use std::ffi::c_void;
+
+use bcm_core::settings::Backdrop;
+use gpui::{App, Hsla, Window, WindowBackgroundAppearance};
 use gpui_component::Theme;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMSBT_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
@@ -17,10 +23,11 @@ use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
-use windows::core::{BOOL, PCWSTR, Result, w};
+use windows::core::{BOOL, PCWSTR, Result, s, w};
 
-/// First build that supports `DWMWA_SYSTEMBACKDROP_TYPE`.
-const MICA_MIN_BUILD: u32 = 22_621;
+/// First build that supports `DWMWA_SYSTEMBACKDROP_TYPE`. Older versions of Windows get solid
+/// colors, because their blur makes windows hard to move.
+const GLASS_MIN_BUILD: u32 = 22_621;
 
 /// The accent color as RRGGBB, in the shades Windows uses on light and dark backgrounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,38 +80,226 @@ impl Conditions {
         }
     }
 
-    pub fn allow_mica(self) -> bool {
-        self.build >= MICA_MIN_BUILD
-            && self.transparency
-            && !self.high_contrast
-            && !self.battery_saver
+    /// Why nothing may shine through, in words for the settings.
+    pub fn why_solid(self) -> Option<&'static str> {
+        if self.build < GLASS_MIN_BUILD {
+            Some("This version of Windows cannot do this.")
+        } else if self.high_contrast {
+            Some("High contrast is on in Windows, so the window stays solid.")
+        } else if !self.transparency {
+            Some("Transparency effects are off in Windows, so the window stays solid.")
+        } else if self.battery_saver {
+            Some("The battery saver is on, so the window stays solid.")
+        } else {
+            None
+        }
+    }
+
+    pub fn allow_glass(self) -> bool {
+        self.why_solid().is_none()
     }
 }
 
-/// The grays of Windows 11. The library's own dark theme is almost black.
-pub fn use_windows_colors(dark: bool, cx: &mut App) {
-    let color = |rgb: u32| -> Hsla { gpui::rgb(rgb).into() };
-    let (back, base, raised, line, hover) = match dark {
-        true => (0x27_2727, 0x20_2020, 0x2c_2c2c, 0x3d_3d3d, 0x38_3838),
-        false => (0xff_ffff, 0xf3_f3f3, 0xfc_fcfc, 0xe0_e0e0, 0xf0_f0f0),
+/// The colors of the window, with alpha where something shines through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    /// Behind everything.
+    pub window: u32,
+    /// The file list, the path and the open tab, on top of `window`.
+    pub sheet: u32,
+    /// Tiles and rows of settings, on top of a sheet or a dialog.
+    pub card: u32,
+    pub line: u32,
+    pub hover: u32,
+    /// The edge of text fields, which has to be found easily.
+    pub field: u32,
+    pub text: u32,
+    pub quiet: u32,
+}
+
+impl Palette {
+    /// `clear` is how much shines through, in percent. `None` is a solid window.
+    pub fn new(dark: bool, clear: Option<u32>, clear_list: bool) -> Self {
+        let Some(clear) = clear else {
+            return match dark {
+                true => Self {
+                    window: 0x20_20_20_ff,
+                    sheet: 0x27_27_27_ff,
+                    card: 0xff_ff_ff_0b,
+                    line: 0x3d_3d_3d_ff,
+                    hover: 0xff_ff_ff_12,
+                    field: 0x75_75_75_ff,
+                    text: 0xfa_fa_fa_ff,
+                    quiet: 0xb4_b4_b4_ff,
+                },
+                false => Self {
+                    window: 0xf3_f3_f3_ff,
+                    sheet: 0xff_ff_ff_ff,
+                    card: 0x00_00_00_07,
+                    line: 0xe0_e0_e0_ff,
+                    hover: 0x00_00_00_0e,
+                    field: 0x8a_8a_8a_ff,
+                    text: 0x0a_0a_0a_ff,
+                    quiet: 0x5c_5c_5c_ff,
+                },
+            };
+        };
+        // Even the clearest window keeps some color of its own.
+        let tint = (255. * (1. - 0.6 * clear.min(100) as f32 / 100.)) as u32;
+        match dark {
+            true => Self {
+                window: 0x14_14_14_00 | tint,
+                sheet: if clear_list {
+                    0xff_ff_ff_09
+                } else {
+                    0x27_27_27_ff
+                },
+                card: 0xff_ff_ff_12,
+                line: 0xff_ff_ff_24,
+                hover: 0xff_ff_ff_18,
+                field: 0xff_ff_ff_70,
+                text: 0xff_ff_ff_ff,
+                quiet: 0xd6_d6_d6_ff,
+            },
+            false => Self {
+                window: 0xf3_f3_f3_00 | tint,
+                sheet: if clear_list {
+                    0xff_ff_ff_66
+                } else {
+                    0xff_ff_ff_ff
+                },
+                card: 0xff_ff_ff_66,
+                line: 0x00_00_00_22,
+                hover: 0x00_00_00_12,
+                field: 0x00_00_00_70,
+                text: 0x0a_0a_0a_ff,
+                quiet: 0x40_40_40_ff,
+            },
+        }
+    }
+
+    /// The library's own dark theme is almost black.
+    pub fn apply(self, dark: bool, cx: &mut App) {
+        let color = |rgba: u32| -> Hsla { gpui::rgba(rgba).into() };
+        // Dialogs and menus stay solid, so that they are easy to read over anything.
+        let (back, base, raised) = match dark {
+            true => (0x27_27_27_ff, 0x20_20_20_ff, 0x2c_2c_2c_ff),
+            false => (0xff_ff_ff_ff, 0xf3_f3_f3_ff, 0xfc_fc_fc_ff),
+        };
+        Theme::update(cx, |theme| {
+            theme.background = color(back);
+            theme.secondary = color(base);
+            theme.popover = color(raised);
+            theme.border = color(self.line);
+            theme.input = color(self.field);
+            theme.list_hover = color(self.hover);
+            theme.foreground = color(self.text);
+            theme.muted_foreground = color(self.quiet);
+        });
+    }
+}
+
+/// Changes what Windows draws behind the window.
+/// `base` is the color of the window without any glass, as RRGGBBAA.
+pub fn set_backdrop(window: &mut Window, backdrop: Backdrop, base: u32) {
+    // Mica and Acrylic are switched on in different ways, so the other one has to go first.
+    window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+    if let Err(error) = remove_backdrop(window) {
+        tracing::warn!("backdrop: {error}");
+    }
+    match backdrop {
+        Backdrop::Acrylic => {
+            // GPUI has to know that the window is clear. It asks Windows for black, though.
+            window.set_background_appearance(WindowBackgroundAppearance::Blurred);
+            if let Err(error) = set_acrylic(window, base) {
+                tracing::warn!("acrylic: {error}");
+            }
+        }
+        Backdrop::Mica => {
+            window.set_background_appearance(WindowBackgroundAppearance::MicaBackdrop);
+        }
+        Backdrop::Solid => {}
+    }
+}
+
+fn remove_backdrop(window: &Window) -> std::result::Result<(), String> {
+    let kind = DWMSBT_NONE;
+    // SAFETY: the attribute takes this type, and the size passed is its size.
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            handle_of(window)?,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            (&raw const kind).cast(),
+            size_of_val(&kind) as u32,
+        )
     };
-    Theme::update(cx, |theme| {
-        theme.background = color(back);
-        theme.secondary = color(base);
-        theme.popover = color(raised);
-        theme.border = color(line);
-        theme.input = color(line);
-        theme.list_hover = color(hover);
-    });
+    result.map_err(|e| e.message())
+}
+
+fn handle_of(window: &Window) -> std::result::Result<HWND, String> {
+    let handle = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(handle) => Ok(HWND(handle.hwnd.get() as *mut _)),
+        _ => Err("not a Win32 window".to_owned()),
+    }
+}
+
+/// `ACCENT_POLICY`. Microsoft does not document this structure or its function.
+#[repr(C)]
+struct AccentPolicy {
+    state: u32,
+    flags: u32,
+    /// AABBGGRR.
+    color: u32,
+    animation: u32,
+}
+
+/// `WINDOWCOMPOSITIONATTRIBDATA`.
+#[repr(C)]
+struct Attribute {
+    kind: u32,
+    data: *mut c_void,
+    size: usize,
+}
+
+/// Asks Windows to blur what is behind the window. Where Windows does not blur, it shows
+/// `base` as a solid color, so that has to be the color of the theme.
+fn set_acrylic(window: &Window, base: u32) -> std::result::Result<(), String> {
+    const ACCENT_POLICY: u32 = 19;
+    const ACRYLIC_BLUR_BEHIND: u32 = 4;
+    let handle = handle_of(window)?;
+    let [red, green, blue, _] = base.to_be_bytes();
+    let mut policy = AccentPolicy {
+        state: ACRYLIC_BLUR_BEHIND,
+        flags: 0,
+        // The least alpha that Windows accepts. The program adds its color itself.
+        color: u32::from_be_bytes([1, blue, green, red]),
+        animation: 0,
+    };
+    let mut attribute = Attribute {
+        kind: ACCENT_POLICY,
+        data: (&raw mut policy).cast(),
+        size: size_of::<AccentPolicy>(),
+    };
+    // SAFETY: user32 is loaded in every program with a window, and stays loaded. The function
+    // has had this signature since Windows 10, GPUI uses the same one, and both structures live
+    // longer than the call.
+    let done = unsafe {
+        let module = GetModuleHandleW(w!("user32.dll")).map_err(|e| e.message())?;
+        let function = GetProcAddress(module, s!("SetWindowCompositionAttribute"))
+            .ok_or("this Windows has no SetWindowCompositionAttribute")?;
+        let function: unsafe extern "system" fn(HWND, *mut Attribute) -> BOOL =
+            std::mem::transmute(function);
+        function(handle, &raw mut attribute)
+    };
+    done.as_bool()
+        .then_some(())
+        .ok_or_else(|| "Windows refused".to_owned())
 }
 
 /// Matches the title bar and Mica to the app theme. GPUI follows only the Windows theme.
 pub fn set_dark_frame(window: &Window, dark: bool) -> std::result::Result<(), String> {
-    let handle = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return Err("not a Win32 window".to_owned());
-    };
-    set_dark(HWND(handle.hwnd.get() as *mut _), dark).map_err(|e| e.message())
+    set_dark(handle_of(window)?, dark).map_err(|e| e.message())
 }
 
 fn set_dark(window: HWND, dark: bool) -> Result<()> {
@@ -189,15 +384,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn any_single_condition_turns_mica_off() {
+    fn any_single_condition_turns_glass_off() {
         let good = Conditions {
             accent: None,
-            build: MICA_MIN_BUILD,
+            build: GLASS_MIN_BUILD,
             transparency: true,
             high_contrast: false,
             battery_saver: false,
         };
-        assert!(good.allow_mica());
+        assert!(good.allow_glass());
         for bad in [
             Conditions {
                 build: 19_045,
@@ -216,7 +411,64 @@ mod tests {
                 ..good
             },
         ] {
-            assert!(!bad.allow_mica(), "{bad:?}");
+            assert!(!bad.allow_glass(), "{bad:?}");
+        }
+    }
+
+    type Rgb = [f64; 3];
+
+    fn over(rgba: u32, below: Rgb) -> Rgb {
+        let [r, g, b, a] = rgba.to_be_bytes().map(|byte| f64::from(byte) / 255.);
+        [r, g, b]
+            .into_iter()
+            .zip(below)
+            .map(|(c, below)| c * a + below * (1. - a))
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap()
+    }
+
+    /// The contrast ratio of WCAG.
+    fn contrast(a: Rgb, b: Rgb) -> f64 {
+        let light = |color: Rgb| {
+            let [r, g, b] = color.map(|c| match c <= 0.040_45 {
+                true => c / 12.92,
+                false => ((c + 0.055) / 1.055).powf(2.4),
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn text_is_readable_on_a_solid_window() {
+        for dark in [false, true] {
+            let palette = Palette::new(dark, None, true);
+            let window = over(palette.window, [0.; 3]);
+            let sheet = over(palette.sheet, window);
+            let card = over(palette.card, sheet);
+            let hover = over(palette.hover, sheet);
+            for below in [window, sheet, card, hover] {
+                for text in [palette.text, palette.quiet] {
+                    let ratio = contrast(over(text, below), below);
+                    assert!(ratio >= 4.5, "{dark} {text:x} {ratio}");
+                }
+            }
+            assert!(contrast(over(palette.field, window), window) >= 3.);
+        }
+    }
+
+    #[test]
+    fn names_stay_readable_over_anything_at_the_usual_strength() {
+        let usual = bcm_core::settings::Settings::default().translucency;
+        for (dark, worst) in [(true, [1.; 3]), (false, [0.; 3])] {
+            let palette = Palette::new(dark, Some(usual), true);
+            let window = over(palette.window, worst);
+            for below in [window, over(palette.sheet, window)] {
+                assert!(contrast(over(palette.text, below), below) >= 4.5, "{dark}");
+                assert!(contrast(over(palette.quiet, below), below) >= 3., "{dark}");
+            }
         }
     }
 

@@ -127,6 +127,18 @@ impl FolderView {
     }
 }
 
+/// What the window is made of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Backdrop {
+    /// Blurs whatever is behind the window.
+    #[default]
+    Acrylic,
+    /// A hint of the wallpaper, as in the settings of Windows.
+    Mica,
+    Solid,
+}
+
 /// Where the toolbar is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -217,8 +229,11 @@ pub struct Settings {
     /// Adds up what is in every folder on local drives.
     pub folder_sizes: bool,
     pub pane_layout: PaneLayout,
-    /// How much of the wallpaper shines through, in percent. Zero switches it off.
+    pub backdrop: Backdrop,
+    /// How much of what is behind the window shines through, in percent. Zero switches it off.
     pub translucency: u32,
+    /// The file list is see-through as well, not only the frame around it.
+    pub clear_list: bool,
     /// Asks GitHub for a new version at every start.
     pub check_updates: bool,
     /// Compares every copy with its original.
@@ -285,7 +300,9 @@ impl Default for Settings {
             show_thumbnails: true,
             folder_sizes: false,
             pane_layout: PaneLayout::default(),
-            translucency: 80,
+            backdrop: Backdrop::default(),
+            translucency: 60,
+            clear_list: true,
             check_updates: false,
             verify_copies: false,
             search_folders: Vec::new(),

@@ -100,6 +100,11 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Job>> {
+        if crate::home::is_home(&destination) {
+            self.message = Some("Drop the files on a folder or a drive.".into());
+            cx.notify();
+            return None;
+        }
         if remote::is_remote(&destination) || sources.iter().any(|path| remote::is_remote(path)) {
             self.send_remote(kind, sources, destination, window, cx);
             cx.notify();
@@ -776,6 +781,10 @@ impl Browser {
     pub fn focus_in_dialog(&self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay == Overlay::Form {
             self.focus_in_form(step, window, cx);
+            return;
+        }
+        if self.overlay == Overlay::Settings {
+            self.focus_in_settings(step, window, cx);
             return;
         }
         let Some(dialog) = self.dialog() else {

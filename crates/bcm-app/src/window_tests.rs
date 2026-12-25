@@ -486,6 +486,19 @@ fn the_toolbar_follows_the_settings_and_the_selection(cx: &mut TestAppContext) {
     window.simulate_keystrokes("ctrl-,");
     assert_eq!(window.read(|browser| browser.overlay), Overlay::Settings);
     window.run_until_parked();
+    assert!(window.debug_bounds("tool-0").is_none(), "on another page");
+    let page = window.debug_bounds("topic-Toolbar").unwrap();
+    window.simulate_click(page.center(), Modifiers::none());
+    window.run_until_parked();
+    assert!(window.debug_bounds("tool-0").is_some());
+    // The search finds single settings on all pages.
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        let search = browser.read(cx).page.search.clone();
+        search.update(cx, |search, cx| search.focus(window, cx));
+    });
+    window.simulate_input("drag arrange");
+    window.run_until_parked();
     // The first entry goes to the third place.
     let before = window.read(|browser| browser.settings.toolbar.clone());
     let from = window.debug_bounds("tool-0").unwrap().center();
@@ -510,6 +523,90 @@ fn the_toolbar_follows_the_settings_and_the_selection(cx: &mut TestAppContext) {
     window.update(|_, cx| browser.update(cx, |browser, _| browser.settings.single_row = true));
     window.run(Command::ToggleDensity);
     assert!(window.debug_bounds("toolbar").is_none());
+}
+
+#[gpui::test]
+fn home_opens_folders_and_nothing_else(cx: &mut TestAppContext) {
+    use crate::home::{home, is_home};
+    let mut window = open(cx, &["a.txt"]);
+    let known = vec![(bcm_fs::places::Known::Desktop, window.root.join("from"))];
+    let browser = window.browser.clone();
+    window.wait("the places", |browser| !browser.known.is_empty());
+    window.update(|_, cx| browser.update(cx, |browser, _| browser.known = known));
+
+    window.run(Command::GoHome);
+    assert!(window.read(|browser| is_home(&browser.tab().path)));
+    assert!(window.debug_bounds("home").is_some());
+    assert!(window.read(|browser| browser.settings.recent.iter().all(|path| !is_home(path))));
+    // It is not a folder, so nothing can be made there or sent there.
+    for command in [Command::NewFolder, Command::Paste, Command::OpenTerminal] {
+        window.run(command);
+        assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+        let message = window.read(|browser| browser.message.clone());
+        assert_eq!(message.unwrap(), "Open a folder first.");
+    }
+    let file = window.root.join("from/a.txt");
+    window.update(|window, cx| {
+        browser.update(cx, |this, cx| {
+            let sent = this.send(bcm_ops::Kind::Move, vec![file.clone()], home(), window, cx);
+            assert!(sent.is_none());
+        });
+    });
+    assert!(file.exists());
+
+    // By keyboard: the first tile is the first folder.
+    window.simulate_keystrokes("down enter");
+    window.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    window.wait("the files", |browser| position(browser, "a.txt").is_some());
+    window.run(Command::Back);
+    assert!(window.read(|browser| is_home(&browser.tab().path)));
+    // Above a drive is Home.
+    window.run(Command::Forward);
+    for _ in 0..20 {
+        window.run(Command::Up);
+    }
+    assert!(window.read(|browser| is_home(&browser.tab().path)));
+}
+
+#[gpui::test]
+fn an_empty_folder_offers_what_to_do(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    window.run(Command::SwitchPane);
+    window.wait("the empty folder", |browser| {
+        browser.tab().state == crate::tab::LoadState::Ready
+    });
+    // The toolbar shows only the symbol, so this is the wide button.
+    let to = window.root.join("to");
+    window.update(|window, _| window.refresh());
+    let shown: Vec<_> = window
+        .debug_bounds("empty-new.folder")
+        .into_iter()
+        .collect();
+    window.simulate_click(shown[0].center(), Modifiers::none());
+    window.run_until_parked();
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Name);
+    assert_eq!(window.read(|browser| browser.tab().path.clone()), to);
+}
+
+#[gpui::test]
+fn the_keyboard_stays_inside_the_settings(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    window.simulate_keystrokes("ctrl-,");
+    let browser = window.browser.clone();
+    for key in ["tab", "shift-tab"] {
+        for step in 0..40 {
+            window.simulate_keystrokes(key);
+            let inside = window.update(|window, cx| {
+                let focus = browser.read(cx).page.focus.clone();
+                focus.contains_focused(window, cx)
+            });
+            assert!(inside, "{key} {step}");
+        }
+    }
+    window.simulate_keystrokes("escape");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
 }
 
 #[gpui::test]

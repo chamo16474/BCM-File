@@ -27,6 +27,14 @@ pub fn storage_settings() -> Result<()> {
         .map(drop)
 }
 
+/// Opens the page of the Windows settings with the switch for transparency.
+pub fn color_settings() -> Result<()> {
+    Command::new(windows_folder()?.join("explorer.exe"))
+        .arg("ms-settings:personalization-colors")
+        .spawn()
+        .map(drop)
+}
+
 /// Opens a page in the user's browser. Only for addresses that are written in this program.
 pub fn web_page(address: &'static str) -> Result<()> {
     Command::new(windows_folder()?.join("explorer.exe"))

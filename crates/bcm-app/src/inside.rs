@@ -251,6 +251,16 @@ impl Browser {
                 .text_color(muted)
                 .child(note.clone())
                 .into_any_element(),
+            _ if page.chosen.is_none() => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(muted)
+                .child(crate::language::tr(
+                    "Choose an item from the list to see it here.",
+                ))
+                .into_any_element(),
             _ => div().into_any_element(),
         };
         div()

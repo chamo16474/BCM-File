@@ -18,6 +18,8 @@ use gpui::{ScrollStrategy, UniformListScrollHandle};
 
 use crate::archives::Place;
 use crate::group::{Order, Rows, Shown};
+use crate::home::is_home;
+use crate::language::tr;
 use crate::remote::{is_remote, text_of};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,6 +309,9 @@ fn view_of(settings: &Settings, path: &Path) -> FolderView {
 }
 
 pub fn name_of(path: &Path) -> String {
+    if is_home(path) {
+        return tr("Home").to_string();
+    }
     if path.file_name().is_none() && is_remote(path) {
         let text = text_of(path);
         let place = text.split_once("://").map_or(&text[..], |(_, place)| place);

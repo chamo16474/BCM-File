@@ -41,6 +41,7 @@ commands! {
     SwitchPane, "pane.switch", "Switch pane", ["f6"];
     SaveWorkspace, "workspace.save", "Save the open panes and tabs as a workspace...", [];
     ShowWorkspaces, "workspace.show", "Open a workspace...", ["ctrl-shift-o"];
+    GoHome, "go.home", "Home: your folders and the drives of this PC", ["alt-home"];
     Back, "go.back", "Back", ["alt-left"];
     Forward, "go.forward", "Forward", ["alt-right"];
     Up, "go.up", "Up one folder", ["alt-up"];
@@ -116,7 +117,7 @@ commands! {
     EditDetails, "tools.details", "Details of photos and music...", [];
     ShowHiddenData, "tools.hidden", "Hidden data and permissions", [];
     ShowChanges, "git.changes", "Git: changes and commits", ["ctrl-shift-g"];
-    EditMarks, "marks.edit", "Tags, color, rating and comment...", ["ctrl-shift-m"];
+    EditMarks, "marks.edit", "Tags, color and rating...", ["ctrl-shift-m"];
     ShowMarked, "marks.show", "Show marked items", [];
     Lock, "security.lock", "Lock with a password (beta)...", [];
     Unlock, "security.unlock", "Unlock...", [];
@@ -149,6 +150,7 @@ impl Command {
     pub fn short_title(self) -> &'static str {
         match self {
             Self::NewFolder => "New",
+            Self::GoHome => "Home",
             Self::Delete => "Delete",
             Self::ViewDetails => "Details",
             Self::ViewList => "List",

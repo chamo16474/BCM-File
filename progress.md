@@ -31,6 +31,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - "Connect to a server..." with a server or NAS of yours, with its password question.
 - A phone with a cable: unlock it and allow the transfer of files. It appears in the sidebar.
 - Google Drive and Dropbox, if you use their programs.
+- The see-through window on your desktop: Windows Settings > Personalization > Colors > "Transparency effects" has to be on.
 - "Share" and a program from "Open with" in the right-click menu, and entries of apps such as WinRAR or PowerToys.
 
 **Not finished, and why**
@@ -42,6 +43,15 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
 ## 2026-12-25
+
+### 22:30 Second feedback of the owner: see-through window, settings, Home
+- **See-through window:** the whole window is Acrylic now, also behind the files. Settings > Appearance has the material (Acrylic, Mica, solid), the strength from 0 to 100 percent, and a switch for a solid file list. See decision 0014.
+- **Home:** a page with the user's folders, the drives with their free space, clouds, servers, favorites and recent folders. It opens from the sidebar, from the house in the path, and with Alt+Home. It is also the start page if no tabs are remembered.
+- **Settings:** a list of topics on the left, a search, and one row for each setting with a short explanation.
+- **From the review:** readable text on selected rows, a warning sign besides the red color for full drives, sizes aligned to the right, "New folder" and "Paste" in an empty folder, larger arrows in the sidebar, no empty "Status" column, and no repeated icons or cut-off text in menus.
+- **Wrong in the review:** it said that the buttons of the toolbar do not show their shortcuts. They did already.
+- **Found with pictures of the real window, and corrected before this version:** the buttons to minimize, maximize and close were invisible; a call to Windows put a gray layer of 80 percent over the glass; "Paste" in an empty folder would have pasted twice.
+- **Not seen:** the blur of Windows itself. On this desktop Windows shows a plain color instead, also for an empty test window. The most likely reason is that transparency effects are off for the account of the desktop. The pictures used a blurred picture behind the window.
 
 ### 13:41 Servers, phones, plugins that report, mirrored layout, locked files
 - **Fingerprint** of the owner is in the program. The check for a release accepts it.

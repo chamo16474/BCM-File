@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use bcm_core::command::Command;
 use bcm_core::marks::Marks;
 use bcm_core::settings::{
-    Column, Density, PaneSession, Session, Settings, SettingsFile, SortKey, ThemeChoice, ViewMode,
+    Backdrop, Column, Density, PaneSession, Session, Settings, SettingsFile, SortKey, ThemeChoice,
+    ViewMode,
 };
 use bcm_fs::arrange::{Arrangement, arrange};
 use bcm_fs::entry::Entry;
@@ -26,19 +27,20 @@ use bcm_ops::journal::Recovered;
 use bcm_ops::{Kind, Operation, Queue};
 use bcm_shell_host::{NetworkAction, Request};
 use gpui::{
-    AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Pixels, RenderImage,
-    ScrollHandle, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, WeakEntity,
-    Window, WindowBackgroundAppearance, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Hsla, Pixels,
+    RenderImage, ScrollHandle, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
+    WeakEntity, Window, px, rgba,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::{Theme, ThemeMode};
+use gpui_component::{ActiveTheme as _, Theme, ThemeMode};
 
-use crate::appearance::{self, Conditions};
+use crate::appearance::{self, Conditions, Palette};
 use crate::archives::{self, Archives, Place};
 use crate::context::{self, ContextMenu};
 use crate::form::Form;
 use crate::group::{Order, Shown};
 use crate::history::{self, History, Shell};
+use crate::home::{drive_label, home, is_home};
 use crate::language::tr;
 use crate::launch;
 use crate::operations::{Confirmation, Naming, Rate};
@@ -133,8 +135,10 @@ pub struct Browser {
     pub phones: Vec<String>,
     expanded: HashSet<PathBuf>,
     children: HashMap<PathBuf, Vec<String>>,
-    pub mica: bool,
-    conditions: Conditions,
+    /// The colors in use, and the backdrop. `Solid` if nothing shines through.
+    palette: Palette,
+    backdrop: Option<(Backdrop, u32)>,
+    pub conditions: Conditions,
     pub overlay: Overlay,
     pub palette_selected: usize,
     pub editing_path: bool,
@@ -301,7 +305,8 @@ impl Browser {
             phones: Vec::new(),
             expanded: HashSet::new(),
             children: HashMap::new(),
-            mica: false,
+            palette: Palette::new(false, None, true),
+            backdrop: None,
             conditions: Conditions::read(),
             overlay: Overlay::None,
             palette_selected: 0,
@@ -398,8 +403,7 @@ impl Browser {
             folders.push(path.parent().unwrap_or(path).to_owned());
         }
         if session.panes.iter().all(|pane| pane.tabs.is_empty()) && folders.is_empty() {
-            let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
-            folders.push(home.unwrap_or_else(|| r"C:\".into()));
+            folders.push(home());
         }
         self.open_session(&session, folders, cx);
         if let Some(path) = &start.select {
@@ -534,6 +538,11 @@ impl Browser {
         tab.unpacking = Arc::default();
         tab.watcher = None;
         tab.generation = generation;
+        if is_home(&tab.path) {
+            tab.state = LoadState::Ready;
+            cx.notify();
+            return;
+        }
         tab.state = LoadState::Loading;
         let how = tab.arrangement(&settings);
         let network = {
@@ -883,13 +892,7 @@ impl Browser {
             self.add_tree_row(account.folder.clone(), account.name.clone(), 0, &mut rows);
         }
         for drive in &self.drives {
-            let letter = drive.root.to_string_lossy();
-            let letter = letter.trim_end_matches('\\');
-            let label = match drive.label.as_str() {
-                "" => letter.to_owned(),
-                label => format!("{label} ({letter})"),
-            };
-            self.add_tree_row(drive.root.clone(), label, 0, &mut rows);
+            self.add_tree_row(drive.root.clone(), drive_label(drive), 0, &mut rows);
         }
         for phone in &self.phones {
             let folder = bcm_remote::Server::phone(phone).path("");
@@ -994,7 +997,9 @@ impl Browser {
         self.editing_path = false;
         self.close_filter(window, cx);
         self.message = None;
-        self.settings.visit(&path);
+        if !is_home(&path) {
+            self.settings.visit(&path);
+        }
         self.load(id, cx);
         self.save(cx);
     }
@@ -1306,8 +1311,14 @@ impl Browser {
             ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
         }
         let dark = Theme::global(cx).mode.is_dark();
+        let wanted = match self.conditions.allow_glass() && self.settings.translucency > 0 {
+            true => self.settings.backdrop,
+            false => Backdrop::Solid,
+        };
+        let clear = (wanted != Backdrop::Solid).then_some(self.settings.translucency);
+        self.palette = Palette::new(dark, clear, self.settings.clear_list);
         if !self.conditions.high_contrast {
-            appearance::use_windows_colors(dark, cx);
+            self.palette.apply(dark, cx);
         }
         if let Err(error) = appearance::set_dark_frame(window, dark) {
             tracing::warn!("title bar theme: {error}");
@@ -1323,16 +1334,40 @@ impl Browser {
                 theme.ring = accent;
                 theme.slider_bar = accent;
                 theme.slider_thumb = accent;
-                theme.list_active = accent.opacity(0.25);
+                // Over a picture, the selection needs more color to be seen.
+                theme.list_active = accent.opacity(if clear.is_some() { 0.4 } else { 0.25 });
             });
         }
-        self.mica = self.conditions.allow_mica() && self.settings.translucency > 0;
-        window.set_background_appearance(if self.mica {
-            WindowBackgroundAppearance::MicaBackdrop
-        } else {
-            WindowBackgroundAppearance::Opaque
-        });
+        let base = Palette::new(dark, None, false).window;
+        if self.backdrop != Some((wanted, base)) {
+            self.backdrop = Some((wanted, base));
+            appearance::set_backdrop(window, wanted, base);
+        }
         cx.notify();
+    }
+
+    /// The color behind everything.
+    pub fn window_color(&self, cx: &App) -> Hsla {
+        match self.conditions.high_contrast {
+            true => cx.theme().secondary,
+            false => rgba(self.palette.window).into(),
+        }
+    }
+
+    /// The color of the file list, the path and the open tab.
+    pub fn sheet(&self, cx: &App) -> Hsla {
+        match self.conditions.high_contrast {
+            true => cx.theme().background,
+            false => rgba(self.palette.sheet).into(),
+        }
+    }
+
+    /// The color of a tile, or of a row in the settings.
+    pub fn card(&self, cx: &App) -> Hsla {
+        match self.conditions.high_contrast {
+            true => cx.theme().background,
+            false => rgba(self.palette.card).into(),
+        }
     }
 
     /// Notices new drives, and changes to the accent color, transparency, contrast and battery
@@ -1442,7 +1477,7 @@ impl Browser {
             cx.notify();
             return;
         }
-        if self.refuse_remote(command) {
+        if self.refuse_remote(command) || self.refuse_at_home(command) {
             cx.notify();
             return;
         }
@@ -1458,8 +1493,8 @@ impl Browser {
             }
             Command::Search => self.open_search(None, window, cx),
             Command::SearchHere => {
-                let folder = self.tab().path.clone();
-                self.open_search(Some(folder), window, cx);
+                let folder = Some(self.tab().path.clone()).filter(|folder| !is_home(folder));
+                self.open_search(folder, window, cx);
             }
             Command::OpenSettings => self.open_settings(window, cx),
             Command::UseAsDefault => self.ask_default(window, cx),
@@ -1516,7 +1551,12 @@ impl Browser {
             Command::Back if self.tab_mut().go_back(&settings) => self.arrived(window, cx),
             Command::Forward if self.tab_mut().go_forward(&settings) => self.arrived(window, cx),
             Command::Up if self.tab_mut().go_up(&settings) => self.arrived(window, cx),
-            Command::Back | Command::Forward | Command::Up => {}
+            // Above the drives and servers is Home, as in Windows.
+            Command::GoHome | Command::Up if !is_home(&self.tab().path) => {
+                self.navigate(home(), window, cx);
+                self.focus_list(window, cx);
+            }
+            Command::GoHome | Command::Back | Command::Forward | Command::Up => {}
             Command::Refresh => {
                 let id = self.tab().id;
                 self.load(id, cx);
@@ -1525,7 +1565,10 @@ impl Browser {
             Command::GoToFolder => self.open_jump(window, cx),
             Command::EditPath => {
                 self.editing_path = true;
-                let text = remote::text_of(&self.tab().path);
+                let text = match is_home(&self.tab().path) {
+                    true => String::new(),
+                    false => remote::text_of(&self.tab().path),
+                };
                 self.path_input.update(cx, |input, cx| {
                     input.set_value(text, window, cx);
                     input.focus(window, cx);

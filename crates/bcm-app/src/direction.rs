@@ -94,6 +94,14 @@ pub trait Directed: Styled + Sized {
         }
     }
 
+    /// Text at the side where the reading ends, such as numbers in a column.
+    fn text_end(self) -> Self {
+        match is_right_to_left() {
+            true => self.text_left(),
+            false => self.text_right(),
+        }
+    }
+
     fn line_at_start(self) -> Self {
         match is_right_to_left() {
             true => self.border_r(px(1.)),

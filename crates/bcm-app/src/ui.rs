@@ -10,17 +10,17 @@ use bcm_core::command::Command;
 use bcm_core::marks::Mark;
 use bcm_core::settings::{Column, Density, Place as ToolPlace, Settings, SortKey, ViewMode};
 use bcm_fs::entry::{CloudState, Entry};
-use bcm_fs::places::{DriveKind, Known, LINUX};
+use bcm_fs::places::{DriveKind, LINUX};
 use gpui::{
     Action, AnyElement, App, Context, Div, ExternalPaths, Hsla, ImageSource, KeyBinding,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit,
     Pixels, Role, SharedString, Stateful, Window, actions, div, img, prelude::*, px, relative,
     transparent_black, uniform_list,
 };
-use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::tooltip::Tooltip;
+use gpui_component::{ActiveTheme, TitleBar};
 
 use crate::browser::{Browser, Overlay};
 use crate::context::About;
@@ -28,6 +28,7 @@ use crate::direction::{self, Directed as _, from_start, onward};
 use crate::drag::Dragged;
 use crate::format;
 use crate::group::{Row, Rows};
+use crate::home::{bar, drive_glyph, folder_look, fullness, home, is_home, known_look};
 use crate::language::tr;
 use crate::marks::{dot, signs};
 use crate::remote::is_remote;
@@ -45,19 +46,20 @@ actions!(
 );
 
 const ICON_FONT: &str = "Segoe Fluent Icons";
-const FOLDER: &str = "\u{e8b7}";
+pub const FOLDER: &str = "\u{e8b7}";
 const DOCUMENT: &str = "\u{e8a5}";
-const DRIVE: &str = "\u{eda2}";
-const NETWORK_DRIVE: &str = "\u{e8ce}";
-const LINUX_SYSTEM: &str = "\u{e756}";
-const CLOUD: &str = "\u{e753}";
-const PHONE: &str = "\u{e8ea}";
+pub const DRIVE: &str = "\u{eda2}";
+pub const NETWORK_DRIVE: &str = "\u{e8ce}";
+pub const LINUX_SYSTEM: &str = "\u{e756}";
+pub const CLOUD: &str = "\u{e753}";
+pub const PHONE: &str = "\u{e8ea}";
 const CHECK: &str = "\u{e73e}";
 const KEPT: &str = "\u{e930}";
-const STAR: &str = "\u{e734}";
-const CLOCK: &str = "\u{e81c}";
+pub const STAR: &str = "\u{e734}";
+pub const CLOCK: &str = "\u{e81c}";
 const ADD: &str = "\u{e710}";
 const CLOSE: &str = "\u{e711}";
+const HOUSE: &str = "\u{e80f}";
 const RIGHT: &str = "\u{e76c}";
 const DOWN: &str = "\u{e70d}";
 
@@ -117,6 +119,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::Back => "\u{e72b}",
         Command::Forward => "\u{e72a}",
         Command::Up => "\u{e74a}",
+        Command::GoHome => HOUSE,
         Command::Refresh => "\u{e72c}",
         Command::ToggleDualPane => "\u{e89f}",
         Command::AddPane => "\u{f246}",
@@ -165,7 +168,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::OpenInNewTab => "\u{e8a7}",
         Command::OpenWith => "\u{e7ac}",
         Command::Properties => "\u{e90f}",
-        Command::CopyPath => "\u{e71b}",
+        Command::CopyPath => "\u{f0e3}",
         Command::ExtractHere | Command::ExtractToOtherPane => "\u{e8b5}",
         Command::Compress | Command::CompressZip | Command::CompressSevenZip => "\u{f012}",
         Command::Share => "\u{e72d}",
@@ -195,11 +198,20 @@ pub fn category_of(entry: &Entry) -> Category {
     }
 }
 
+/// The yellow that everybody knows. The accent color can be red, which looks like an error.
+pub fn folder_color(cx: &App) -> Hsla {
+    gpui::rgb(match cx.theme().mode.is_dark() {
+        true => 0xff_c83d,
+        false => 0xd4_8c00,
+    })
+    .into()
+}
+
 /// The picture and color for a kind of file.
 pub fn item_icon(entry: &Entry, cx: &App) -> (&'static str, Hsla) {
     let theme = cx.theme();
     match category_of(entry) {
-        Category::Folder => ("\u{e8d5}", theme.primary),
+        Category::Folder => ("\u{e8d5}", folder_color(cx)),
         Category::Image => ("\u{e91b}", theme.green),
         Category::Video => ("\u{e714}", theme.magenta),
         Category::Audio => ("\u{e8d6}", theme.cyan),
@@ -246,13 +258,15 @@ struct Place {
     /// Position in its section, before filtering.
     index: usize,
     glyph: &'static str,
+    color: Hsla,
     label: String,
     path: PathBuf,
     depth: usize,
     /// `None` for places that are not in the tree.
     expanded: Option<bool>,
-    /// The used part of a drive, from zero to one, and the free space in words.
-    used: Option<(f32, String)>,
+    /// The used part of a drive from zero to one, whether it is almost full, and the free
+    /// space in words: short, and with the size of the drive.
+    used: Option<(f32, bool, String, String)>,
 }
 
 pub fn row_height(settings: &Settings) -> Pixels {
@@ -306,10 +320,13 @@ fn fitting_columns(columns: &[Column], width: f32) -> Vec<Column> {
     shown
 }
 
-/// Every folder from the drive or share down to `path`, with its name.
+/// Home, and every folder from the drive or share down to `path`, with its name.
 fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
     let crumb = |folder: &Path| (name_of(folder), folder.to_owned());
     let mut crumbs: Vec<_> = path.ancestors().map(crumb).collect();
+    if !is_home(path) {
+        crumbs.push(crumb(&home()));
+    }
     crumbs.reverse();
     crumbs
 }
@@ -344,6 +361,10 @@ impl Browser {
 
     fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         const PAGE: usize = 15;
+        if is_home(&self.tab().path) {
+            self.on_home_key(event, window, cx);
+            return;
+        }
         let modifiers = event.keystroke.modifiers;
         let key = direction::key(&event.keystroke.key);
         let turn = match key {
@@ -482,7 +503,13 @@ impl Browser {
                             cx.stop_propagation();
                             this.navigate(path.clone(), window, cx);
                         }))
-                        .child(name),
+                        .map(|crumb| match index == 0 {
+                            true => crumb
+                                .gap_2()
+                                .child(icon(HOUSE))
+                                .when(last == 0, |crumb| crumb.child(name)),
+                            false => crumb.child(name),
+                        }),
                 )
                 .when(index < last, |item| {
                     item.child(icon(RIGHT).text_size(px(9.)).px_1())
@@ -500,7 +527,7 @@ impl Browser {
             .items_center()
             .overflow_x_scroll()
             .rounded(px(6.))
-            .bg(cx.theme().background)
+            .bg(self.sheet(cx))
             .on_click(cx.listener(|this, _, window, cx| this.run(Command::EditPath, window, cx)))
             .children(items)
             .into_any_element()
@@ -515,7 +542,11 @@ impl Browser {
             .map(|(index, tab)| {
                 let active = index == active_tab;
                 let theme = cx.theme();
-                let (hover, background, ring) = (theme.list_hover, theme.background, theme.ring);
+                let (hover, background, ring) = (theme.list_hover, self.sheet(cx), theme.ring);
+                let (glyph, color) = match is_home(&tab.path) {
+                    true => (HOUSE, theme.primary),
+                    false => folder_look(cx),
+                };
                 let full_path: SharedString = tab.path.to_string_lossy().into_owned().into();
                 div()
                     .id(("tab", tab.id as usize))
@@ -547,7 +578,7 @@ impl Browser {
                             this.close_tab(pane, index, window, cx)
                         }),
                     )
-                    .child(icon(FOLDER).text_color(cx.theme().primary))
+                    .child(icon(glyph).text_color(color))
                     .child(div().min_w_0().truncate().text_sm().child(tab.title()))
                     .child(
                         button(("close", tab.id as usize), "Close tab", cx)
@@ -591,31 +622,39 @@ impl Browser {
             ("Favorites", STAR, &self.settings.favorites[..]),
             ("Recent", CLOCK, recent),
         ];
-        let known = self.known.iter().enumerate();
-        let mut places: Vec<Place> = known
-            .map(|(index, (kind, path))| Place {
-                section: "Home",
+        let accent = cx.theme().primary;
+        // Without a heading, above everything else.
+        let mut places = vec![Place {
+            section: "",
+            index: 0,
+            glyph: HOUSE,
+            color: accent,
+            label: name_of(&home()),
+            path: home(),
+            depth: 0,
+            expanded: None,
+            used: None,
+        }];
+        places.extend(self.known.iter().enumerate().map(|(index, (kind, path))| {
+            let (glyph, color) = known_look(*kind, cx);
+            Place {
+                section: "Your folders",
                 index,
-                glyph: match kind {
-                    Known::Desktop => "\u{e7f4}",
-                    Known::Documents => DOCUMENT,
-                    Known::Downloads => "\u{e896}",
-                    Known::Pictures => "\u{e91b}",
-                    Known::Music => "\u{e8d6}",
-                    Known::Videos => "\u{e714}",
-                },
+                glyph,
+                color,
                 label: name_of(path),
                 path: path.clone(),
                 depth: 0,
                 expanded: None,
                 used: None,
-            })
-            .collect();
+            }
+        }));
         for (section, glyph, paths) in groups {
             places.extend(paths.iter().enumerate().map(|(index, path)| Place {
                 section,
                 index,
                 glyph,
+                color: accent,
                 label: name_of(path),
                 path: path.clone(),
                 depth: 0,
@@ -625,31 +664,32 @@ impl Browser {
         }
         for (index, row) in self.tree_rows().into_iter().enumerate() {
             let drive = self.drives.iter().find(|drive| drive.root == row.path);
-            let glyph = match drive.map(|drive| drive.kind) {
-                Some(DriveKind::Network) => NETWORK_DRIVE,
-                Some(_) if drive.is_some_and(|drive| drive.is_online()) => CLOUD,
-                Some(_) => DRIVE,
-                None if row.depth == 0 && row.path.starts_with(LINUX) => LINUX_SYSTEM,
-                None if row.depth == 0 && is_remote(&row.path) => PHONE,
-                None if row.depth == 0 => CLOUD,
-                None => FOLDER,
+            let (glyph, color) = match drive {
+                Some(drive) => (drive_glyph(drive), accent),
+                None if row.depth == 0 && row.path.starts_with(LINUX) => (LINUX_SYSTEM, accent),
+                None if row.depth == 0 && is_remote(&row.path) => (PHONE, accent),
+                None if row.depth == 0 => (CLOUD, accent),
+                None => folder_look(cx),
             };
             places.push(Place {
-                section: "Folders",
+                section: "This PC",
                 index,
                 glyph,
+                color,
                 label: row.label,
                 path: row.path,
                 depth: row.depth,
                 expanded: Some(row.expanded),
-                used: drive.and_then(|drive| drive.space).map(|space| {
-                    let free = format!(
-                        "{} free of {}",
-                        format::bytes(space.free),
-                        format::bytes(space.total)
-                    );
-                    let free = tr(free).to_string();
-                    (1. - space.free as f32 / space.total.max(1) as f32, free)
+                used: drive.and_then(|drive| {
+                    let (space, (used, full)) = (drive.space?, fullness(drive)?);
+                    let (free, total) = (format::bytes(space.free), format::bytes(space.total));
+                    let short = tr(format!("{free} free")).to_string();
+                    Some((
+                        used,
+                        full,
+                        short,
+                        tr(format!("{free} free of {total}")).to_string(),
+                    ))
                 }),
             });
         }
@@ -701,6 +741,7 @@ impl Browser {
         // Headings take a place in the scrolled column too.
         let headings = places[..=self.place]
             .chunk_by(|a, b| a.section == b.section)
+            .filter(|group| !group[0].section.is_empty())
             .count();
         self.tree_scroll.scroll_to_item(self.place + headings);
         cx.stop_propagation();
@@ -761,23 +802,33 @@ impl Browser {
         let theme = cx.theme();
         let (hover, active, ring) = (theme.list_hover, theme.list_active, theme.ring);
         let mut full_path = place.path.to_string_lossy().into_owned();
-        if let Some((_, free)) = &place.used {
+        if is_home(&place.path) {
+            full_path = tr(Command::GoHome.title()).to_string();
+        }
+        if let Some((_, _, _, free)) = &place.used {
             full_path += &format!("  ({free})");
         }
         let full_path = SharedString::from(full_path);
-        let bar = place.used.map(|(used, _)| {
-            let full = used > 0.9;
-            let color = if full { theme.danger } else { theme.primary };
-            div()
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let line = place.used.as_ref().map(|(used, full, ..)| {
+            bar(*used, *full, cx)
                 .absolute()
-                .bottom(px(2.))
-                .at_start(px(24.))
+                .bottom(px(1.))
+                .at_start(px(28.))
                 .at_end(px(8.))
                 .h(px(3.))
-                .rounded(px(2.))
-                .bg(theme.border)
+        });
+        // In words too, because not everybody sees the color.
+        let free = place.used.map(|(_, full, free, _)| {
+            div()
                 .row()
-                .child(div().h_full().w(relative(used)).rounded(px(2.)).bg(color))
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .text_color(muted)
+                .when(full, |line| line.child(icon("\u{e7ba}").text_color(danger)))
+                .child(free)
         });
         let here = self.tab().path == place.path;
         let (open, toggle, menu) = (place.path.clone(), place.path.clone(), place.path.clone());
@@ -786,7 +837,9 @@ impl Browser {
             div()
                 .id("arrow")
                 .flex_none()
-                .size(px(16.))
+                .size(px(24.))
+                .rounded(px(4.))
+                .hover(move |style| style.bg(hover))
                 .row()
                 .items_center()
                 .justify_center()
@@ -809,8 +862,11 @@ impl Browser {
             .items_center()
             .gap_1()
             .h(row_height(&self.settings))
-            .pad_start(px(4. + 14. * place.depth as f32))
-            .pad_end(px(4.))
+            .pad_start(px(match place.expanded {
+                Some(_) => 14. * place.depth as f32,
+                None => 6.,
+            }))
+            .pad_end(px(8.))
             .rounded(px(6.))
             .border_1()
             .border_color(if focused { ring } else { transparent_black() })
@@ -838,10 +894,19 @@ impl Browser {
                 this.focus_list(window, cx);
             }))
             .relative()
-            .children(bar)
+            .children(line)
             .children(arrow)
-            .child(icon(place.glyph).text_color(cx.theme().primary))
-            .child(div().min_w_0().truncate().text_sm().child(place.label))
+            .child(icon(place.glyph).text_color(place.color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pad_start(px(4.))
+                    .truncate()
+                    .text_sm()
+                    .child(place.label),
+            )
+            .children(free)
             .into_any_element()
     }
 
@@ -861,7 +926,13 @@ impl Browser {
         } else {
             cx.theme().border
         };
+        let at_home = is_home(&tab.path);
+        let empty = tab.state == LoadState::Ready
+            && tab.shown.order.is_empty()
+            && tab.filter.is_empty()
+            && tab.archive.is_none();
         let message = match &tab.state {
+            _ if at_home => None,
             LoadState::Failed(error) => Some(error.clone()),
             LoadState::Slow => Some("This location is not responding yet.".to_owned()),
             LoadState::Loading if tab.entries.is_empty() => None,
@@ -887,7 +958,33 @@ impl Browser {
                 .justify_center()
                 .gap_2()
                 .text_color(cx.theme().muted_foreground)
+                .when(empty, |content| {
+                    content.child(icon(FOLDER).text_size(px(48.)).text_color(folder_color(cx)))
+                })
                 .child(tr(message))
+                .when(empty, |content| {
+                    let action = |(command, text): (Command, &'static str),
+                                  cx: &mut Context<Self>| {
+                        self.tool_button(("empty", command as usize), tr(text).to_string(), cx)
+                            .when(!self.is_enabled(command), |button| button.opacity(0.4))
+                            .children(command_icon(command).map(icon))
+                            .child(div().text_sm().child(tr(text)))
+                            .debug_selector(move || format!("empty-{}", command.id()))
+                            .px_3()
+                            .border_color(cx.theme().border)
+                            .text_color(cx.theme().foreground)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate_pane(pane, window, cx);
+                                this.run(command, window, cx);
+                            }))
+                    };
+                    let actions = [
+                        (Command::NewFolder, "New folder"),
+                        (Command::Paste, "Paste"),
+                    ];
+                    let actions = actions.map(|command| action(command, cx));
+                    content.child(div().row().gap_2().children(actions))
+                })
                 .when(failed, |content| {
                     content.child(
                         button(("retry", pane), "Try again", cx)
@@ -917,6 +1014,7 @@ impl Browser {
                     )
                 })
                 .into_any_element(),
+            None if at_home => self.render_home(pane, window, cx),
             None => match tab.view.mode {
                 ViewMode::Gallery => self.render_gallery(pane, window, cx),
                 ViewMode::Columns if tab.archive.is_none() && !is_remote(&tab.path) => {
@@ -949,7 +1047,7 @@ impl Browser {
                     .flex_1()
                     .flex_col()
                     .min_h_0()
-                    .bg(cx.theme().background)
+                    .bg(self.sheet(cx))
                     .border_1()
                     .border_color(border)
                     .focus_visible(move |style| style.border_color(ring))
@@ -969,7 +1067,7 @@ impl Browser {
                             this.open_menu(About::Folder, None, event.position, window, cx);
                         }),
                     )
-                    .when(tab.view.mode == ViewMode::Details, |list| {
+                    .when(tab.view.mode == ViewMode::Details && !at_home, |list| {
                         list.child(self.render_header(pane, window, cx))
                     })
                     .child(content),
@@ -1013,7 +1111,7 @@ impl Browser {
                         }))
                 })
         };
-        let shown = fitting_columns(&tab.view.columns, self.pane_width(pane, window));
+        let shown = self.shown_columns(pane, window);
         let columns = shown.into_iter().enumerate().map(|(index, column)| {
             let key = match column {
                 Column::Modified => Some(SortKey::Modified),
@@ -1024,6 +1122,9 @@ impl Browser {
             title(index + 1, column_title(column), key)
                 .flex_none()
                 .w(column_width(column))
+                .when(column == Column::Size, |title| {
+                    title.justify_end().pad_end(px(12.))
+                })
         });
         div()
             .row()
@@ -1056,8 +1157,7 @@ impl Browser {
                     cx.processor(move |this, range: Range<usize>, window, cx| {
                         let tab = &this.panes[pane].tabs[this.panes[pane].active];
                         let rows = Rows::new(&tab.shown, length);
-                        let columns =
-                            fitting_columns(&tab.view.columns, this.pane_width(pane, window));
+                        let columns = this.shown_columns(pane, window);
                         let drawn = range
                             .filter(|&row| row < rows.count)
                             .map(|row| match rows.row(row) {
@@ -1074,6 +1174,16 @@ impl Browser {
             )
             .vertical_scrollbar(&scroll)
             .into_any_element()
+    }
+
+    /// The status is only known in folders that OneDrive or Dropbox keeps in sync.
+    fn shown_columns(&self, pane: usize, window: &Window) -> Vec<Column> {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        let mut columns = tab.view.columns.clone();
+        if !self.in_onedrive(&tab.path) {
+            columns.retain(|column| *column != Column::Status);
+        }
+        fitting_columns(&columns, self.pane_width(pane, window))
     }
 
     /// As high as the other rows, which the virtual list requires.
@@ -1138,6 +1248,12 @@ impl Browser {
         let name = format::name(entry, self.settings.show_extensions);
         let (glyph, color) = item_icon(entry, cx);
         let selected = tab.marked.contains(&position);
+        // The accent color can be anything, so gray text on it could be hard to read.
+        let quiet = if selected {
+            theme.foreground.opacity(0.85)
+        } else {
+            muted
+        };
         // Shows where the keyboard is, if that is not obvious.
         let current = tab.selected == Some(position);
         let outlined = current && (!selected || tab.marked.len() > 1);
@@ -1315,7 +1431,10 @@ impl Browser {
                         .w(column_width(column))
                         .truncate()
                         .text_sm()
-                        .text_color(muted);
+                        .text_color(quiet)
+                        .when(column == Column::Size, |cell| {
+                            cell.text_end().pad_end(px(12.))
+                        });
                     match column {
                         Column::Modified => cell.child(format::date(entry.modified)),
                         Column::Created => cell.child(format::date(entry.created)),
@@ -1345,6 +1464,7 @@ impl Browser {
         let mut text = match tab.state {
             LoadState::Loading => tr("Loading...").to_string(),
             LoadState::Slow | LoadState::Failed(_) => String::new(),
+            LoadState::Ready if is_home(&tab.path) => String::new(),
             LoadState::Ready if count == 1 => tr("1 item").to_string(),
             LoadState::Ready => tr(format!("{count} items")).to_string(),
         };
@@ -1398,7 +1518,7 @@ impl Browser {
             Overlay::Preview => return Some(self.render_quick_preview(cx)),
             Overlay::Palette => self.render_palette(cx),
             Overlay::Search => self.render_search(cx),
-            Overlay::Settings => self.render_settings(cx),
+            Overlay::Settings => self.render_settings(window, cx),
             Overlay::Name => self.render_name(cx),
             Overlay::Form => self.render_form(cx)?,
             Overlay::Page => self.render_page(cx)?,
@@ -1432,7 +1552,8 @@ impl Browser {
         };
         let wide_form =
             self.overlay == Overlay::Form && self.form.as_ref().is_some_and(|form| form.is_wide());
-        let large = wide_form || matches!(self.overlay, Overlay::Search | Overlay::Settings);
+        let large = wide_form || self.overlay == Overlay::Search;
+        let settings = self.overlay == Overlay::Settings;
         let page = self.overlay == Overlay::Page;
         let top = if page || self.overlay == Overlay::Settings {
             40.
@@ -1449,7 +1570,8 @@ impl Browser {
                 .pt(px(top))
                 .occlude()
                 .bg(Hsla {
-                    a: 0.25,
+                    // The settings show their effect on the window at once.
+                    a: if settings { 0.1 } else { 0.25 },
                     ..gpui::black()
                 })
                 .child(
@@ -1475,6 +1597,7 @@ impl Browser {
                         .max_w(relative(0.94))
                         // A page uses the whole window, because it shows much.
                         .when(page, |dialog| dialog.w(relative(0.94)).h(relative(0.92)))
+                        .when(settings, |dialog| dialog.w(px(900.)).h(px(660.)))
                         .max_h(match self.overlay {
                             Overlay::Page => relative(0.92),
                             Overlay::Settings => relative(0.92),
@@ -1571,11 +1694,20 @@ impl Browser {
                         .truncate()
                         .child(tr(command.title())),
                 )
-                .child(div().flex_none().text_sm().text_color(muted).child({
-                    let keys = self.settings.keys(command);
-                    let keys = keys.iter().map(|keys| format::keys(keys));
-                    keys.collect::<Vec<_>>().join(", ")
-                }))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_sm()
+                        .text_color(match index == self.palette_selected {
+                            true => cx.theme().foreground,
+                            false => muted,
+                        })
+                        .child({
+                            let keys = self.settings.keys(command);
+                            let keys = keys.iter().map(|keys| format::keys(keys));
+                            keys.collect::<Vec<_>>().join(", ")
+                        }),
+                )
         });
         div()
             .flex()
@@ -1709,7 +1841,7 @@ impl Render for Browser {
                         .rounded(px(6.))
                         .border_1()
                         .border_color(cx.theme().border)
-                        .bg(cx.theme().background)
+                        .bg(self.sheet(cx))
                         .overflow_hidden()
                         .child(self.render_preview(false, cx)),
                 )
@@ -1722,13 +1854,7 @@ impl Render for Browser {
             .flex_col()
             .when(crate::direction::is_right_to_left(), |div| div.text_right())
             .text_color(cx.theme().foreground)
-            .bg(match self.mica {
-                true => {
-                    let solid = 1. - self.settings.translucency.min(100) as f32 / 100.;
-                    cx.theme().secondary.opacity(solid)
-                }
-                false => cx.theme().secondary,
-            })
+            .bg(self.window_color(cx))
             .on_action(cx.listener(|this, run: &Run, window, cx| {
                 // A dialog has to be closed first.
                 if this.overlay == Overlay::None
@@ -1785,6 +1911,21 @@ impl Render for Browser {
                         this.save(cx);
                     }
                 }),
+            )
+            .child(
+                TitleBar::new().bg(transparent_black()).border_b_0().child(
+                    div()
+                        .row()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .child(
+                            icon("\u{e8d5}")
+                                .text_size(px(14.))
+                                .text_color(folder_color(cx)),
+                        )
+                        .child("BCM Files"),
+                ),
             )
             .child(self.render_navigation(cx))
             .children(
@@ -1853,11 +1994,12 @@ mod tests {
             assert_eq!(crumbs.last().unwrap().1, Path::new(path));
             crumbs.into_iter().map(|(name, _)| name).collect()
         };
-        assert_eq!(names(r"C:\"), ["C:"]);
-        assert_eq!(names(r"C:\a\b c"), ["C:", "a", "b c"]);
-        assert_eq!(names(r"\\server\share\x"), [r"\\server\share", "x"]);
+        assert_eq!(names(r"C:\"), ["Home", "C:"]);
+        assert_eq!(names(r"C:\a\b c"), ["Home", "C:", "a", "b c"]);
+        assert_eq!(names(r"\\server\share\x"), ["Home", r"\\server\share", "x"]);
+        assert_eq!(names(&home().to_string_lossy()), ["Home"]);
         // A server that runs Windows.
         let windows = names(r"\\sftp:\me@host,23\C:\Users");
-        assert_eq!(windows, ["me@host:23", "C:", "Users"]);
+        assert_eq!(windows, ["Home", "me@host:23", "C:", "Users"]);
     }
 }

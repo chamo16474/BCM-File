@@ -6,6 +6,7 @@
 mod admin;
 mod appearance;
 mod archives;
+mod assets;
 mod browser;
 mod clipboard;
 mod context;
@@ -19,6 +20,7 @@ mod form;
 mod format;
 mod group;
 mod history;
+mod home;
 mod images;
 mod inside;
 mod language;
@@ -185,6 +187,7 @@ fn main() -> ExitCode {
     let start = arguments.start;
 
     gpui_platform::application()
+        .with_assets(assets::Assets)
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             init_components(cx);
@@ -198,6 +201,8 @@ fn main() -> ExitCode {
                 window_min_size: Some(size(px(480.), px(320.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("BCM Files".into()),
+                    // The window draws its own title bar, so that it is one piece of glass.
+                    appears_transparent: true,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -205,7 +210,7 @@ fn main() -> ExitCode {
             cx.open_window(options, move |window, cx| {
                 let view =
                     cx.new(|cx| Browser::new(settings, file, start, problem, journals, window, cx));
-                // Root paints an opaque background, which would hide Mica.
+                // Root paints an opaque background, which would hide what shines through.
                 cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
             })
             .detach_and_log_err(cx);

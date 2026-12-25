@@ -13,6 +13,7 @@ use gpui_component::ActiveTheme;
 use crate::browser::Browser;
 use crate::direction::Directed as _;
 use crate::format;
+use crate::home::{is_home, works_at_home};
 use crate::language::tr;
 use crate::launch;
 use crate::ui::{button, command_icon, icon};
@@ -66,12 +67,15 @@ fn fitting(categories: &[Category]) -> Vec<Command> {
 
 impl Browser {
     /// Whether the command can do something now. Others are drawn faintly.
-    fn is_enabled(&self, command: Command) -> bool {
+    pub fn is_enabled(&self, command: Command) -> bool {
         let tab = self.tab();
+        if is_home(&tab.path) && !works_at_home(command) {
+            return false;
+        }
         match command {
             Command::Back => tab.can_go_back(),
             Command::Forward => tab.can_go_forward(),
-            Command::Up => tab.path.parent().is_some(),
+            Command::Up => !is_home(&tab.path),
             Command::Cut
             | Command::Copy
             | Command::Rename
@@ -91,6 +95,9 @@ impl Browser {
     /// Whether the command is a switch that is on.
     fn is_on(&self, command: Command) -> bool {
         let view = &self.tab().view;
+        if command == Command::GoHome || is_home(&self.tab().path) && !works_at_home(command) {
+            return command == Command::GoHome && is_home(&self.tab().path);
+        }
         match command {
             Command::ViewDetails => view.mode == ViewMode::Details,
             Command::ViewList => view.mode == ViewMode::List,
@@ -130,7 +137,8 @@ impl Browser {
             })
     }
 
-    fn tool_button(
+    /// A button without an action. The caller adds it.
+    pub fn tool_button(
         &self,
         id: impl Into<gpui::ElementId>,
         label: String,
@@ -253,6 +261,10 @@ impl Browser {
             return;
         };
         let (folder, paths) = (self.tab().path.clone(), self.tab().marked_paths());
+        if is_home(&folder) {
+            self.message = Some("Open a folder first.".into());
+            return;
+        }
         if crate::remote::is_remote(&folder) {
             self.message = Some("Other programs cannot work on this server.".into());
             return;

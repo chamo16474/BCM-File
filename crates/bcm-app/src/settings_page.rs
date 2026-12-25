@@ -7,34 +7,41 @@ use std::sync::Arc;
 
 use bcm_core::command::Command;
 use bcm_core::settings::{
-    CustomButton, Density, Language, Place, SEPARATOR, Settings, SettingsFile, ThemeChoice,
-    ToolSize,
+    Backdrop, CustomButton, Density, Language, Place, SEPARATOR, Settings, SettingsFile,
+    ThemeChoice, ToolSize,
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Render, Role, SharedString, Stateful,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Render, Role, ScrollHandle,
+    SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::input::{Input, InputState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState, SliderValue};
+use gpui_component::switch::Switch;
 
 use crate::browser::{Browser, Overlay};
 use crate::direction::Directed as _;
 use crate::language::{self, tr};
+use crate::launch;
 use crate::toolbar::{Tool, tool};
 use crate::ui::{button, command_icon, icon};
 
 const PROFILE_HINT: &str = "Name of the profile";
+const SEARCH_HINT: &str = "Search the settings";
 const NAME_HINT: &str = "Name";
 const PROGRAM_HINT: &str = "Program and arguments. {files} and {folder} are filled in";
 
 pub struct SettingsPage {
     translucency: Entity<SliderState>,
+    pub search: Entity<InputState>,
+    pub topic: Topic,
+    pub focus: FocusHandle,
+    scroll: ScrollHandle,
     pub profile_name: Entity<InputState>,
     pub button_name: Entity<InputState>,
     pub button_program: Entity<InputState>,
     pub profiles: Vec<String>,
-    _changes: Subscription,
+    _changes: [Subscription; 2],
 }
 
 /// A toolbar entry that is being dragged: its ID, and its place if it is in the toolbar.
@@ -106,6 +113,7 @@ impl SettingsPage {
     pub fn new(settings: &Settings, window: &mut Window, cx: &mut Context<Browser>) -> Self {
         let mut input =
             |text: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(tr(text)));
+        let search = input(SEARCH_HINT);
         let profile_name = input(PROFILE_HINT);
         let button_name = input(NAME_HINT);
         let button_program = input(PROGRAM_HINT);
@@ -114,10 +122,12 @@ impl SettingsPage {
             let state = SliderState::new().min(0.).max(100.).step(5.);
             state.default_value(value)
         });
-        let changes = cx.subscribe(&translucency, |this: &mut Browser, _, event, cx| {
+        let typed = cx.observe(&search, |_, _, cx| cx.notify());
+        let changes = cx.subscribe_in(&translucency, window, |this, _, event, window, cx| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
             if let SliderValue::Single(value) = value {
                 this.settings.translucency = value.clamp(0., 100.) as u32;
+                this.apply_theme(window, cx);
             }
             if matches!(event, SliderEvent::Release(_)) {
                 this.save(cx);
@@ -126,36 +136,70 @@ impl SettingsPage {
         });
         Self {
             translucency,
+            search,
+            topic: Topic::Look,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             profile_name,
             button_name,
             button_program,
             profiles: Vec::new(),
-            _changes: changes,
+            _changes: [changes, typed],
         }
     }
 
-    pub fn inputs(&self) -> [&Entity<InputState>; 3] {
-        [&self.profile_name, &self.button_name, &self.button_program]
+    pub fn inputs(&self) -> [&Entity<InputState>; 4] {
+        [
+            &self.search,
+            &self.profile_name,
+            &self.button_name,
+            &self.button_program,
+        ]
     }
 }
 
-fn section(title: &'static str) -> Div {
-    div()
-        .pt_4()
-        .pb_1()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(tr(title))
+/// The settings are sorted into these, like chapters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Topic {
+    Look,
+    Files,
+    Toolbar,
+    Work,
+    Profiles,
+    About,
 }
 
-fn row(label: &'static str, control: impl IntoElement) -> Div {
-    div()
-        .row()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .min_h(px(36.))
-        .child(div().text_sm().child(tr(label)))
-        .child(control)
+impl Topic {
+    const ALL: [Self; 6] = [
+        Self::Look,
+        Self::Files,
+        Self::Toolbar,
+        Self::Work,
+        Self::Profiles,
+        Self::About,
+    ];
+
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Look => "Appearance",
+            Self::Files => "Files and folders",
+            Self::Toolbar => "Toolbar",
+            Self::Work => "Copy and search",
+            Self::Profiles => "Profiles",
+            Self::About => "About and updates",
+        }
+    }
+
+    const fn glyph(self) -> &'static str {
+        match self {
+            Self::Look => "\u{e790}",
+            Self::Files => "\u{e8b7}",
+            Self::Toolbar => "\u{e90f}",
+            Self::Work => "\u{e8c8}",
+            Self::Profiles => "\u{e77b}",
+            Self::About => "\u{e946}",
+        }
+    }
 }
 
 impl Browser {
@@ -165,7 +209,10 @@ impl Browser {
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = Overlay::Settings;
-        self.focus_list(window, cx);
+        self.page.search.update(cx, |search, cx| {
+            search.set_value("", window, cx);
+            search.focus(window, cx);
+        });
         self.find_profiles(cx);
         cx.notify();
     }
@@ -325,6 +372,7 @@ impl Browser {
         language::set(language);
         crate::direction::set(self.settings.right_to_left, cx);
         let page = [
+            (&self.page.search, SEARCH_HINT),
             (&self.page.profile_name, PROFILE_HINT),
             (&self.page.button_name, NAME_HINT),
             (&self.page.button_program, PROGRAM_HINT),
@@ -337,6 +385,10 @@ impl Browser {
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::ui::bind_keys(&self.settings, cx);
         self.set_language(self.settings.language, window, cx);
+        let strength = self.settings.translucency as f32;
+        self.page
+            .translucency
+            .update(cx, |slider, cx| slider.set_value(strength, window, cx));
         self.apply_theme(window, cx);
         self.rearrange_all(cx);
         self.save(cx);
@@ -402,15 +454,18 @@ impl Browser {
         name: &'static str,
         on: bool,
         cx: &mut Context<Self>,
-        apply: impl Fn(&mut Settings, bool) + 'static,
-    ) -> Div {
-        self.choice(
-            name,
-            &[("Off", false), ("On", true)],
-            on,
-            cx,
-            move |this, on, _, _| apply(&mut this.settings, on),
-        )
+        apply: impl Fn(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Switch {
+        let browser = cx.entity();
+        Switch::new(name)
+            .checked(on)
+            .on_change(move |on, window, cx| {
+                browser.update(cx, |this, cx| {
+                    apply(this, *on, window, cx);
+                    this.save(cx);
+                    cx.notify();
+                });
+            })
     }
 
     fn text_button(id: &'static str, label: &'static str, cx: &App) -> Stateful<Div> {
@@ -519,278 +574,682 @@ impl Browser {
                 .border_1()
                 .border_color(cx.theme().border)
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                area("shown-tools")
-                    .min_h(px(48.))
-                    .drag_over::<DraggedTool>(move |style, _, _, _| style.border_color(ring))
-                    .on_drop(cx.listener(|this, dropped: &DraggedTool, _, cx| {
-                        let dropped = dropped.clone();
-                        this.set(cx, |settings| {
-                            let end = settings.toolbar.len();
-                            place_tool(&mut settings.toolbar, dropped.id, dropped.from, end);
-                        });
-                    }))
-                    .children(chips),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr(
-                        "Drag to arrange. Click or drag one from below to add it.",
-                    )),
-            )
-            .child(
-                area("other-tools")
-                    .max_h(px(170.))
-                    .overflow_y_scroll()
-                    .drag_over::<DraggedTool>(move |style, _, _, _| style.border_color(ring))
-                    // Dragging an entry out of the toolbar removes it.
-                    .on_drop(cx.listener(|this, dropped: &DraggedTool, _, cx| {
-                        if let Some(from) = dropped.from {
-                            this.set(cx, |settings| drop(settings.toolbar.remove(from)));
-                        }
-                    }))
-                    .children(available),
-            )
+        self.block(
+            "Buttons",
+            "Drag to arrange. Click or drag one from below to add it.",
+            cx,
+        )
+        .child(
+            area("shown-tools")
+                .min_h(px(48.))
+                .drag_over::<DraggedTool>(move |style, _, _, _| style.border_color(ring))
+                .on_drop(cx.listener(|this, dropped: &DraggedTool, _, cx| {
+                    let dropped = dropped.clone();
+                    this.set(cx, |settings| {
+                        let end = settings.toolbar.len();
+                        place_tool(&mut settings.toolbar, dropped.id, dropped.from, end);
+                    });
+                }))
+                .children(chips),
+        )
+        .child(
+            area("other-tools")
+                .max_h(px(170.))
+                .overflow_y_scroll()
+                .drag_over::<DraggedTool>(move |style, _, _, _| style.border_color(ring))
+                // Dragging an entry out of the toolbar removes it.
+                .on_drop(cx.listener(|this, dropped: &DraggedTool, _, cx| {
+                    if let Some(from) = dropped.from {
+                        this.set(cx, |settings| drop(settings.toolbar.remove(from)));
+                    }
+                }))
+                .children(available),
+        )
     }
 
-    pub fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The rows of one topic, or of every topic while something is searched.
+    fn settings_rows(&self, cx: &mut Context<Self>) -> Vec<(Topic, AnyElement)> {
         let settings = &self.settings;
         let muted = cx.theme().muted_foreground;
-        let themes = [
-            ("Windows", ThemeChoice::System),
-            ("Light", ThemeChoice::Light),
-            ("Dark", ThemeChoice::Dark),
-        ];
+        let query = self.page.search.read(cx).value().to_lowercase();
+        let topic = self.page.topic;
+        let wanted = |of: Topic, title: &'static str, about: &'static str| {
+            if query.trim().is_empty() {
+                return of == topic;
+            }
+            // The English words still work, as in the command palette.
+            let text = [title, about, of.title()].map(|text| format!("{text} {}", tr(text)));
+            let text = text.join(" ").to_lowercase();
+            query.split_whitespace().all(|word| text.contains(word))
+        };
+        let mut rows: Vec<(Topic, AnyElement)> = Vec::new();
+        // The control is only made for rows that are shown.
+        macro_rules! row {
+            ($topic:expr, $glyph:literal, $title:literal, $about:literal, $control:expr) => {
+                if wanted($topic, $title, $about) {
+                    let control = $control;
+                    let row = self.setting($glyph, $title, $about, control, cx);
+                    rows.push(($topic, row.into_any_element()));
+                }
+            };
+        }
         // In their own letters, so that everybody finds the way back.
         let languages = [
             ("English", Language::English),
             ("සිංහල", Language::Sinhala),
             ("தமிழ்", Language::Tamil),
         ];
-        let sizes = [
-            ("Small", ToolSize::Small),
-            ("Medium", ToolSize::Medium),
-            ("Large", ToolSize::Large),
-        ];
-        let rows = [
-            ("Compact", Density::Compact),
-            ("Comfortable", Density::Comfortable),
-        ];
-        let profiles = self.page.profiles.iter().enumerate().map(|(at, name)| {
-            let file = self.profiles_folder().join(format!("{name}.toml"));
-            button(("profile", at), name.clone(), cx)
-                .px_3()
-                .h(px(30.))
-                .text_sm()
-                .border_color(cx.theme().border)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.import_profile(file.clone(), window, cx);
-                }))
-                .child(name.clone())
-        });
-        let profiles: Vec<_> = profiles.collect();
-        let folders = match settings.search_folders.len() {
-            0 => tr("All local drives").to_string(),
-            _ => settings
-                .search_folders
-                .iter()
-                .map(|folder| folder.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", "),
-        };
-        let opacity = format!("{} %", settings.translucency);
-        div()
-            .id("settings")
-            .debug_selector(|| "settings".to_owned())
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .px_5()
-            .pb_5()
-            .overflow_y_scroll()
-            .child(section("Appearance"))
-            .child(row(
-                "Language",
-                self.choice(
-                    "language",
-                    &languages,
-                    settings.language,
-                    cx,
-                    |this, language, window, cx| this.set_language(language, window, cx),
-                ),
-            ))
-            .child(row(
-                "Read from right to left",
-                self.choice(
-                    "direction",
-                    &[("Off", false), ("On", true)],
-                    settings.right_to_left,
-                    cx,
-                    |this, on, _, cx| {
-                        this.settings.right_to_left = on;
-                        crate::direction::set(on, cx);
-                    },
-                ),
-            ))
-            .child(row(
-                "Theme",
-                self.choice(
-                    "theme",
-                    &themes,
-                    settings.theme,
-                    cx,
-                    |this, theme, window, cx| {
-                        this.set_theme(theme, window, cx);
-                    },
-                ),
-            ))
-            .child(row(
-                "Rows",
-                self.choice(
-                    "rows",
-                    &rows,
-                    settings.density,
-                    cx,
-                    |this, density, _, _| {
-                        this.settings.density = density;
-                    },
-                ),
-            ))
-            .child(row(
-                "Translucency (0 switches it off)",
+
+        // ---- Look ----
+        row!(
+            Topic::Look,
+            "\u{e790}",
+            "Theme",
+            "Light, dark, or the same as Windows.",
+            self.choice(
+                "theme",
+                &[
+                    ("Windows", ThemeChoice::System),
+                    ("Light", ThemeChoice::Light),
+                    ("Dark", ThemeChoice::Dark),
+                ],
+                settings.theme,
+                cx,
+                |this, theme, window, cx| this.set_theme(theme, window, cx),
+            )
+        );
+        row!(
+            Topic::Look,
+            "\u{e81e}",
+            "Window material",
+            "Acrylic blurs what is behind the window. Mica shows a hint of the wallpaper.",
+            self.choice(
+                "backdrop",
+                &[
+                    ("Acrylic", Backdrop::Acrylic),
+                    ("Mica", Backdrop::Mica),
+                    ("Solid", Backdrop::Solid),
+                ],
+                settings.backdrop,
+                cx,
+                |this, backdrop, window, cx| {
+                    this.settings.backdrop = backdrop;
+                    this.apply_theme(window, cx);
+                },
+            )
+        );
+        if settings.backdrop != Backdrop::Solid
+            && topic == Topic::Look
+            && query.trim().is_empty()
+            && let Some(why) = self.conditions.why_solid()
+        {
+            let open = Self::text_button("windows-colors", "Open Windows settings", cx).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.start("Cannot open the settings", cx, launch::color_settings);
+                }),
+            );
+            let note = div()
+                .row()
+                .flex_none()
+                .items_center()
+                .gap_4()
+                .px_4()
+                .py_2()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(cx.theme().warning)
+                .child(icon("\u{e7ba}").text_size(px(18.)))
+                .child(div().flex_1().min_w_0().text_sm().child(tr(why)))
+                .child(open);
+            rows.push((Topic::Look, note.into_any_element()));
+        }
+        if settings.backdrop != Backdrop::Solid {
+            row!(
+                Topic::Look,
+                "\u{e7b3}",
+                "See-through strength",
+                "Left is solid, right is clearest. Above 60 %, text can be hard to read over bright pictures.",
                 div()
                     .row()
                     .items_center()
                     .gap_3()
-                    .child(div().text_sm().text_color(muted).child(opacity))
                     .child(
                         div()
-                            .w(px(200.))
+                            .w(px(180.))
                             .child(Slider::new(&self.page.translucency)),
+                    )
+                    .child(
+                        div()
+                            .w(px(44.))
+                            .text_end()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(format!("{} %", settings.translucency)),
+                    )
+            );
+            row!(
+                Topic::Look,
+                "\u{e8a4}",
+                "See-through file list",
+                "Off keeps the list solid, and only the frame around it see-through.",
+                self.switch(
+                    "clear-list",
+                    settings.clear_list,
+                    cx,
+                    |this, on, window, cx| {
+                        this.settings.clear_list = on;
+                        this.apply_theme(window, cx);
+                    }
+                )
+            );
+        }
+        row!(
+            Topic::Look,
+            "\u{e8cb}",
+            "Row height",
+            "Compact rows show more files at once.",
+            self.choice(
+                "rows",
+                &[
+                    ("Compact", Density::Compact),
+                    ("Comfortable", Density::Comfortable),
+                ],
+                settings.density,
+                cx,
+                |this, density, _, _| this.settings.density = density,
+            )
+        );
+        row!(
+            Topic::Look,
+            "\u{f2b7}",
+            "Language",
+            "Names of files are never translated.",
+            self.choice(
+                "language",
+                &languages,
+                settings.language,
+                cx,
+                |this, language, window, cx| this.set_language(language, window, cx),
+            )
+        );
+        row!(
+            Topic::Look,
+            "\u{e8ab}",
+            "Read from right to left",
+            "Mirrors the window, for languages such as Arabic and Hebrew.",
+            self.switch(
+                "direction",
+                settings.right_to_left,
+                cx,
+                |this, on, _, cx| {
+                    this.settings.right_to_left = on;
+                    crate::direction::set(on, cx);
+                }
+            )
+        );
+
+        // ---- Files ----
+        row!(
+            Topic::Files,
+            "\u{e91b}",
+            "Thumbnails",
+            "Small pictures instead of symbols. Never downloads files from the cloud.",
+            self.switch(
+                "thumbnails",
+                settings.show_thumbnails,
+                cx,
+                |this, on, _, _| {
+                    this.settings.show_thumbnails = on;
+                }
+            )
+        );
+        row!(
+            Topic::Files,
+            "\u{e8a5}",
+            "File extensions",
+            "Shows the ending of a name, such as .pdf.",
+            self.switch(
+                "extensions",
+                settings.show_extensions,
+                cx,
+                |this, on, _, _| {
+                    this.settings.show_extensions = on;
+                }
+            )
+        );
+        row!(
+            Topic::Files,
+            "\u{ed1a}",
+            "Hidden files",
+            "Shows files that Windows or a program has hidden.",
+            self.switch("hidden", settings.show_hidden, cx, |this, on, _, cx| {
+                this.settings.show_hidden = on;
+                this.rearrange_all(cx);
+            })
+        );
+        row!(
+            Topic::Files,
+            "\u{e8a1}",
+            "Preview pane",
+            "Shows the selected file and its details beside the list.",
+            self.switch("preview", settings.show_preview, cx, |this, on, _, _| {
+                this.settings.show_preview = on;
+            })
+        );
+
+        // ---- Toolbar ----
+        row!(
+            Topic::Toolbar,
+            "\u{e8e9}",
+            "Size of the buttons",
+            "Large buttons are easier to touch.",
+            self.choice(
+                "size",
+                &[
+                    ("Small", ToolSize::Small),
+                    ("Medium", ToolSize::Medium),
+                    ("Large", ToolSize::Large),
+                ],
+                settings.toolbar_size,
+                cx,
+                |this, size, _, _| this.settings.toolbar_size = size,
+            )
+        );
+        row!(
+            Topic::Toolbar,
+            "\u{e90e}",
+            "Position",
+            "Above or below the files.",
+            self.choice(
+                "position",
+                &[("Top", Place::Top), ("Bottom", Place::Bottom)],
+                settings.toolbar_place,
+                cx,
+                |this, place, _, _| this.settings.toolbar_place = place,
+            )
+        );
+        row!(
+            Topic::Toolbar,
+            "\u{e8d2}",
+            "Text beside the icons",
+            "Names every button.",
+            self.switch("labels", settings.toolbar_labels, cx, |this, on, _, _| {
+                this.settings.toolbar_labels = on;
+            })
+        );
+        row!(
+            Topic::Toolbar,
+            "\u{e76f}",
+            "Everything in one row",
+            "Puts the buttons beside the path.",
+            self.switch("single-row", settings.single_row, cx, |this, on, _, _| {
+                this.settings.single_row = on;
+            })
+        );
+        row!(
+            Topic::Toolbar,
+            "\u{e945}",
+            "Extra buttons for the selected files",
+            "Adds what fits, such as \"Open with\" for a file.",
+            self.switch("smart", settings.smart_toolbar, cx, |this, on, _, _| {
+                this.settings.smart_toolbar = on;
+            })
+        );
+        if wanted(Topic::Toolbar, "Buttons", "Drag to arrange.") {
+            let editor = self.render_toolbar_editor(cx);
+            rows.push((Topic::Toolbar, editor.into_any_element()));
+        }
+        if wanted(Topic::Toolbar, "Own button", "Starts a program.") {
+            let fields = div()
+                .row()
+                .gap_2()
+                .child(div().w(px(150.)).child(Input::new(&self.page.button_name)))
+                .child(div().flex_1().child(Input::new(&self.page.button_program)))
+                .child(
+                    Self::text_button("add-button", "Add", cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.add_button(cx))),
+                );
+            let block = self
+                .block("Own button", "Starts a program.", cx)
+                .child(fields);
+            rows.push((Topic::Toolbar, block.into_any_element()));
+        }
+
+        // ---- Copying and searching ----
+        row!(
+            Topic::Work,
+            "\u{e73e}",
+            "Compare every copy with its original",
+            "Safer, but copying takes longer.",
+            self.switch("verify", settings.verify_copies, cx, |this, on, _, _| {
+                this.settings.verify_copies = on;
+            })
+        );
+        row!(
+            Topic::Work,
+            "\u{e721}",
+            "Instant search covers",
+            "These places are searched without waiting.",
+            div()
+                .max_w(px(260.))
+                .truncate()
+                .text_sm()
+                .text_color(muted)
+                .child(match settings.search_folders.len() {
+                    0 => tr("All local drives"),
+                    _ => settings
+                        .search_folders
+                        .iter()
+                        .map(|folder| folder.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                        .into(),
+                })
+        );
+
+        // ---- Profiles ----
+        if wanted(
+            Topic::Profiles,
+            "Save the look and the shortcuts",
+            "Folders and searches are not part of a profile.",
+        ) {
+            let fields = div()
+                .row()
+                .gap_2()
+                .child(div().flex_1().child(Input::new(&self.page.profile_name)))
+                .child(
+                    Self::text_button("save-profile", "Save", cx)
+                        .debug_selector(|| "save-profile".to_owned())
+                        .on_click(cx.listener(|this, _, _, cx| this.save_profile(cx))),
+                )
+                .child(
+                    Self::text_button("export-profile", "Export to this folder", cx).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.run(Command::ExportProfile, window, cx);
+                        }),
                     ),
-            ))
-            .child(row(
-                "Thumbnails",
-                self.switch(
-                    "thumbnails",
-                    settings.show_thumbnails,
+                );
+            let saved = self.page.profiles.iter().enumerate().map(|(at, name)| {
+                let file = self.profiles_folder().join(format!("{name}.toml"));
+                button(("profile", at), name.clone(), cx)
+                    .px_3()
+                    .h(px(30.))
+                    .gap_2()
+                    .text_sm()
+                    .border_color(cx.theme().border)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.import_profile(file.clone(), window, cx);
+                    }))
+                    .child(icon("\u{e77b}"))
+                    .child(name.clone())
+            });
+            let saved: Vec<_> = saved.collect();
+            let hint =
+                "To import a profile, select its file and run \"Import the selected profile\".";
+            let block = self
+                .block(
+                    "Save the look and the shortcuts",
+                    "Folders and searches are not part of a profile.",
                     cx,
-                    |settings, on| {
-                        settings.show_thumbnails = on;
-                    },
+                )
+                .child(fields)
+                .when(!saved.is_empty(), |block| {
+                    block.child(div().row().flex_wrap().gap_2().children(saved))
+                })
+                .child(div().text_xs().text_color(muted).child(tr(hint)));
+            rows.push((Topic::Profiles, block.into_any_element()));
+        }
+        row!(
+            Topic::Profiles,
+            "\u{e777}",
+            "Original settings",
+            "Favorites, recent folders and saved searches stay.",
+            Self::text_button("reset", "Reset", cx)
+                .on_click(cx.listener(|this, _, window, cx| this.reset_settings(window, cx)))
+        );
+
+        // ---- About ----
+        row!(
+            Topic::About,
+            "\u{e946}",
+            "About BCM Files",
+            "The version and the author.",
+            Self::text_button("show-about", "Show", cx)
+                .on_click(cx.listener(|this, _, window, cx| this.run(Command::About, window, cx)))
+        );
+        row!(
+            Topic::About,
+            "\u{e895}",
+            "Look for a new version at every start",
+            "Asks GitHub. Nothing about you or your files is sent.",
+            self.switch("updates", settings.check_updates, cx, |this, on, _, _| {
+                this.settings.check_updates = on;
+            })
+        );
+        rows
+    }
+
+    /// One setting: what it is, what it does, and the control at the end of the line.
+    fn setting(
+        &self,
+        glyph: &'static str,
+        title: &'static str,
+        about: &'static str,
+        control: impl IntoElement,
+        cx: &App,
+    ) -> Div {
+        div()
+            .row()
+            .flex_none()
+            .items_center()
+            .gap_4()
+            .min_h(px(60.))
+            .px_4()
+            .py_2()
+            .rounded(px(6.))
+            .bg(cx.theme().foreground.opacity(0.04))
+            .child(icon(glyph).text_size(px(18.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().child(tr(title)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(tr(about)),
+                    ),
+            )
+            .child(div().flex_none().child(control))
+    }
+
+    /// A setting that needs the whole width below its title.
+    fn block(&self, title: &'static str, about: &'static str, cx: &App) -> Div {
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .rounded(px(6.))
+            .bg(cx.theme().foreground.opacity(0.04))
+            .child(
+                div().child(div().text_sm().child(tr(title))).child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr(about)),
                 ),
-            ))
-            .child(row(
-                "File extensions",
-                self.switch(
-                    "extensions",
-                    settings.show_extensions,
-                    cx,
-                    |settings, on| {
-                        settings.show_extensions = on;
-                    },
-                ),
-            ))
-            .child(section("Toolbar"))
-            .child(row(
-                "Size",
-                self.choice(
-                    "size",
-                    &sizes,
-                    settings.toolbar_size,
-                    cx,
-                    |this, size, _, _| {
-                        this.settings.toolbar_size = size;
-                    },
-                ),
-            ))
-            .child(row(
-                "Position",
-                self.choice(
-                    "position",
-                    &[("Top", Place::Top), ("Bottom", Place::Bottom)],
-                    settings.toolbar_place,
-                    cx,
-                    |this, place, _, _| this.settings.toolbar_place = place,
-                ),
-            ))
-            .child(row(
-                "Text beside the icons",
-                self.switch("labels", settings.toolbar_labels, cx, |settings, on| {
-                    settings.toolbar_labels = on;
-                }),
-            ))
-            .child(row(
-                "Everything in one row",
-                self.switch("single-row", settings.single_row, cx, |settings, on| {
-                    settings.single_row = on;
-                }),
-            ))
-            .child(row(
-                "Extra buttons for the selected files",
-                self.switch("smart", settings.smart_toolbar, cx, |settings, on| {
-                    settings.smart_toolbar = on;
-                }),
-            ))
-            .child(self.render_toolbar_editor(cx))
-            .child(section("Own button"))
+            )
+    }
+
+    fn choose_topic(&mut self, topic: Topic, window: &mut Window, cx: &mut Context<Self>) {
+        self.page.topic = topic;
+        self.page.scroll.set_offset(Default::default());
+        self.page
+            .search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// Goes to the next control, and never out of the settings.
+    pub fn focus_in_settings(&self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        // More than there are controls in the window.
+        for _ in 0..500 {
+            match step > 0 {
+                true => window.focus_next(cx),
+                false => window.focus_prev(cx),
+            }
+            if self.page.focus.contains_focused(window, cx) {
+                return;
+            }
+        }
+    }
+
+    pub fn render_settings(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // A narrow window has room for the symbols only.
+        let narrow = window.viewport_size().width < px(760.);
+        let searching = !self.page.search.read(cx).value().trim().is_empty();
+        let topics = Topic::ALL.map(|topic| {
+            let on = topic == self.page.topic && !searching;
+            let primary = cx.theme().primary;
+            button(topic.title(), topic.title(), cx)
+                .debug_selector(move || format!("topic-{}", topic.title()))
+                .role(Role::Tab)
+                .aria_selected(on)
+                .relative()
+                .anchored_at_start()
+                .h(px(38.))
+                .px_3()
+                .gap_3()
+                .text_sm()
+                .when(on, |tab| {
+                    tab.bg(cx.theme().list_hover).child(
+                        div()
+                            .absolute()
+                            .at_start(px(0.))
+                            .top(px(10.))
+                            .w(px(3.))
+                            .h(px(16.))
+                            .rounded(px(2.))
+                            .bg(primary),
+                    )
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.choose_topic(topic, window, cx);
+                }))
+                .child(icon(topic.glyph()).text_size(px(16.)))
+                .when(!narrow, |tab| {
+                    tab.child(div().min_w_0().truncate().child(tr(topic.title())))
+                })
+        });
+        let mut shown: Vec<AnyElement> = Vec::new();
+        let mut last = None;
+        for (topic, row) in self.settings_rows(cx) {
+            if last != Some(topic) {
+                last = Some(topic);
+                shown.push(
+                    div()
+                        .flex_none()
+                        .pb_1()
+                        .when(shown.len() > 1, |title| title.pt_3())
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr(topic.title()))
+                        .into_any_element(),
+                );
+            }
+            shown.push(row);
+        }
+        if shown.is_empty() {
+            let text = div().p_4().text_color(cx.theme().muted_foreground);
+            shown.push(text.child(tr("No setting matches.")).into_any_element());
+        }
+        div()
+            .debug_selector(|| "settings".to_owned())
+            .track_focus(&self.page.focus)
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
             .child(
                 div()
                     .row()
-                    .gap_2()
-                    .child(div().w(px(160.)).child(Input::new(&self.page.button_name)))
-                    .child(div().flex_1().child(Input::new(&self.page.button_program)))
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .px_4()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
                     .child(
-                        Self::text_button("add-button", "Add", cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.add_button(cx))),
+                        div()
+                            .row()
+                            .flex_none()
+                            .items_center()
+                            .gap_3()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(icon("\u{e713}").font_weight(FontWeight::NORMAL))
+                            .child(tr("Settings")),
+                    )
+                    .child(
+                        div()
+                            .row()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .w(px(if narrow { 180. } else { 280. }))
+                                    .child(Input::new(&self.page.search).cleanable(true)),
+                            )
+                            .child(
+                                button("close-settings", "Close", cx)
+                                    .size(px(32.))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dismiss(window, cx);
+                                    }))
+                                    .child(icon("\u{e711}").text_size(px(12.))),
+                            ),
                     ),
             )
-            .child(section("Copying and searching"))
-            .child(row(
-                "Compare every copy with its original",
-                self.switch("verify", settings.verify_copies, cx, |settings, on| {
-                    settings.verify_copies = on;
-                }),
-            ))
-            .child(row(
-                "Instant search covers",
-                div().text_sm().text_color(muted).child(folders),
-            ))
-            .child(row(
-                "Look for a new version at every start (asks GitHub)",
-                self.switch("updates", settings.check_updates, cx, |settings, on| {
-                    settings.check_updates = on;
-                }),
-            ))
-            .child(section("Profiles"))
             .child(
                 div()
                     .row()
-                    .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.page.profile_name)))
+                    .flex_1()
+                    .min_h_0()
                     .child(
-                        Self::text_button("save-profile", "Save", cx)
-                            .debug_selector(|| "save-profile".to_owned())
-                            .on_click(cx.listener(|this, _, _, cx| this.save_profile(cx))),
+                        div()
+                            .id("topics")
+                            .role(Role::TabList)
+                            .flex()
+                            .flex_none()
+                            .flex_col()
+                            .gap_1()
+                            .p_3()
+                            .w(px(if narrow { 68. } else { 210. }))
+                            .line_at_end()
+                            .border_color(cx.theme().border)
+                            .children(topics),
                     )
                     .child(
-                        Self::text_button("export-profile", "Export to this folder", cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.export_profile(cx))),
-                    )
-                    .child(Self::text_button("reset", "Reset", cx).on_click(
-                        cx.listener(|this, _, window, cx| this.reset_settings(window, cx)),
-                    )),
+                        div()
+                            .id("settings")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .p_4()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.page.scroll)
+                            .children(shown),
+                    ),
             )
-            .child(div().pt_2().row().flex_wrap().gap_1().children(profiles))
-            .child(div().pt_1().text_xs().text_color(muted).child(tr(
-                "To import a profile, select its file and run \"Import the selected profile\".",
-            )))
             .into_any_element()
     }
 }

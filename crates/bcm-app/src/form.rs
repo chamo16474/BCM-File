@@ -247,9 +247,14 @@ impl Browser {
             match field {
                 Field::Text(name, input) => row.child(label(name)).child(Input::new(input)),
                 Field::Choice(name, options, chosen) => {
+                    // Many choices stand in even columns, so that none is left alone in a line.
+                    let choices = match options.len() > 4 {
+                        true => div().grid().grid_cols(3).gap_1(),
+                        false => div().row().flex_wrap().gap_1(),
+                    };
                     row.child(label(name))
-                        .child(div().row().flex_wrap().gap_1().children(
-                            options.iter().enumerate().map(|(at, option)| {
+                        .child(
+                            choices.children(options.iter().enumerate().map(|(at, option)| {
                                 let on = at == *chosen;
                                 button(("form-choice", index * 100 + at), option.clone(), cx)
                                     .role(Role::RadioButton)
@@ -265,8 +270,8 @@ impl Browser {
                                         this.change_field(index, at, cx);
                                     }))
                                     .child(tr(option.clone()))
-                            }),
-                        ))
+                            })),
+                        )
                 }
                 Field::Switch(name, on) => row.child(
                     button(("form-switch", index), *name, cx)

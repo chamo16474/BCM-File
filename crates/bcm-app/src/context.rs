@@ -23,6 +23,7 @@ use crate::browser::{Browser, Overlay, lock};
 use crate::direction::Directed as _;
 use crate::format;
 use crate::history;
+use crate::home::is_home;
 use crate::language::tr;
 use crate::media::Media;
 use crate::picture::render_image;
@@ -98,7 +99,7 @@ const COMPRESS: Part = Sub(
 );
 const TOOLS: Part = Sub(
     "More tools",
-    "\u{e90f}",
+    "\u{e71d}",
     &[
         Command::ConvertImages,
         Command::EditDetails,
@@ -588,8 +589,10 @@ impl Browser {
         };
         let place = self.pane_place(self.active_pane);
         let left = self.pane_width(self.active_pane, window) * place.column as f32;
-        let height = f32::from(window.viewport_size().height) - 130.;
-        let top = 130. + height * place.row as f32 / place.rows as f32;
+        // The title bar, the navigation, the toolbar and the tabs.
+        const ABOVE: f32 = 164.;
+        let height = f32::from(window.viewport_size().height) - ABOVE;
+        let top = ABOVE + height * place.row as f32 / place.rows as f32;
         let position = point(px(sidebar + left + 60.), px(top));
         self.open_menu(about, None, position, window, cx);
     }
@@ -620,7 +623,7 @@ impl Browser {
                 (found, ITEM_TOP, FOUND)
             }
         };
-        if paths.is_empty() {
+        if paths.is_empty() || paths.iter().any(|path| is_home(path)) {
             return;
         }
         let folders = match about {
