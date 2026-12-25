@@ -112,6 +112,8 @@ pub fn icon(glyph: &'static str) -> Div {
 
 pub fn command_icon(command: Command) -> Option<&'static str> {
     Some(match command {
+        Command::Back if crate::direction::is_right_to_left() => "\u{e72a}",
+        Command::Forward if crate::direction::is_right_to_left() => "\u{e72b}",
         Command::Back => "\u{e72b}",
         Command::Forward => "\u{e72a}",
         Command::Up => "\u{e74a}",
@@ -466,8 +468,9 @@ impl Browser {
         let crumbs = breadcrumbs(&self.tab().path);
         let last = crumbs.len().saturating_sub(1);
         let items = crumbs.into_iter().enumerate().map(|(index, (name, path))| {
+            // A path is read from left to right, also in a mirrored window.
             div()
-                .row()
+                .flex()
                 .flex_none()
                 .items_center()
                 .child(

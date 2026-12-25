@@ -11,12 +11,14 @@ only when they work and were tested.
 or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 **Only you can do or decide these**
-1. Run `target\release\xtask.exe fingerprint` (or `cargo xtask fingerprint`), and put the result into `provenance.rs`. A release is refused before that.
-2. Done: space on C:.
-3. Read the decisions that I made while you slept: 0008 (SFTP through the SSH program of Windows instead
-   of `russh`) and 0009 (`wasmi` instead of `wasmtime`).
-4. A certificate for signing programs, which costs money every year. Without it Windows warns at the setup,
-   and automatic updates stay switched off.
+1. Done: the fingerprint is in `provenance.rs`, and the check for a release accepts it.
+2. For updates that install themselves: run `target\release\xtask.exe update-key`. Put the public key into `UPDATE_KEY`
+   in `provenance.rs`, and the secret key into a GitHub secret with the name `BCM_UPDATE_KEY`. Keep a copy of the secret key in
+   a safe place, and never in the project. Without it, the program only opens the download page.
+3. Read the decisions that I made without you: 0008 (SFTP through the SSH program of Windows instead
+   of `russh`), 0009 (`wasmi` instead of `wasmtime`), 0010 (servers, phones and clouds, without `opendal`), 0011 (signed
+   updates), 0012 (right to left) and 0013 (locked files without a virtual drive).
+4. A certificate for signing programs, which costs money every year. Without it Windows warns at the setup.
 5. Somebody independent has to review the vault before it loses the word "beta".
 6. Somebody who speaks them well has to read the Sinhala and Tamil texts.
 
@@ -26,19 +28,18 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - A OneDrive folder with files that are only online: browsing must not download them.
 - Move files to a USB drive. Unplug one during a copy that does not matter.
 - Something that needs an administrator, such as a new folder in `C:\Program Files`.
-- `sftp://` to a server of yours, with its password question.
+- "Connect to a server..." with a server or NAS of yours, with its password question.
+- A phone with a cable: unlock it and allow the transfer of files. It appears in the sidebar.
+- Google Drive and Dropbox, if you use their programs.
 - "Share" and a program from "Open with" in the right-click menu, and entries of apps such as WinRAR or PowerToys.
 
 **Not finished, and why**
 - *High-DPI, drag and drop, OneDrive, Mica:* built, but not ticked until the tests above.
 - *Linux systems:* shown in the sidebar. There is none on this computer to test with.
-- *Servers:* SFTP works. FTP, S3, Google Drive and Dropbox are not built. The last two need an account
-  for developers in your name.
-- *Plugins:* they can suggest names, and nothing else yet.
-- *Vault as a drive:* needs the WinFsp driver, so it needs your agreement and a look at its license.
-- *Phones (MTP):* not built.
-- *Right-to-left layout:* not built, because the program has no language that needs it yet. The interface
-  library supports it, so it can come together with Arabic, for example.
+- *Phones, Google Drive, Dropbox:* built, but not ticked, because no real one was here to test with.
+- *Vault as a drive:* not built. It needs the WinFsp driver, so it needs your agreement and a look at its license.
+  Instead, "Look inside a locked file..." shows names, text and pictures without unpacking.
+- *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
 ## 2026-12-25
 

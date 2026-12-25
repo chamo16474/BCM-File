@@ -35,7 +35,7 @@ const KINDS: [(Scheme, &str, &str, &[&str]); 6] = [
     (
         Scheme::Sftp,
         "SFTP",
-        "me@example.com or me@example.com:2222/folder",
+        "me@example.com:2222/folder",
         &[
             "Uses the SSH program of Windows, and your keys.",
             "Passwords are not saved.",
