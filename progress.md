@@ -7,7 +7,7 @@ only when they work and were tested.
 
 ## For the owner: start here
 
-78 of 91 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
+79 of 91 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
 or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 **Only you can do or decide these**
@@ -43,6 +43,18 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-25
 
+### 13:41 Servers, phones, plugins that report, mirrored layout, locked files
+- **Fingerprint** of the owner is in the program. The check for a release accepts it.
+- **"Connect to a server..."**: FTP, FTPS, WebDAV and S3 besides SFTP. Passwords are saved only if the user ticks it, in the Credential Manager of Windows.
+- **Phones** (MTP), **Dropbox** and **Google Drive** appear in the sidebar. Not tested with real ones, so not ticked.
+- **Plugins** can write reports. Example: `docs/plugins/count.wasm`.
+- **Right-to-left layout** as a setting. Nobody who reads such a language has tried it.
+- **"Look inside a locked file..."** shows names, text and pictures without unpacking, and takes out single items. The virtual drive is not built, see decision 0013.
+- **Updates** can install themselves if the owner's signature is right. They are off until the owner makes a key. Never tried with a real release.
+- **Found by tests with real servers** (on the build server): WebDAV servers that say "made" for a folder that was there; an answer of FTP servers that was misread, so good copies were refused; 30 seconds of waiting after stopping an encrypted FTP copy. All corrected. The outdated FTPS on port 990 is refused, because a server there can report a full folder as empty.
+- **Tested:** 297 tests passed here, and the whole run on the build server passed (commit a6b6613), with FTP, FTPS, WebDAV and S3 against servers written by others. In one earlier run a drag test failed on a busy computer. It passed 48 repeats, and its helper now waits until an item is drawn. The cause is likely, but not proven.
+- **A mistake while testing:** a picture of the report dialog pressed "Copy", so the clipboard of the owner was replaced with one line of text.
+- New dependencies: `schannel` (MIT) and `hmac` (MIT or Apache-2.0). `gpui-base` was already used indirectly.
 ### 10:05 First feedback of the owner: thumbnails, details and right-click menu
 - **Thumbnails:** one helper process made all of them, one after another and from the bottom up. Now four do it from top to bottom. Large photos go to Windows first, which reads only what it needs and remembers the result: 38 ms for a photo of 12 megapixels without its memory. The helpers end after a minute without work. Shortcuts, programs and documents now have their Windows icons.
 - **Preview pane:** below the picture stands everything that is known, also what Windows knows (camera, length, author, version...). Folders are counted and added up. A click on a line copies it.

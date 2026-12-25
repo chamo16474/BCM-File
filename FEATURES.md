@@ -220,7 +220,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P3 USB eject
 
-\- \[ ] P5 FTP, SFTP, WebDAV and S3
+\- \[x] P5 FTP, SFTP, WebDAV and S3
 
 \- \[ ] P5 Google Drive and Dropbox
 
