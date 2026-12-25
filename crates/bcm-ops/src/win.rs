@@ -271,9 +271,19 @@ pub fn is_gone(path: &Path) -> bool {
 
 /// Renames or moves on the same drive. Fails if the target exists, or is on another drive.
 pub fn rename(from: &Path, to: &Path) -> Result<()> {
+    rename_with(from, to, MOVEFILE_WRITE_THROUGH)
+}
+
+/// The same, but Windows writes it to the disk when it likes. Only for new copies, whose
+/// originals stay.
+pub fn rename_soon(from: &Path, to: &Path) -> Result<()> {
+    rename_with(from, to, MOVE_FILE_FLAGS(0))
+}
+
+fn rename_with(from: &Path, to: &Path, how: MOVE_FILE_FLAGS) -> Result<()> {
     let (from, to) = (long(from)?, long(to)?);
     // SAFETY: both names are null-terminated and live through the call.
-    unsafe { MoveFileExW(&from, &to, MOVEFILE_WRITE_THROUGH) }
+    unsafe { MoveFileExW(&from, &to, how) }
 }
 
 /// Puts `new` in the place of `old`, which keeps its permissions and other attributes.
@@ -442,19 +452,22 @@ pub fn copy_link(from: &Path, to: &Path, folder: bool) -> Result<()> {
     result
 }
 
-/// Gives a new file or folder the times and attributes of `source`, and writes it to the disk.
-pub fn finish(path: &Path, source: &Item) -> Result<()> {
+/// Gives a new file or folder the times and attributes of `source`. With `flush`, a file is
+/// also on the disk afterwards.
+pub fn finish(path: &Path, source: &Item, flush: bool) -> Result<()> {
     let name = long(path)?;
     let folder = source.is_dir();
-    if !folder {
+    let writes = flush && !folder;
+    if writes {
         // A read-only file cannot be opened for writing. The attribute is set again below.
         // SAFETY: the name is null-terminated and lives through the call.
         unsafe { SetFileAttributesW(&name, FILE_ATTRIBUTE_NORMAL) }?;
     }
-    let access = if folder {
-        FILE_WRITE_ATTRIBUTES.0
-    } else {
+    // Without the right to write, virus scanners do not read the file again.
+    let access = if writes {
         GENERIC_WRITE.0
+    } else {
+        FILE_WRITE_ATTRIBUTES.0
     };
     // SAFETY: the name is null-terminated and lives through the call.
     let handle = unsafe {
@@ -482,7 +495,7 @@ pub fn finish(path: &Path, source: &Item) -> Result<()> {
         },
     };
     let mut result = set(handle, FileBasicInfo, &info);
-    if result.is_ok() && !folder {
+    if result.is_ok() && writes {
         // SAFETY: the handle is open for writing.
         result = unsafe { FlushFileBuffers(handle) };
     }

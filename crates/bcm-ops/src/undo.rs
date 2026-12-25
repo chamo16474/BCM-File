@@ -86,7 +86,7 @@ impl Run<'_> {
     /// was added. Then it stays.
     fn undo_folder(&mut self, path: &Path, source: &Path, details: Option<Item>) -> Outcome<()> {
         if let Some(details) = details {
-            win::finish(source, &details)?;
+            win::finish(source, &details, true)?;
         }
         Item::open(path)?
             .delete()

@@ -224,13 +224,12 @@ fn a_name_taken_during_the_copy_is_noticed() {
     let sandbox = Sandbox::new();
     sandbox.write("from/x.txt", "new");
     let target = sandbox.path("to/x.txt");
-    let intrude = |step| {
-        if step == Step::Finished {
-            fs::write(&target, "someone else").unwrap();
-        }
+    let intrude = |name: &Path| {
+        assert_eq!(name, target);
+        fs::write(&target, "someone else").unwrap();
     };
     let options = Options {
-        on_step: Some(&intrude),
+        before_name: Some(&intrude),
         ..Default::default()
     };
     let report = sandbox.run(Kind::Copy, "from/x.txt", Choice::Skip, &options);
@@ -638,6 +637,10 @@ fn crash_child() {
     };
     let number = |name| std::env::var(name).unwrap().parse::<u32>().unwrap();
     let (crash_at, never_rename) = (number(CRASH_AT), number(CRASH_MODE) == 1);
+    let kind = match number(CRASH_MODE) {
+        2 => Kind::Copy,
+        _ => Kind::Move,
+    };
     let step = Cell::new(0);
     let crash = |_| {
         if step.replace(step.get() + 1) == crash_at {
@@ -647,7 +650,7 @@ fn crash_child() {
         }
     };
     let sources = vec![check(&root, "from/tree"), check(&root, "from/single.txt")];
-    let operation = Operation::new(Kind::Move, sources, check(&root, "to"));
+    let operation = Operation::new(kind, sources, check(&root, "to"));
     let mut ask = |_: &Conflict| Choice::Replace;
     let options = Options {
         never_rename,
@@ -673,6 +676,80 @@ fn a_crash_during_a_move_on_one_drive_loses_nothing() {
 #[test]
 fn a_crash_during_a_move_between_drives_loses_nothing() {
     crash_everywhere("1");
+}
+
+#[test]
+fn a_crash_during_a_copy_loses_nothing() {
+    crash_everywhere("2");
+}
+
+/// Copies wait for each other, so that many are fast. That must not hide a question.
+#[test]
+fn two_files_of_one_name_in_a_copy_are_asked_about() {
+    let sandbox = Sandbox::new();
+    let sources = ["one/x.txt", "two/X.txt", "two/other.txt"].map(|name| {
+        sandbox.write(name, name);
+        sandbox.path(name)
+    });
+    let to = sandbox.path("to");
+    fs::create_dir_all(&to).unwrap();
+    let operation = Operation::new(Kind::Copy, sources.to_vec(), to);
+    let mut asked = Vec::new();
+    let mut ask = |conflict: &Conflict| {
+        asked.push(conflict.source.to_owned());
+        Choice::KeepBoth
+    };
+    let journal = sandbox.path("journal");
+    let report = run(
+        &operation,
+        &journal,
+        &Control::default(),
+        &mut ask,
+        &Options::default(),
+    );
+    clean(&report.unwrap());
+    assert_eq!(asked, [sandbox.path("two/X.txt")]);
+    assert_eq!(sandbox.read("to/x.txt").unwrap(), "one/x.txt");
+    assert_eq!(sandbox.read("to/X (2).txt").unwrap(), "two/X.txt");
+    assert_eq!(sandbox.read("to/other.txt").unwrap(), "two/other.txt");
+}
+
+/// More files than are held at once, in nested folders that all keep their dates.
+#[test]
+fn a_large_tree_keeps_the_dates_of_its_folders() {
+    let sandbox = Sandbox::new();
+    for outer in 0..12 {
+        for file in 0..110 {
+            sandbox.write(&format!("from/t/{outer}/{file}.txt"), "x");
+            if file < 5 {
+                sandbox.write(&format!("from/t/{outer}/in/{file}.txt"), "y");
+            }
+        }
+    }
+    let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_400_000_000);
+    let folders = (0..12).flat_map(|n| [format!("t/{n}/in"), format!("t/{n}")]);
+    let folders: Vec<String> = folders.chain(["t".to_owned()]).collect();
+    let open = |path: PathBuf| {
+        use std::os::windows::fs::OpenOptionsExt;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::File::options()
+            .write(true)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap()
+    };
+    for folder in &folders {
+        let folder = open(sandbox.path(&format!("from/{folder}")));
+        folder.set_modified(time).unwrap();
+    }
+    let report = sandbox.run(Kind::Copy, "from/t", Choice::Cancel, &Options::default());
+    clean(&report);
+    assert_eq!(sandbox.files("to/t").len(), 12 * 115);
+    for folder in &folders {
+        let details = fs::metadata(sandbox.path(&format!("to/{folder}"))).unwrap();
+        assert_eq!(details.modified().unwrap(), time, "{folder}");
+    }
+    sandbox.assert_tidy();
 }
 
 /// Ends the process at every step of a move in turn. Every file must still exist afterwards,

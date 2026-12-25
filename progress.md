@@ -7,6 +7,12 @@ only when they work and were tested.
 
 ## 2026-12-25
 
+### 08:20 Copying many small files is three times faster
+- The comparison with `robocopy /MT:16` was still open. Result: 15 s against 3 s for 10,000 small files. Now it is 5 s.
+- Reason 1: every copy was forced to the disk. That stays for moves and replacements, where something is deleted afterwards. Plain copies keep their originals, so there it only cost time.
+- Reason 2: Windows changes one folder only one file at a time. Copies now fill several folders at once.
+- Still true: temporary name first, nothing is ever replaced silently, every copy is compared in size, dates and extra data. New tests: a crash at every step of a copy, two files with the same name in one copy, dates of folders in a large tree.
+- The build server now reaches a real SSH server and asks both questions. The login was refused, because Windows Server 2025 admits only one group. The test user is now in that group.
 ### 07:53 Sandboxed plugins, and results of the build server
 - New command "Rename with a plugin...": plugins are WebAssembly files that suggest names. They cannot reach files or the network, and their time and memory are limited. All names are shown before anything is renamed; Undo works. Description and a sample: `docs/plugins`.
 - New dependency: `wasmi` 2.0.6 (MIT or Apache-2.0), and `wat` only for tests.

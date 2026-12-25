@@ -67,3 +67,22 @@ Release build, `cargo run --release -p bcm-search --example speed`: one million 
   depends on the disk. Later starts load the stored index.
 - The Windows service that would read the NTFS file table directly is not built, because it has
   to be installed by an administrator. Without it, only the first scan is slower.
+
+## Copying, 2026-12-25, machine A
+
+Release build, `cargo run --release -p bcm-ops --example copy_speed`: 10,000 files of 4 KB in 100
+folders, on the system drive with virus protection on, 7 runs each in turn. Target: close to
+`robocopy /MT:16`.
+
+| Version | Median |
+|---|---|
+| Before: every file forced to the disk, and renamed one after the other | 15 s |
+| After: forced only where something is deleted, several folders at the same time | 5 s |
+| `robocopy /MT:16` | 3 s |
+
+- The rest of the difference is the price of a temporary name for each file, and of comparing size,
+  dates and extra data of every copy with its original. `robocopy` does neither.
+- One folder with very many small files gains less, because Windows changes one folder only one
+  file at a time.
+- A move to another drive still forces every file to the disk before the original is deleted. It
+  is as slow as before, on purpose.

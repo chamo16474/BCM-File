@@ -8,6 +8,10 @@ if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
 $password = "Aa1!$([guid]::NewGuid())"
 New-LocalUser bcm-sftp -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
 Add-LocalGroupMember Users bcm-sftp
+# Windows Server 2025 admits only this group and administrators.
+if (Get-LocalGroup 'OpenSSH Users' -ErrorAction SilentlyContinue) {
+    Add-LocalGroupMember 'OpenSSH Users' bcm-sftp
+}
 Start-Service sshd
 $env:BCM_TEST_SERVER = 'bcm-sftp@localhost'
 $env:BCM_TEST_PASSWORD = $password

@@ -14,7 +14,9 @@ and a drive may disappear at any moment of a copy or move.
 The crate `bcm-ops` does all copying, moving, renaming and deleting. It has no interface code.
 
 1. **Copy:** `CopyFile2` writes to a new name in the destination folder, `.bcm-<id>-<n>.part`.
-   The file is flushed, its size is checked, and the source must not have changed meanwhile.
+   Its size is checked, and the source must not have changed meanwhile. The file is forced to
+   the disk only if something is deleted after it: the source of a move, or a file that it
+   replaces. The originals of a plain copy stay, so there it would protect nothing.
    Only then is it renamed. The rename refuses to replace anything. Comparing the content with
    a checksum is a separate, optional feature.
 2. **Move on one drive:** one rename by Windows, without `MOVEFILE_COPY_ALLOWED`. Windows
@@ -56,9 +58,13 @@ The crate `bcm-ops` does all copying, moving, renaming and deleting. It has no i
 - A crash can leave a duplicate or a temporary file, but never a missing file. The tests end the
   process at each of the 27 steps of a move, recover, and check every file. They do not simulate
   a power failure, and they imitate the move between drives on a single drive.
-- Flushing every file costs speed for many small files. Files up to 1 MB are therefore copied by
-  eight threads, in groups of 256. Each still gets a temporary name and is moved into place one
-  by one, in the order of the journal. The comparison with `robocopy /MT:16` is still open.
+- Files up to 1 MB are copied by 16 threads. Windows adds and renames files in one folder strictly
+  one after the other, so a copy prepares up to 1,024 files of several folders and fills these
+  folders at the same time. Each file still gets a temporary name first. If nothing has to be
+  replaced, the thread that copied it also gives it its final name, and that rename fails if the
+  name is taken. Moves and replacements keep their strict order. Measured in `docs/benchmarks.md`.
+- After a power failure, a file that was copied shortly before can be incomplete. Its original is
+  still there. This is the same with File Explorer and `robocopy`.
 - Links and junctions are copied as links. Their target is never read or copied.
 - Verification is optional. It reads the copy back from the drive, not from memory, and compares
   BLAKE3 checksums before the original of a move is deleted.
