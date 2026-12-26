@@ -42,6 +42,15 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   Instead, "Look inside a locked file..." shows names, text and pictures without unpacking.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
+## 2026-12-27
+
+- **Setup with an installation wizard:** welcome, license, folder and desktop shortcut, progress, and finish with
+  "Start BCM Files now". These are the wizard pages of Windows itself, so there is no new dependency. It needs no
+  administrator. An existing version is updated in its folder. The desktop shortcut is removed with the program, but
+  only if it leads to it. Every page was looked at in pictures, with a test that installs nothing. The real
+  installation runs only on the build server.
+- **To decide by the owner:** the license in the wizard says that nobody may use the program without written permission.
+
 ## 2026-12-26
 
 - **Copy and paste with phones, servers and archives:** "Copy" was refused there, so "Paste" found nothing on the

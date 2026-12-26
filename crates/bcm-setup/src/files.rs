@@ -4,7 +4,7 @@
 //! here are never touched, and a failure leaves the earlier version as it was.
 
 use std::fs;
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use zip::ZipArchive;
@@ -68,9 +68,33 @@ impl Drop for Steps {
     }
 }
 
+/// The license in the package, and the size of all its files.
+pub fn describe(package: impl Read + Seek) -> Result<(String, u64), String> {
+    let mut package = ZipArchive::new(package).map_err(text)?;
+    let mut license = String::new();
+    let mut file = package.by_name("License.txt").map_err(text)?;
+    file.read_to_string(&mut license).map_err(text)?;
+    drop(file);
+    let size = size_of(&mut package)?;
+    Ok((license, size))
+}
+
+fn size_of(package: &mut ZipArchive<impl Read + Seek>) -> Result<u64, String> {
+    let mut size = 0;
+    for index in 0..package.len() {
+        size += package.by_index_raw(index).map_err(text)?.size();
+    }
+    Ok(size)
+}
+
 /// Installs or updates. This works also while the program runs, because Windows allows new
 /// names for running programs. The old files are removed the next time then.
-pub fn install(package: impl Read + Seek, folder: &Path) -> Result<(), String> {
+/// `progress` gets percents.
+pub fn install(
+    package: impl Read + Seek,
+    folder: &Path,
+    progress: &dyn Fn(u32),
+) -> Result<(), String> {
     let mut package = ZipArchive::new(package).map_err(text)?;
     let old = installed(folder);
     if old.is_none() && fs::read_dir(folder).is_ok_and(|mut files| files.next().is_some()) {
@@ -81,7 +105,7 @@ pub fn install(package: impl Read + Seek, folder: &Path) -> Result<(), String> {
     // Beside the folder, so that the files only need a new name at the end.
     let new = parent.join(format!(".bcm-setup-{}", std::process::id()));
     fs::create_dir(&new).map_err(text)?;
-    let result = unpack(&mut package, &new).and_then(|names| {
+    let result = unpack(&mut package, &new, progress).and_then(|names| {
         fs::create_dir_all(folder).map_err(text)?;
         swap(&new, folder, &names, &old.unwrap_or_default())
     });
@@ -90,7 +114,14 @@ pub fn install(package: impl Read + Seek, folder: &Path) -> Result<(), String> {
     result
 }
 
-fn unpack(package: &mut ZipArchive<impl Read + Seek>, to: &Path) -> Result<Vec<String>, String> {
+fn unpack(
+    package: &mut ZipArchive<impl Read + Seek>,
+    to: &Path,
+    progress: &dyn Fn(u32),
+) -> Result<Vec<String>, String> {
+    let total = size_of(package)?.max(1);
+    let mut done = 0;
+    let mut buffer = vec![0; 1 << 20];
     let mut names = Vec::new();
     for index in 0..package.len() {
         let mut file = package.by_index(index).map_err(text)?;
@@ -100,7 +131,15 @@ fn unpack(package: &mut ZipArchive<impl Read + Seek>, to: &Path) -> Result<Vec<S
         }
         let mut target = fs::File::create_new(to.join(&name)).map_err(text)?;
         // Also checks the content against its checksum.
-        std::io::copy(&mut file, &mut target).map_err(text)?;
+        loop {
+            let count = file.read(&mut buffer).map_err(text)?;
+            if count == 0 {
+                break;
+            }
+            target.write_all(&buffer[..count]).map_err(text)?;
+            done += count as u64;
+            progress((done * 100 / total).min(100) as u32);
+        }
         target.sync_all().map_err(text)?;
         names.push(name);
     }
@@ -181,12 +220,31 @@ pub fn remove(folder: &Path) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Cursor, Write};
+    use std::io::Cursor;
 
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
 
     use super::*;
+
+    fn install(package: Cursor<Vec<u8>>, folder: &Path) -> Result<(), String> {
+        super::install(package, folder, &|_| {})
+    }
+
+    #[test]
+    fn the_package_is_described_and_progress_ends_at_100() {
+        let root = tempfile::tempdir().unwrap();
+        let content = "x".repeat(3 << 20);
+        let files = [(PROGRAM, &content[..]), ("License.txt", "mine")];
+        let (license, size) = describe(package(&files)).unwrap();
+        assert_eq!((&license[..], size), ("mine", (3 << 20) + 4));
+        let seen = std::cell::RefCell::new(Vec::new());
+        let progress = |percent| seen.borrow_mut().push(percent);
+        super::install(package(&files), &root.path().join("app"), &progress).unwrap();
+        let seen = seen.into_inner();
+        assert!(seen.is_sorted() && seen.last() == Some(&100), "{seen:?}");
+        assert!(seen.len() > 2);
+    }
 
     /// With something in front, like the setup program itself, and a digital signature behind.
     fn package(files: &[(&str, &str)]) -> Cursor<Vec<u8>> {

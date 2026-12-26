@@ -27,6 +27,10 @@ use crate::pages::Page;
 use crate::picture::Content;
 use crate::ui::Run;
 
+/// Only ends a test that hangs. A laptop on battery is several times slower, and speed is measured
+/// elsewhere.
+const PATIENCE: Duration = Duration::from_secs(120);
+
 pub struct Fixture<'a> {
     _guard: TempDir,
     pub root: PathBuf,
@@ -133,7 +137,7 @@ impl Fixture<'_> {
             }
             let message = self.read(|browser| browser.message.clone());
             assert!(
-                started.elapsed() < Duration::from_secs(30),
+                started.elapsed() < PATIENCE,
                 "{what} did not happen. Message: {message:?}"
             );
             std::thread::sleep(Duration::from_millis(2));
@@ -169,7 +173,7 @@ impl Fixture<'_> {
             if let Some(bounds) = self.cx.debug_bounds(selector) {
                 return bounds;
             }
-            let late = started.elapsed() > Duration::from_secs(10);
+            let late = started.elapsed() > PATIENCE;
             assert!(!late, "{name} is not on the screen");
             self.cx.executor().advance_clock(Duration::from_millis(20));
             self.cx.run_until_parked();
@@ -1387,7 +1391,7 @@ fn the_column_view_shows_the_way_and_what_is_next(cx: &mut TestAppContext) {
     };
     let started = Instant::now();
     while on_screen(&mut window, "x.txt").is_none() || on_screen(&mut window, "from").is_none() {
-        assert!(started.elapsed() < Duration::from_secs(20), "no columns");
+        assert!(started.elapsed() < PATIENCE, "no columns");
         window.executor().advance_clock(Duration::from_millis(40));
         window.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
@@ -1411,7 +1415,7 @@ fn the_column_view_shows_the_way_and_what_is_next(cx: &mut TestAppContext) {
         if let Some(bounds) = on_screen(&mut window, "x.txt") {
             break bounds;
         }
-        assert!(started.elapsed() < Duration::from_secs(20), "no file");
+        assert!(started.elapsed() < PATIENCE, "no file");
         std::thread::sleep(Duration::from_millis(5));
     };
     window.simulate_click(file.center(), Modifiers::none());

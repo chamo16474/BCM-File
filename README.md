@@ -10,7 +10,9 @@ reviewed it.
 ## Try it
 - **Portable:** unpack `BCM-Files-0.1.0-portable.zip` and start `bcm-files.exe`. Settings stay in
   the folder beside the program.
-- **Setup:** `BCM-Files-0.1.0-setup.exe` installs for the current user, without administrator rights.
+- **Setup:** `BCM-Files-0.1.0-setup.exe` leads through the installation with a few pages: license, folder,
+  shortcuts, and start. It installs for the current user, without administrator rights, and needs no
+  other downloads. For 64-bit Windows 11, or Windows 10 22H2. `/silent` installs without questions.
 
 Both are made by `cargo xtask package`, and are attached to every successful run of the CI. The
 programs are not signed yet, so Windows shows a warning.

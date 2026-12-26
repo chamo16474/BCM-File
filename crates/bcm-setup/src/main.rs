@@ -4,30 +4,38 @@
 //! Installs BCM Files for the user who runs it, without administrator rights. The files are a
 //! ZIP package at the end of this program.
 //!
-//! `/silent` asks nothing, `/uninstall` removes the program, and `/folder <path>` uses another
+//! `/silent` asks nothing, `/desktop` adds a shortcut there without asking, `/uninstall` removes the program, and `/folder <path>` uses another
 //! folder. The settings of the user always stay.
 
 mod files;
 mod windows_entries;
+mod wizard;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::Arc;
 use std::time::Duration;
 
+use bcm_core::provenance::AUTHOR;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MESSAGEBOX_STYLE,
     MessageBoxW,
 };
 use windows::core::{HSTRING, w};
-use windows_registry::CURRENT_USER;
+use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
 use crate::files::PROGRAM;
 use crate::windows_entries::SETUP;
+use crate::wizard::{Choice, Wizard};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Order {
     silent: bool,
+    desktop: bool,
     uninstall: bool,
     /// Set by ourselves: this is the copy that can remove the original.
     copy: bool,
@@ -40,6 +48,7 @@ impl Order {
         while let Some(value) = values.next() {
             match value.to_str()? {
                 "/silent" => order.silent = true,
+                "/desktop" => order.desktop = true,
                 "/uninstall" => order.uninstall = true,
                 "/copy" => order.copy = true,
                 "/folder" => order.folder = Some(std::path::absolute(values.next()?).ok()?),
@@ -60,16 +69,40 @@ fn usual_folder() -> Result<PathBuf, String> {
     Ok(PathBuf::from(data).join(r"Programs\BCM Files"))
 }
 
-fn install(folder: &Path) -> Result<(), String> {
+/// This program itself, which has the files at its end.
+fn package() -> Result<File, String> {
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
-    let package = File::open(program).map_err(|error| error.to_string())?;
-    files::install(package, folder)?;
+    File::open(program).map_err(|error| error.to_string())
+}
+
+/// Windows 10 22H2 is the oldest version that the program is made for.
+fn note_for_old_windows() -> Option<String> {
+    const OLDEST: u32 = 19045;
+    let key = LOCAL_MACHINE
+        .open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .ok()?;
+    let build: u32 = key.get_string("CurrentBuildNumber").ok()?.parse().ok()?;
+    (build < OLDEST).then(|| {
+        "This version of Windows is older than Windows 10 22H2. BCM Files may not work on it."
+            .to_owned()
+    })
+}
+
+fn install(choice: &Choice, progress: &dyn Fn(u32)) -> Result<(), String> {
+    let folder = &choice.folder;
+    files::install(package()?, folder, progress)?;
     let names = files::installed(folder).unwrap_or_default();
     let sizes = names.iter().map(|name| folder.join(name).metadata());
     let bytes = sizes.flatten().map(|details| details.len()).sum();
     let entries = || {
         if let Some(shortcut) = windows_entries::shortcut() {
             windows_entries::make_shortcut(&shortcut, folder)?;
+        }
+        if let Some(shortcut) = windows_entries::desktop_shortcut().filter(|_| choice.desktop) {
+            // Something else with this name belongs to the user.
+            if !shortcut.exists() || windows_entries::is_ours(&shortcut) {
+                windows_entries::make_shortcut(&shortcut, folder)?;
+            }
         }
         windows_entries::add_to_apps(CURRENT_USER, folder, bytes)
     };
@@ -113,7 +146,12 @@ fn uninstall(folder: &Path) -> Result<bool, String> {
     if !back.is_ok_and(|status| status.success()) {
         return Err("Folders could not be given back to File Explorer.".to_owned());
     }
+    let desktop = windows_entries::desktop_shortcut()
+        .filter(|shortcut| windows_entries::leads_to(shortcut, folder));
     let empty = files::remove(folder)?;
+    if let Some(shortcut) = desktop {
+        let _ = std::fs::remove_file(shortcut);
+    }
     if let Some(shortcut) = windows_entries::shortcut() {
         let _ = std::fs::remove_file(shortcut);
     }
@@ -121,26 +159,57 @@ fn uninstall(folder: &Path) -> Result<bool, String> {
     Ok(empty)
 }
 
+fn install_with_wizard(folder: PathBuf, is_update: bool) -> Result<(), String> {
+    let (license, bytes) = files::describe(package()?).map_err(|error| {
+        format!("This setup program is not complete. Download it again.\n\n{error}")
+    })?;
+    let desktop = match is_update {
+        true => windows_entries::desktop_shortcut().is_some_and(|shortcut| shortcut.exists()),
+        false => true,
+    };
+    // The user can choose another folder in the wizard.
+    let used = Arc::new(std::sync::Mutex::new(folder.clone()));
+    let place = used.clone();
+    let start = wizard::show(Wizard {
+        version: env!("CARGO_PKG_VERSION"),
+        author: AUTHOR,
+        choice: Choice { folder, desktop },
+        is_update,
+        license,
+        bytes,
+        note: note_for_old_windows(),
+        install: Arc::new(move |choice, progress| {
+            place
+                .lock()
+                .unwrap_or_else(|lock| lock.into_inner())
+                .clone_from(&choice.folder);
+            install(choice, progress)
+        }),
+    });
+    if start.map_err(|error| error.message())? == Some(true) {
+        let folder = used.lock().unwrap_or_else(|lock| lock.into_inner()).clone();
+        let program = Command::new(folder.join(PROGRAM))
+            .current_dir(&folder)
+            .spawn();
+        program.map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn run(order: &Order) -> Result<(), String> {
     let quiet = order.silent;
     if !order.uninstall {
-        let folder = order.folder.clone().map_or_else(usual_folder, Ok)?;
-        let question = format!(
-            "Install BCM Files {} for you?\n\n{}\n\nNo administrator is needed. Your settings \
-             and files stay as they are.",
-            env!("CARGO_PKG_VERSION"),
-            folder.display()
-        );
-        if !quiet && !show(&question, MB_YESNO | MB_ICONQUESTION) {
-            return Ok(());
+        // A new version goes to where the old one is.
+        let before = windows_entries::installed_at(CURRENT_USER)
+            .filter(|folder| files::installed(folder).is_some());
+        let known = order.folder.clone().or(before);
+        let folder = known.map_or_else(usual_folder, Ok)?;
+        let is_update = files::installed(&folder).is_some();
+        if quiet {
+            let desktop = order.desktop;
+            return install(&Choice { folder, desktop }, &|_| {});
         }
-        install(&folder)?;
-        let done = "BCM Files is installed. It is in the start menu.\n\nStart it now?";
-        if !quiet && show(done, MB_YESNO | MB_ICONINFORMATION) {
-            let program = Command::new(folder.join(PROGRAM)).spawn();
-            program.map_err(|error| error.to_string())?;
-        }
-        return Ok(());
+        return install_with_wizard(folder, is_update);
     }
     let own = std::env::current_exe().map_err(|error| error.to_string())?;
     let beside = own.parent().ok_or("this program has no folder")?.to_owned();
@@ -164,9 +233,11 @@ fn run(order: &Order) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // SAFETY: called before any window. Without it, the pages would be blurred on sharp screens.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let Some(order) = Order::parse(std::env::args_os().skip(1)) else {
         show(
-            &format!("{SETUP} [/silent] [/uninstall] [/folder <path>]"),
+            &format!("{SETUP} [/silent] [/desktop] [/uninstall] [/folder <path>]"),
             MB_OK | MB_ICONINFORMATION,
         );
         return ExitCode::from(2);
@@ -190,7 +261,7 @@ mod tests {
     fn orders_are_read_and_unknown_ones_refused() {
         let parse = |text: &str| Order::parse(text.split('|').map(Into::into));
         let order = parse(r"/silent|/folder|C:\a b").unwrap();
-        assert!(order.silent && !order.uninstall);
+        assert!(order.silent && !order.uninstall && !order.desktop);
         assert_eq!(order.folder, Some(r"C:\a b".into()));
         for bad in ["/folder", "--help", "/silent|x"] {
             assert_eq!(parse(bad), None, "{bad}");
