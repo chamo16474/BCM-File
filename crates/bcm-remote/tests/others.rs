@@ -577,7 +577,8 @@ fn a_stopped_upload_leaves_nothing_when_the_server_is_late() {
     let control = Arc::new(Control::default());
     let (stop, watched) = (control.clone(), files.clone());
     let stopper = thread::spawn(move || {
-        while stop.bytes() == 0 {
+        // Before that, the request may not have been sent yet.
+        while stop.bytes() < 5_000_000 {
             thread::sleep(Duration::from_millis(1));
         }
         stop.cancel();

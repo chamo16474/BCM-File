@@ -51,8 +51,12 @@ fn the_windows_menu_is_read_without_the_commands_we_have() {
 #[test]
 #[ignore = "uses the real clipboard, so it runs only in CI"]
 fn what_explorer_copied_is_pasted() {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
+    use std::sync::mpsc::{TryRecvError, channel};
+    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::Ole::{OleInitialize, OleSetClipboard, OleUninitialize};
+    use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW};
+    use windows::core::HSTRING;
     assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
     let guard = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(guard.path()).unwrap();
@@ -61,37 +65,39 @@ fn what_explorer_copied_is_pasted() {
     std::fs::create_dir_all(from.join("DCIM/inner")).unwrap();
     std::fs::create_dir(&to).unwrap();
     std::fs::write(from.join("DCIM/inner/a සිංහල.jpg"), "picture").unwrap();
-    // The same command as Ctrl+C in Explorer. That program must go on answering, because it has
-    // the data until somebody asks for them.
-    let stop = root.join("stop");
-    let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms; \
-         $i = (New-Object -ComObject Shell.Application).Namespace('{}').ParseName('DCIM'); \
-         $i.InvokeVerb('copy'); $said = $false; $end = (Get-Date).AddSeconds(60); \
-         while (-not (Test-Path '{}') -and (Get-Date) -lt $end) {{ \
-           [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20; \
-           if (-not $said) {{ $f = [Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ','; \
-             if ($f -match 'Shell IDList Array') {{ $said = $true; $f }} }} }}; \
-         if (-not $said) {{ \"nothing: $f\" }}",
-        from.display(),
-        stop.display()
-    );
-    let mut explorer = Command::new("powershell")
-        .args(["-NoProfile", "-STA", "-Command", &script])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut line = String::new();
-    let mut output = BufReader::new(explorer.stdout.take().unwrap());
-    output.read_line(&mut line).unwrap();
-    println!("on the clipboard: {line}");
-    assert!(line.contains("Shell IDList Array"), "{line}");
+    let (ready, is_ready) = channel();
+    let (stop, stopped) = channel::<()>();
+    let source = from.join("DCIM");
+    let explorer = std::thread::spawn(move || {
+        // SAFETY: OLE is initialized first on this thread, and ended after all objects.
+        unsafe {
+            OleInitialize(None).unwrap();
+            let item: IShellItem =
+                SHCreateItemFromParsingName(&HSTRING::from(source.as_path()), None).unwrap();
+            let data: IDataObject = item.BindToHandler(None, &BHID_DataObject).unwrap();
+            OleSetClipboard(&data).unwrap();
+            ready.send(()).unwrap();
+            // Like Explorer, it has the data until somebody asks for them, so it must go on
+            // answering.
+            let mut message = MSG::default();
+            while stopped.try_recv() == Err(TryRecvError::Empty) {
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            OleSetClipboard(None).unwrap();
+            drop((data, item));
+            OleUninitialize();
+        }
+    });
+    is_ready.recv().unwrap();
     let exe = env!("CARGO_BIN_EXE_bcm-shell-host").into();
     let mut client = ShellClient::new(exe, Duration::from_secs(60));
     let result = client.call(&Request::Paste(to.clone()), |_| {});
-    std::fs::write(stop, "").unwrap();
-    let _ = explorer.wait();
-    assert_eq!(result, Ok(()), "{line}");
+    drop(stop);
+    explorer.join().unwrap();
+    assert_eq!(result, Ok(()));
     let copy = std::fs::read_to_string(to.join("DCIM/inner/a සිංහල.jpg")).unwrap();
     assert_eq!(copy, "picture");
     assert!(from.join("DCIM/inner/a සිංහල.jpg").exists());
