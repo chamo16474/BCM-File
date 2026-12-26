@@ -61,28 +61,37 @@ fn what_explorer_copied_is_pasted() {
     std::fs::create_dir_all(from.join("DCIM/inner")).unwrap();
     std::fs::create_dir(&to).unwrap();
     std::fs::write(from.join("DCIM/inner/a සිංහල.jpg"), "picture").unwrap();
-    // The same command as Ctrl+C in Explorer. The clipboard is empty after this program ends.
+    // The same command as Ctrl+C in Explorer. That program must go on answering, because it has
+    // the data until somebody asks for them.
+    let stop = root.join("stop");
     let script = format!(
-        "$i = (New-Object -ComObject Shell.Application).Namespace('{}').ParseName('DCIM'); \
-         $i.InvokeVerb('copy'); Start-Sleep 3; 'ready'; [void][Console]::In.ReadLine()",
-        from.display()
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $i = (New-Object -ComObject Shell.Application).Namespace('{}').ParseName('DCIM'); \
+         $i.InvokeVerb('copy'); $said = $false; $end = (Get-Date).AddSeconds(60); \
+         while (-not (Test-Path '{}') -and (Get-Date) -lt $end) {{ \
+           [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20; \
+           if (-not $said) {{ $f = [Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ','; \
+             if ($f -match 'Shell IDList Array') {{ $said = $true; $f }} }} }}; \
+         if (-not $said) {{ \"nothing: $f\" }}",
+        from.display(),
+        stop.display()
     );
     let mut explorer = Command::new("powershell")
         .args(["-NoProfile", "-STA", "-Command", &script])
-        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let mut line = String::new();
     let mut output = BufReader::new(explorer.stdout.take().unwrap());
     output.read_line(&mut line).unwrap();
-    assert_eq!(line.trim(), "ready");
+    println!("on the clipboard: {line}");
+    assert!(line.contains("Shell IDList Array"), "{line}");
     let exe = env!("CARGO_BIN_EXE_bcm-shell-host").into();
     let mut client = ShellClient::new(exe, Duration::from_secs(60));
     let result = client.call(&Request::Paste(to.clone()), |_| {});
-    drop(explorer.stdin.take());
+    std::fs::write(stop, "").unwrap();
     let _ = explorer.wait();
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(()), "{line}");
     let copy = std::fs::read_to_string(to.join("DCIM/inner/a සිංහල.jpg")).unwrap();
     assert_eq!(copy, "picture");
     assert!(from.join("DCIM/inner/a සිංහල.jpg").exists());
