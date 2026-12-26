@@ -42,6 +42,17 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   Instead, "Look inside a locked file..." shows names, text and pictures without unpacking.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
+## 2026-12-26
+
+- **Copy and paste with phones, servers and archives:** "Copy" was refused there, so "Paste" found nothing on the
+  clipboard. Both work now, also for files that were copied from a phone in Explorer (Windows copies those, into a
+  temporary folder first, so nothing is replaced). Tested with a server and an archive. The Explorer part is tested
+  only on the build server with normal files. **Not tested with a real phone.**
+- **Stopped uploads to WebDAV** could leave a small part file, because the server created it after the clean-up. A new
+  test shows that, and passes with the correction.
+- **My mistake:** while a new test was wrong, it put the name of a temporary file on the real clipboard, which both
+  accounts of this PC share. Whatever was copied there before is lost. Tests of the window can no longer reach it.
+
 ## 2026-12-25
 
 ### 23:50 Third feedback of the owner: the toolbar editor and "New"

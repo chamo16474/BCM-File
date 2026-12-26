@@ -308,6 +308,8 @@ fn entry(item: &Item) -> Entry {
     }
 }
 
+const NOT_MOVED: &str = "Files can only be copied to and from there, not moved.";
+
 /// Commands that make sense for a folder on a server.
 pub fn works(command: Command) -> bool {
     matches!(
@@ -343,9 +345,10 @@ impl Browser {
         let several = command == Command::Rename && self.targets().len() > 1;
         let refused = self.on_server() && (!works(command) || several) || uses_other && other;
         if refused {
-            self.message = Some(match several {
-                true => "Here, rename one item at a time.".into(),
-                false => "This does not work here. Copy the files to this PC first.".into(),
+            self.message = Some(match command {
+                Command::Rename => "Here, rename one item at a time.".into(),
+                Command::Cut | Command::MoveToOtherPane => NOT_MOVED.into(),
+                _ => "This does not work here. Copy the files to this PC first.".into(),
             });
         }
         refused
@@ -444,8 +447,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         if kind != Kind::Copy {
-            let text = "Files can only be copied to and from there, not moved.";
-            self.message = Some(text.into());
+            self.message = Some(NOT_MOVED.into());
             return;
         }
         let from: Vec<_> = sources.iter().filter_map(|p| Server::locate(p)).collect();

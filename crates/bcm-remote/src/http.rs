@@ -111,8 +111,16 @@ impl Http {
         method: &str,
         path: &str,
         headers: &[(&str, String)],
-        body: Body,
+        mut body: Body,
     ) -> Result<Answer> {
+        // The server creates the file as soon as it hears of it, so a copy that is stopped, or
+        // a file that cannot be read, must be known before.
+        let mut buffer = Vec::new();
+        let mut ready = 0;
+        if let Body::File(size @ 1.., give) = &mut body {
+            buffer = vec![0; PART];
+            ready = next(&mut buffer, *size, give)?;
+        }
         let mut flags = WINHTTP_FLAG_ESCAPE_DISABLE | WINHTTP_FLAG_ESCAPE_DISABLE_QUERY;
         if self.secure {
             flags |= WINHTTP_FLAG_SECURE;
@@ -163,7 +171,7 @@ impl Http {
         let sent = match body {
             Body::Empty => Ok(()),
             Body::Text(text) => write(&request, text.as_bytes()),
-            Body::File(size, give) => send_file(&request, size, give),
+            Body::File(size, give) => send_file(&request, buffer, ready, size, give),
         };
         match sent {
             // It may have refused before it had everything. Then the reason is there.
@@ -212,21 +220,32 @@ fn write(request: &Handle, mut data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn send_file(request: &Handle, size: u64, give: Give) -> Result<()> {
-    let mut buffer = vec![0; PART];
+/// Reads the next part of a file of which `left` bytes are missing.
+fn next(buffer: &mut [u8], left: u64, give: Give) -> Result<usize> {
+    let most = left.min(buffer.len() as u64) as usize;
+    let count = give(&mut buffer[..most])?;
+    // Asked before the last part, because the server keeps the file after it.
+    if count == 0 || count as u64 == left && give(&mut [0])? != 0 {
+        return Err(changed());
+    }
+    Ok(count)
+}
+
+/// The first part is `ready` in the buffer.
+fn send_file(
+    request: &Handle,
+    mut buffer: Vec<u8>,
+    mut ready: usize,
+    size: u64,
+    give: Give,
+) -> Result<()> {
     let mut left = size;
     while left > 0 {
-        let most = left.min(PART as u64) as usize;
-        let count = give(&mut buffer[..most])?;
-        if count == 0 {
-            return Err(changed());
+        write(request, &buffer[..ready])?;
+        left -= ready as u64;
+        if left > 0 {
+            ready = next(&mut buffer, left, give)?;
         }
-        left -= count as u64;
-        // Asked before the last part, because the server keeps the file after it.
-        if left == 0 && give(&mut [0])? != 0 {
-            return Err(changed());
-        }
-        write(request, &buffer[..count])?;
     }
     Ok(())
 }

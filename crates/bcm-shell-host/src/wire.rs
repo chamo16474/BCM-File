@@ -46,6 +46,8 @@ pub enum Request {
     Facts(PathBuf),
     /// Shows the dialog of Windows that sends files to people and apps.
     Share(Vec<PathBuf>),
+    /// Copies the items on the clipboard into this folder, which must be empty.
+    Paste(PathBuf),
     /// A page of a document, counted from zero, with the length of its longer side.
     Page(PathBuf, u32, u32),
 }
@@ -150,6 +152,7 @@ impl Request {
                 paths.iter().collect(),
             ),
             Self::Properties(paths) => ("properties".to_owned(), paths.iter().collect()),
+            Self::Paste(folder) => ("paste".to_owned(), vec![folder]),
             Self::OpenWith(path) => ("open-with".to_owned(), vec![path]),
             Self::Eject(drive) => ("eject".to_owned(), vec![drive]),
             Self::Network(action, drive) => {
@@ -220,6 +223,7 @@ impl Request {
             "disconnect" if paths.len() == 1 => {
                 Some(Self::Network(NetworkAction::Disconnect, paths.pop()?))
             }
+            "paste" if paths.len() == 1 => paths.pop().map(Self::Paste),
             "open-with" if paths.len() == 1 => paths.pop().map(Self::OpenWith),
             "eject" if paths.len() == 1 => paths.pop().map(Self::Eject),
             "restore" => {
@@ -411,6 +415,7 @@ mod tests {
             Request::Properties(vec![odd.clone()]),
             Request::Eject(odd.clone()),
             Request::OpenWith(odd.clone()),
+            Request::Paste(odd.clone()),
             Request::Thumbnail(odd.clone(), 256),
             Request::Page(odd.clone(), 3, 900),
             Request::Network(NetworkAction::Map, PathBuf::new()),

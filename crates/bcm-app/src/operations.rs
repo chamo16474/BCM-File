@@ -4,6 +4,7 @@
 //! `bcm_ops`; this follows it and shows questions.
 
 use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,19 +15,33 @@ use bcm_ops::cloud::{Keep, mark};
 use bcm_ops::engine::Details;
 use bcm_ops::items::{self, ItemError};
 use bcm_ops::{Change, Choice, Control, Job, Kind, Operation, Phase, Report};
-use bcm_shell_host::{NetworkAction, Request};
+use bcm_shell_host::{HostError, NetworkAction, Request};
 use gpui::{ClipboardItem, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 
+use crate::archives::Place;
 use crate::browser::{Browser, Overlay, POLL_LOADING, lock};
 use crate::clipboard::{self, Files};
+use crate::context;
 use crate::format;
 use crate::history::Action;
 use crate::remote;
 use crate::tab::name_of;
 
 const FOLLOW: Duration = Duration::from_millis(100);
+/// The clipboard belongs to the person at this PC.
+const PRIVATE: &str = "Tests of the window never use the real clipboard.";
 const LIMITS: [u64; 4] = [0, 50 << 20, 10 << 20, 1 << 20];
+
+/// Copied items that other programs cannot read: on a phone, on a server or in an archive.
+#[derive(Clone)]
+pub struct Copied {
+    paths: Vec<PathBuf>,
+    /// The archive that they are in.
+    place: Option<Place>,
+    /// Of the clipboard at that time. A later copy in any program counts more.
+    number: u32,
+}
 
 /// What the name dialog is for.
 #[derive(Clone, Debug)]
@@ -380,6 +395,25 @@ impl Browser {
             self.message = Some("Select something first.".into());
             return;
         }
+        let place = match self.acting_elsewhere {
+            true => None,
+            false => self.tab().archive.clone(),
+        };
+        if place.is_some() || paths.iter().any(|path| remote::is_remote(path)) {
+            let text = format!("Ready to paste in BCM Files: {}", items_text(paths.len()));
+            self.message = Some(text.into());
+            self.copied = Some(Copied {
+                paths,
+                place,
+                number: clipboard::number(),
+            });
+            return;
+        }
+        self.copied = None;
+        if cfg!(test) {
+            self.message = Some(PRIVATE.into());
+            return;
+        }
         let verb = if cut { "Cut" } else { "Copied" };
         let text = format!("{verb}: {}", items_text(paths.len()));
         let files = Files { paths, cut };
@@ -397,22 +431,35 @@ impl Browser {
         .detach();
     }
 
-    pub fn paste(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let destination = self.tab().path.clone();
+        let copied = self.copied.clone();
+        if let Some(copied) = copied.filter(|copied| copied.number == clipboard::number()) {
+            self.paste_copied(copied, destination, window, cx);
+            return;
+        }
+        self.copied = None;
+        if cfg!(test) {
+            self.message = Some(PRIVATE.into());
+            return;
+        }
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async { clipboard::get() })
+                .spawn(async {
+                    clipboard::get().map(|files| (files, clipboard::has_windows_items()))
+                })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(Some((files, number))) => {
+                Ok((Some((files, number)), _)) => {
                     let kind = if files.cut { Kind::Move } else { Kind::Copy };
                     let job = this.send(kind, files.paths, destination, window, cx);
                     if let Some(job) = job.filter(|_| files.cut) {
                         this.cuts.insert(job.id, number);
                     }
                 }
-                Ok(None) => {
+                Ok((None, true)) => this.paste_from_windows(destination, window, cx),
+                Ok((None, false)) => {
                     this.message = Some("There are no files on the clipboard.".into());
                     cx.notify();
                 }
@@ -423,6 +470,65 @@ impl Browser {
             });
         })
         .detach();
+    }
+
+    fn paste_copied(
+        &mut self,
+        copied: Copied,
+        destination: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(place) = copied.place else {
+            self.send(Kind::Copy, copied.paths, destination, window, cx);
+            return;
+        };
+        if remote::is_remote(&destination) || self.archive_at(&destination).is_some() {
+            self.message = Some("Extract the files to a folder first.".into());
+            cx.notify();
+            return;
+        }
+        self.extract_chosen(&place, &copied.paths, destination, window, cx);
+    }
+
+    /// Windows copies what has no path, such as files of a phone that were copied in Explorer.
+    fn paste_from_windows(
+        &mut self,
+        destination: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if remote::is_remote(&destination) || self.archive_at(&destination).is_some() {
+            self.message = Some("Copy the files to a folder on this PC first.".into());
+            cx.notify();
+            return;
+        }
+        let mut client = context::paste_client();
+        let target = destination.clone();
+        self.run_task(
+            format!("Copying to {}", name_of(&destination)),
+            None,
+            window,
+            cx,
+            move |control| {
+                take_over(&target, |folder| {
+                    let request = Request::Paste(folder.to_owned());
+                    client.call_until(&request, |_| {}, || control.is_cancelled())
+                })
+            },
+            move |this, (names, problem), _, cx| {
+                if this.tab().path == destination {
+                    this.tab_mut().reselect = names.first().cloned();
+                }
+                this.refresh(std::slice::from_ref(&destination), cx);
+                let done = format!("Copied {}.", items_text(names.len()));
+                this.message = Some(match problem {
+                    None => done.into(),
+                    Some(problem) if names.is_empty() => format!("Not copied: {problem}").into(),
+                    Some(problem) => format!("{done} Not everything: {problem}").into(),
+                });
+            },
+        );
     }
 
     // ---- Names ----
@@ -837,6 +943,50 @@ pub fn job_title(operation: &Operation) -> String {
     }
 }
 
+/// Lets `copy` fill a new folder in `target`, and then moves everything out of it to names that
+/// are free. Gives the new names, and what went wrong.
+fn take_over(
+    target: &Path,
+    copy: impl FnOnce(&Path) -> Result<(), HostError>,
+) -> (Vec<OsString>, Option<String>) {
+    let mut part = PathBuf::new();
+    for number in 0..100 {
+        part = target.join(format!(".bcm-w{:x}-{number}.part", std::process::id()));
+        match std::fs::create_dir(&part) {
+            Ok(()) => break,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists && number < 99 => {}
+            Err(error) => return (Vec::new(), Some(error.to_string())),
+        }
+    }
+    let mut problem = match copy(&part) {
+        Ok(()) => None,
+        // Windows has ended by itself, so what is there is complete.
+        Err(HostError::Shell(text)) => Some(text),
+        Err(error) => {
+            // Made above, so all of it is ours. Links in it are not followed.
+            let _ = std::fs::remove_dir_all(&part);
+            return (Vec::new(), Some(error.to_string()));
+        }
+    };
+    let mut names = Vec::new();
+    let mut take = || -> Result<(), String> {
+        for entry in std::fs::read_dir(&part).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = items::move_to_free_name(&entry.path(), target, &entry.file_name())
+                .map_err(|error| error.to_string())?;
+            names.extend(path.file_name().map(OsString::from));
+        }
+        Ok(())
+    };
+    if let Err(error) = take() {
+        problem = Some(format!("{error}. The rest is in {}", part.display()));
+    }
+    // Only works if it is empty.
+    let _ = std::fs::remove_dir(&part);
+    names.sort();
+    (names, problem)
+}
+
 fn summary(operation: &Operation, report: &Report) -> String {
     let verb = match operation.kind {
         Kind::Copy => "Copied",
@@ -872,6 +1022,39 @@ fn summary(operation: &Operation, report: &Report) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn items_from_windows_replace_nothing_and_leave_no_parts() {
+        let guard = tempfile::tempdir().unwrap();
+        let target = guard.path();
+        std::fs::write(target.join("a.jpg"), "old").unwrap();
+        let fill = |folder: &Path| {
+            std::fs::write(folder.join("a.jpg"), "new").unwrap();
+            std::fs::create_dir(folder.join("DCIM")).unwrap();
+            std::fs::write(folder.join("DCIM/b.jpg"), "b").unwrap();
+        };
+        let count = || std::fs::read_dir(target).unwrap().count();
+        // Stopped, or Windows has crashed: everything of it goes.
+        let (names, problem) = take_over(target, |folder| {
+            fill(folder);
+            Err(HostError::Stopped)
+        });
+        assert_eq!((names.len(), problem.as_deref()), (0, Some("stopped")));
+        assert_eq!(count(), 1);
+        // One item was skipped in the window of Windows: the others stay.
+        let (names, problem) = take_over(target, |folder| {
+            fill(folder);
+            Err(HostError::Shell("skipped".into()))
+        });
+        assert_eq!(names, ["DCIM", "a (2).jpg"]);
+        assert_eq!((problem.as_deref(), count()), (Some("skipped"), 3));
+        let read = |name: &str| std::fs::read_to_string(target.join(name)).unwrap();
+        assert_eq!(
+            (read("a.jpg"), read("a (2).jpg")),
+            ("old".into(), "new".into())
+        );
+        assert_eq!(read("DCIM/b.jpg"), "b");
+    }
 
     #[test]
     fn operations_are_described_honestly() {

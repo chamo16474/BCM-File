@@ -48,6 +48,46 @@ fn the_windows_menu_is_read_without_the_commands_we_have() {
     assert!(matches!(result, Err(HostError::Shell(_))));
 }
 
+#[test]
+#[ignore = "uses the real clipboard, so it runs only in CI"]
+fn what_explorer_copied_is_pasted() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
+    let guard = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(guard.path()).unwrap();
+    let root = std::path::PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let (from, to) = (root.join("from"), root.join("to"));
+    std::fs::create_dir_all(from.join("DCIM/inner")).unwrap();
+    std::fs::create_dir(&to).unwrap();
+    std::fs::write(from.join("DCIM/inner/a සිංහල.jpg"), "picture").unwrap();
+    // The same command as Ctrl+C in Explorer. The clipboard is empty after this program ends.
+    let script = format!(
+        "$i = (New-Object -ComObject Shell.Application).Namespace('{}').ParseName('DCIM'); \
+         $i.InvokeVerb('copy'); Start-Sleep 3; 'ready'; [void][Console]::In.ReadLine()",
+        from.display()
+    );
+    let mut explorer = Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", &script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut output = BufReader::new(explorer.stdout.take().unwrap());
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "ready");
+    let exe = env!("CARGO_BIN_EXE_bcm-shell-host").into();
+    let mut client = ShellClient::new(exe, Duration::from_secs(60));
+    let result = client.call(&Request::Paste(to.clone()), |_| {});
+    drop(explorer.stdin.take());
+    let _ = explorer.wait();
+    assert_eq!(result, Ok(()));
+    let copy = std::fs::read_to_string(to.join("DCIM/inner/a සිංහල.jpg")).unwrap();
+    assert_eq!(copy, "picture");
+    assert!(from.join("DCIM/inner/a සිංහල.jpg").exists());
+}
+
 /// The titles of all windows that can be seen.
 fn windows() -> Vec<(isize, String)> {
     use windows::Win32::Foundation::{HWND, LPARAM};

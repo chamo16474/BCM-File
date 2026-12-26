@@ -153,6 +153,10 @@ impl Storage for Dav {
         false
     }
 
+    fn is_late(&self) -> bool {
+        true
+    }
+
     fn full_path(&mut self, path: &str) -> Result<String> {
         Ok(if path == "." { "/" } else { path }.to_owned())
     }

@@ -168,7 +168,7 @@ fn perform(
 
 /// The shell changes some names, for example it drops a dot at the end. That could be another
 /// existing file, so only an exact match is accepted.
-fn item(path: &Path) -> std::result::Result<IShellItem, String> {
+pub fn item(path: &Path) -> std::result::Result<IShellItem, String> {
     // SAFETY: the name is null-terminated and lives through the call.
     let item: IShellItem = unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }
         .map_err(|error| error.message())?;

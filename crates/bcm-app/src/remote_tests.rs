@@ -168,6 +168,35 @@ fn files_are_copied_from_and_to_a_server(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn copy_and_paste_work_on_a_server(cx: &mut TestAppContext) {
+    let Some((mut fixture, _)) = open_server(cx, &["a.txt", "sub/c.txt"]) else {
+        return;
+    };
+    let to = fixture.root.join("to");
+    // Cutting is refused with the reason, and remembers nothing.
+    fixture.select("a.txt");
+    fixture.run(Command::Cut);
+    let message = fixture.read(|browser| browser.message.clone()).unwrap();
+    assert!(message.contains("not moved"), "{message}");
+    assert!(fixture.read(|browser| browser.copied.is_none()));
+
+    fixture.run(Command::SelectAll);
+    fixture.run(Command::Copy);
+    let message = fixture.read(|browser| browser.message.clone()).unwrap();
+    assert_eq!(message, "Ready to paste in BCM Files: 2 items");
+    fixture.run(Command::SwitchPane);
+    fixture.run(Command::Paste);
+    assert_eq!(fixture.wait_for_tasks(), "Copied 2 files.");
+    let read = |name: &str| fs::read_to_string(to.join(name)).unwrap();
+    assert_eq!(read("a.txt"), "text of a.txt");
+    assert_eq!(read("sub/c.txt"), "text of sub/c.txt");
+    // It can be pasted again, and replaces nothing.
+    fixture.run(Command::Paste);
+    assert_eq!(fixture.wait_for_tasks(), "Copied 2 files.");
+    assert_eq!(read("a (2).txt"), "text of a.txt");
+}
+
+#[gpui::test]
 fn nothing_else_touches_a_server(cx: &mut TestAppContext) {
     let Some((mut fixture, _)) = open_server(cx, &["a.txt"]) else {
         return;

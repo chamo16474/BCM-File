@@ -11,6 +11,7 @@ mod document;
 mod facts;
 mod menu;
 mod network;
+mod paste;
 mod recycle;
 mod share;
 mod thumbnail;
@@ -127,6 +128,11 @@ fn handle(request: Request) {
             }
             Err(error) => send(&Response::Failed(error.message())),
         },
+        Request::Paste(folder) => {
+            if let Err(message) = paste::into(&folder) {
+                send(&Response::Failed(message));
+            }
+        }
         Request::Properties(paths) => menu::properties(paths),
         Request::OpenWith(path) => menu::open_with(path),
         Request::Eject(drive) => menu::eject(drive),

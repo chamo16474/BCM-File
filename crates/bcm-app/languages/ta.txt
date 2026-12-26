@@ -361,3 +361,7 @@ Own buttons = சொந்தப் பொத்தான்கள்
 Delete this button = இந்தப் பொத்தானை நீக்கு
 Wallpaper = பின்னணிப் படம்
 Acrylic blurs what is behind the window, if Windows can. Wallpaper always blurs your desktop picture. = Windows ஆல் முடிந்தால் Acrylic சாளரத்தின் பின்னுள்ளதை மங்கலாக்கும். பின்னணிப் படம் எப்போதும் உங்கள் டெஸ்க்டாப் படத்தை மங்கலாக்கும்.
+Ready to paste in BCM Files: {} = BCM Files இல் ஒட்டத் தயார்: {1}
+Files can only be copied to and from there, not moved. = அங்கும் அங்கிருந்தும் கோப்புகளை நகலெடுக்க மட்டுமே முடியும், நகர்த்த முடியாது.
+Copy the files to a folder on this PC first. = முதலில் கோப்புகளை இந்தக் கணினியின் கோப்புறைக்கு நகலெடுக்கவும்.
+Extract the files to a folder first. = முதலில் கோப்புகளை ஒரு கோப்புறைக்குப் பிரித்தெடுக்கவும்.

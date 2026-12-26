@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::JobObjects::{
@@ -28,6 +28,8 @@ pub enum HostError {
     TimedOut,
     #[error("the Windows shell stopped unexpectedly")]
     Crashed,
+    #[error("stopped")]
+    Stopped,
     #[error("{0}")]
     Shell(String),
     #[error("the shell host cannot be started: {0}")]
@@ -76,8 +78,19 @@ impl ShellClient {
     pub fn call(
         &mut self,
         request: &Request,
-        mut on_answer: impl FnMut(Response),
+        on_answer: impl FnMut(Response),
     ) -> Result<(), HostError> {
+        self.call_until(request, on_answer, || false)
+    }
+
+    /// Like `call`, but ends the host when `stop` says so.
+    pub fn call_until(
+        &mut self,
+        request: &Request,
+        mut on_answer: impl FnMut(Response),
+        stop: impl Fn() -> bool,
+    ) -> Result<(), HostError> {
+        const LOOK: Duration = Duration::from_millis(200);
         let mut host = match self.host.take() {
             Some(host) => host,
             None => Host::start(&self.exe).map_err(|e| HostError::CannotStart(e.to_string()))?,
@@ -88,11 +101,21 @@ impl ShellClient {
         // On any early return `host` is dropped, which ends the process.
         writeln!(host.stdin, "{}", request.encode()).map_err(|_| HostError::Crashed)?;
         let mut failure = None;
+        let mut heard = Instant::now();
         loop {
-            match host.responses.recv_timeout(self.timeout) {
+            let left = self.timeout.saturating_sub(heard.elapsed());
+            let answer = host.responses.recv_timeout(left.min(LOOK));
+            if stop() {
+                return Err(HostError::Stopped);
+            }
+            if answer.is_ok() {
+                heard = Instant::now();
+            }
+            match answer {
                 Ok(Response::Done) => break,
                 Ok(Response::Failed(message)) => failure = Some(HostError::Shell(message)),
                 Ok(response) => on_answer(response),
+                Err(RecvTimeoutError::Timeout) if left > LOOK => {}
                 Err(RecvTimeoutError::Timeout) => return Err(HostError::TimedOut),
                 Err(RecvTimeoutError::Disconnected) => return Err(HostError::Crashed),
             }

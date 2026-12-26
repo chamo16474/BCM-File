@@ -361,3 +361,7 @@ Own buttons = ඔබේම බොත්තම්
 Delete this button = මෙම බොත්තම මකන්න
 Wallpaper = බිතුපත
 Acrylic blurs what is behind the window, if Windows can. Wallpaper always blurs your desktop picture. = Windows හට හැකි නම් Acrylic කවුළුව පිටුපස ඇති දේ බොඳ කරයි. බිතුපත සැමවිටම ඔබේ ඩෙස්ක්ටොප් පින්තූරය බොඳ කරයි.
+Ready to paste in BCM Files: {} = BCM Files හි ඇලවීමට සූදානම්: {1}
+Files can only be copied to and from there, not moved. = එතැනට සහ එතැනින් ගොනු පිටපත් කිරීම පමණක් කළ හැක, ගෙන යා නොහැක.
+Copy the files to a folder on this PC first. = පළමුව ගොනු මෙම පරිගණකයේ ෆෝල්ඩරයකට පිටපත් කරන්න.
+Extract the files to a folder first. = පළමුව ගොනු ෆෝල්ඩරයකට උපුටා ගන්න.

@@ -162,14 +162,18 @@ const ITEM: &[&[Part]] = &[
 /// Inside an archive.
 const PACKED: &[&[Part]] = &[
     &[One(Command::Open)],
-    &[One(Command::ExtractHere), One(Command::ExtractToOtherPane)],
+    &[
+        One(Command::Copy),
+        One(Command::ExtractHere),
+        One(Command::ExtractToOtherPane),
+    ],
     &[One(Command::Delete)],
     &[One(Command::SelectAll), One(Command::CopyPath)],
 ];
 /// On a server.
 const REMOTE: &[&[Part]] = &[
     &[One(Command::Open), One(Command::OpenInNewTab)],
-    &[One(Command::CopyToOtherPane)],
+    &[One(Command::Copy), One(Command::CopyToOtherPane)],
     &[One(Command::Rename), One(Command::Delete)],
     &[
         One(Command::NewFolder),
@@ -337,6 +341,11 @@ pub fn menu_client() -> ShellClient {
 /// menus still open meanwhile.
 pub fn network_client() -> ShellClient {
     ShellClient::new(history::host_program(), Duration::from_secs(30 * 60))
+}
+
+/// For copying with the progress window of Windows, which can take hours.
+pub fn paste_client() -> ShellClient {
+    ShellClient::new(history::host_program(), Duration::from_secs(24 * 60 * 60))
 }
 
 /// Symbols for commands of Windows that come without a picture.

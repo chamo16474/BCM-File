@@ -721,7 +721,7 @@ impl Fixture<'_> {
         });
     }
 
-    fn wait_for_tasks(&mut self) -> String {
+    pub fn wait_for_tasks(&mut self) -> String {
         self.wait("the end of the task", |browser| browser.tasks.is_empty());
         self.read(|browser| browser.message.clone().unwrap_or_default().to_string())
     }
@@ -770,6 +770,27 @@ fn archives_are_made_browsed_changed_and_extracted(cx: &mut TestAppContext) {
     window.wait_for_file(&out, true);
     window.wait_for_tasks();
     assert_eq!(fs::read_to_string(out).unwrap(), "text of box/deep/a.txt");
+
+    // So does copy and paste, also after leaving the archive.
+    // This name is in no other pane, so the click finds the right one.
+    window.go(archive.join("box/deep"));
+    window.select("a.txt");
+    window.run(Command::Copy);
+    let message = window.read(|browser| browser.message.clone()).unwrap();
+    assert_eq!(message, "Ready to paste in BCM Files: 1 item");
+    window.go(window.root.join("to"));
+    window.wait("the other folder", |browser| {
+        browser.tab().archive.is_none() && position(browser, "deep").is_some()
+    });
+    window.run(Command::Paste);
+    let message = window.wait_for_tasks();
+    assert_eq!(message, "Extracted 1 file to \"a.txt\".");
+    let copy = fs::read_to_string(window.root.join("to/a.txt")).unwrap();
+    assert_eq!(copy, "text of box/deep/a.txt");
+    window.go(archive.join("box"));
+    window.wait("the folder in it again", |browser| {
+        browser.tab().archive.is_some() && position(browser, "ශ්‍රී.txt").is_some()
+    });
 
     // Deleting asks, and changes only the archive.
     window.select("ශ්‍රී.txt");

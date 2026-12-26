@@ -10,6 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use bcm_ops::Control;
 use bcm_remote::{Client, Error, Kind, Server, delete, download, upload};
@@ -543,6 +544,54 @@ fn webdav_does_everything() {
     // The certificate is missing, so the password is not sent.
     let mut secure = connect(&format!("https://me@127.0.0.1:{port}"), "right").unwrap();
     assert!(secure.list("/dav").is_err());
+}
+
+/// Like many real servers: creates the file a moment after the other side has given up.
+fn late_dav(stream: TcpStream, files: Files) {
+    let mut start = [0; 4096];
+    let count = loop {
+        let count = stream.peek(&mut start).unwrap_or(0);
+        if count == 0 || start[..count].windows(9).any(|part| part == b" HTTP/1.1") {
+            break count;
+        }
+        thread::sleep(Duration::from_millis(1));
+    };
+    let start = String::from_utf8_lossy(&start[..count]).into_owned();
+    let Some(path) = start.strip_prefix("PUT ") else {
+        return dav(stream, files);
+    };
+    let path = decode(path.split(' ').next().unwrap());
+    let _ = (&stream).read_to_end(&mut Vec::new());
+    thread::sleep(Duration::from_millis(250));
+    files.lock().unwrap().insert(path, Some(Vec::new()));
+}
+
+#[test]
+fn a_stopped_upload_leaves_nothing_when_the_server_is_late() {
+    let (port, files) = listen(late_dav);
+    files.lock().unwrap().insert("/dav".to_owned(), None);
+    let mut client = connect(&format!("http://me@127.0.0.1:{port}"), "right").unwrap();
+    let guard = tempfile::tempdir().unwrap();
+    let source = guard.path().join("big");
+    fs::write(&source, vec![7; 60_000_000]).unwrap();
+    let control = Arc::new(Control::default());
+    let (stop, watched) = (control.clone(), files.clone());
+    let stopper = thread::spawn(move || {
+        while stop.bytes() == 0 {
+            thread::sleep(Duration::from_millis(1));
+        }
+        stop.cancel();
+        // It does appear, or this test would show nothing.
+        let end = Instant::now() + Duration::from_secs(10);
+        while watched.lock().unwrap().len() < 2 && Instant::now() < end {
+            thread::sleep(Duration::from_millis(1));
+        }
+        watched.lock().unwrap().len()
+    });
+    let result = upload(&mut client, &[source], "/dav", &control);
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert_eq!(stopper.join().unwrap(), 2, "the server was not late");
+    assert_eq!(client.list("/dav").unwrap().0, []);
 }
 
 #[test]

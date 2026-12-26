@@ -80,6 +80,11 @@ pub(crate) trait Storage: Send {
     fn is_whole(&self) -> bool {
         false
     }
+    /// Whether the server can still create a file shortly after its upload was given up,
+    /// because every request goes its own way.
+    fn is_late(&self) -> bool {
+        false
+    }
 }
 
 /// One connection to a server or device.
@@ -101,6 +106,10 @@ impl Client {
 
     pub(crate) fn is_whole(&self) -> bool {
         self.0.is_whole()
+    }
+
+    pub(crate) fn is_late(&self) -> bool {
+        self.0.is_late()
     }
 
     pub fn full_path(&mut self, path: &str) -> Result<String> {

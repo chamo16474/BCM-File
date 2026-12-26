@@ -7,6 +7,7 @@
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bcm_ops::Control;
 use bcm_ops::items::move_to_free_name;
@@ -302,12 +303,29 @@ fn put_file(
         Ok(_) => done.files += 1,
         // Has the name from above, so it can only be ours. A name without our mark could be
         // that of somebody else, and nothing appears there before it is complete.
-        Err(_) if !whole && !client.is_broken() => {
-            let _ = client.remove_file(&part);
-        }
+        Err(_) if !whole && !client.is_broken() => remove_part(client, &part),
         Err(_) => {}
     }
     result
+}
+
+/// The pauses in milliseconds before looking again for a file that a server created late.
+const LATE: [u64; 4] = [100, 200, 400, 800];
+
+fn remove_part(client: &mut Client, part: &str) {
+    let _ = client.remove_file(part);
+    if !client.is_late() {
+        return;
+    }
+    for pause in LATE {
+        std::thread::sleep(Duration::from_millis(pause));
+        match client.exists(part) {
+            Ok(true) => drop(client.remove_file(part)),
+            Ok(false) => {}
+            // The connection is gone, and more would only wait.
+            Err(_) => return,
+        }
+    }
 }
 
 /// Deletes for good. Links are removed, and what they point to stays.

@@ -17,6 +17,7 @@ use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
+use windows::Win32::UI::Shell::CFSTR_SHELLIDLIST;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
 };
@@ -175,6 +176,25 @@ pub fn get() -> Result<Option<(Files, u32)>> {
         .first_chunk::<4>()
         .is_some_and(|effect| u32::from_le_bytes(*effect) & DROPEFFECT_MOVE.0 != 0);
     Ok(paths.map(|paths| (Files { paths, cut }, number)))
+}
+
+/// Changes whenever anything is put on the clipboard. Reads only a number, so it never waits.
+pub fn number() -> u32 {
+    if cfg!(test) {
+        // Other programs use the real one meanwhile.
+        return 1;
+    }
+    // SAFETY: takes no arguments.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+/// Whether there are items without paths, such as those of a phone in Explorer.
+pub fn has_windows_items() -> bool {
+    // SAFETY: the name is null-terminated, and the clipboard need not be open.
+    unsafe {
+        let format = RegisterClipboardFormatW(CFSTR_SHELLIDLIST);
+        IsClipboardFormatAvailable(format).is_ok()
+    }
 }
 
 /// Empties the clipboard after cut files were moved, unless it has changed since.

@@ -44,7 +44,7 @@ use crate::history::{self, History, Shell};
 use crate::home::{drive_label, home, is_home};
 use crate::language::tr;
 use crate::launch;
-use crate::operations::{Confirmation, Naming, Rate};
+use crate::operations::{Confirmation, Copied, Naming, Rate};
 use crate::pages::Page;
 use crate::preview::{Preview, Thumbnails};
 use crate::remote::{self, Remote};
@@ -221,6 +221,8 @@ pub struct Browser {
     pub results_scroll: UniformListScrollHandle,
     pub archives: Archives,
     pub remote: Remote,
+    /// Copied items that cannot be on the clipboard.
+    pub copied: Option<Copied>,
     window: AnyWindowHandle,
     /// For our own files that belong to this computer.
     pub data_folder: PathBuf,
@@ -381,6 +383,7 @@ impl Browser {
             results_scroll: UniformListScrollHandle::new(),
             archives: Archives::default(),
             remote: Remote::default(),
+            copied: None,
             window: window.window_handle(),
             data_folder: journals.parent().map(Path::to_owned).unwrap_or_default(),
             known: Vec::new(),
@@ -1800,7 +1803,6 @@ pub fn works_in_archives(command: Command) -> bool {
     !matches!(
         command,
         Command::Cut
-            | Command::Copy
             | Command::Rename
             | Command::NewItem
             | Command::NewFolder
