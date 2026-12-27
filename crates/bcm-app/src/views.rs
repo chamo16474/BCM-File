@@ -25,8 +25,9 @@ use crate::browser::{Browser, lock};
 use crate::direction::Directed as _;
 use crate::format;
 use crate::remote::is_remote;
+use crate::sizes::{self, row_height};
 use crate::tab::{Pick, Tab};
-use crate::ui::{icon, item_icon, row_height};
+use crate::ui::icon;
 
 /// The width of one folder in the column view.
 const LEVEL: f32 = 230.;
@@ -294,13 +295,13 @@ impl Browser {
                 let (hover, active) = (theme.list_hover, theme.list_active);
                 let muted = theme.muted_foreground;
                 let entries = range.filter_map(|at| Some((at, level.entries.get(at)?)));
-                entries
+                let size = this.settings.list_icon as f32;
+                let rows = entries
                     .map(|(at, entry)| {
                         let name = format::name(entry, this.settings.show_extensions);
                         let on_way = child
                             .as_ref()
                             .is_some_and(|c| *c == entry.name.to_string_lossy().to_lowercase());
-                        let (glyph, color) = item_icon(entry, cx);
                         let (item, is_dir) = (folder.join(&entry.name), entry.is_dir());
                         div()
                             .id(at)
@@ -311,6 +312,7 @@ impl Browser {
                             .items_center()
                             .gap_2()
                             .h(row_height(&this.settings))
+                            .text_size(sizes::file_text(&this.settings))
                             .w_full()
                             .px_2()
                             .rounded(px(6.))
@@ -326,14 +328,16 @@ impl Browser {
                                     this.show_item(&item, window, cx);
                                 }
                             }))
-                            .child(icon(glyph).text_color(color))
+                            .child(this.item_symbol(&folder, entry, size))
                             .child(div().flex_1().min_w_0().truncate().child(name))
                             .children(
                                 is_dir
                                     .then(|| icon("\u{e76c}").text_size(px(9.)).text_color(muted)),
                             )
                     })
-                    .collect()
+                    .collect();
+                this.follow_thumbnails(cx);
+                rows
             }),
         );
         div()
@@ -432,16 +436,13 @@ impl Browser {
         let entry = tab.entry(selected);
         let large = entry.map(|entry| match pane == self.active_pane {
             true => self.render_content(entry, true, cx),
-            false => {
-                let (glyph, color) = item_icon(entry, cx);
-                div()
-                    .row()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(glyph).text_size(px(72.)).text_color(color))
-                    .into_any_element()
-            }
+            false => div()
+                .row()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .child(self.item_symbol(&tab.path, entry, 80.))
+                .into_any_element(),
         });
         div()
             .flex()

@@ -8,14 +8,13 @@ use std::path::{Path, PathBuf};
 use bcm_core::category::Category;
 use bcm_core::command::Command;
 use bcm_core::marks::Mark;
-use bcm_core::settings::{Column, Density, Place as ToolPlace, Settings, SortKey, ViewMode};
+use bcm_core::settings::{Column, Place as ToolPlace, Settings, SortKey, ViewMode};
 use bcm_fs::entry::{CloudState, Entry};
 use bcm_fs::places::{DriveKind, LINUX};
 use gpui::{
-    Action, AnyElement, App, Context, Div, ExternalPaths, Hsla, ImageSource, KeyBinding,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit,
-    Pixels, Role, SharedString, Stateful, Window, actions, div, img, prelude::*, px, relative,
-    transparent_black, uniform_list,
+    Action, AnyElement, App, Context, Div, ExternalPaths, Hsla, KeyBinding, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, Role, SharedString,
+    Stateful, Window, actions, div, prelude::*, px, relative, transparent_black, uniform_list,
 };
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement;
@@ -28,11 +27,13 @@ use crate::direction::{self, Directed as _, from_start, onward};
 use crate::drag::Dragged;
 use crate::format;
 use crate::group::{Row, Rows};
-use crate::home::{bar, drive_glyph, folder_look, fullness, home, is_home, known_look};
+use crate::home::{bar, drive_symbol, fullness, home, is_home};
 use crate::language::tr;
 use crate::marks::{dot, signs};
 use crate::remote::is_remote;
 use crate::repository::letter_color;
+use crate::sizes::{self, row_height};
+use crate::symbols::{of_known, symbol};
 use crate::tab::{LoadState, Pick, name_of};
 
 /// Runs a command from the registry.
@@ -46,17 +47,11 @@ actions!(
 );
 
 const ICON_FONT: &str = "Segoe Fluent Icons";
-pub const FOLDER: &str = "\u{e8b7}";
-const DOCUMENT: &str = "\u{e8a5}";
-pub const DRIVE: &str = "\u{eda2}";
-pub const NETWORK_DRIVE: &str = "\u{e8ce}";
-pub const LINUX_SYSTEM: &str = "\u{e756}";
-pub const CLOUD: &str = "\u{e753}";
-pub const PHONE: &str = "\u{e8ea}";
+const NETWORK_DRIVE: &str = "\u{e8ce}";
+const CLOUD: &str = "\u{e753}";
 const CHECK: &str = "\u{e73e}";
 const KEPT: &str = "\u{e930}";
-pub const STAR: &str = "\u{e734}";
-pub const CLOCK: &str = "\u{e81c}";
+const STAR: &str = "\u{e734}";
 const ADD: &str = "\u{e710}";
 const CLOSE: &str = "\u{e711}";
 const HOUSE: &str = "\u{e80f}";
@@ -64,9 +59,6 @@ const RIGHT: &str = "\u{e76c}";
 pub const DOWN: &str = "\u{e70d}";
 
 const LIST_WIDTH: f32 = 280.;
-const GRID_WIDTH: f32 = 132.;
-const GRID_HEIGHT: f32 = 128.;
-const PICTURE_SIZE: f32 = 88.;
 const RECENT_SHOWN: usize = 5;
 
 pub fn bind_keys(settings: &Settings, cx: &mut App) {
@@ -219,31 +211,6 @@ pub fn category_of(entry: &Entry) -> Category {
     }
 }
 
-/// The yellow that everybody knows. The accent color can be red, which looks like an error.
-pub fn folder_color(cx: &App) -> Hsla {
-    gpui::rgb(match cx.theme().mode.is_dark() {
-        true => 0xff_c83d,
-        false => 0xd4_8c00,
-    })
-    .into()
-}
-
-/// The picture and color for a kind of file.
-pub fn item_icon(entry: &Entry, cx: &App) -> (&'static str, Hsla) {
-    let theme = cx.theme();
-    match category_of(entry) {
-        Category::Folder => ("\u{e8d5}", folder_color(cx)),
-        Category::Image => ("\u{e91b}", theme.green),
-        Category::Video => ("\u{e714}", theme.magenta),
-        Category::Audio => ("\u{e8d6}", theme.cyan),
-        Category::Document => (DOCUMENT, theme.blue),
-        Category::Code => ("\u{e943}", theme.yellow),
-        Category::Archive => ("\u{f012}", theme.yellow),
-        Category::Program => ("\u{ecaa}", theme.muted_foreground),
-        Category::Other => ("\u{e7c3}", theme.muted_foreground),
-    }
-}
-
 /// A flat button with hover color, label for screen readers, and tooltip.
 pub fn button(
     id: impl Into<gpui::ElementId>,
@@ -278,8 +245,8 @@ struct Place {
     section: &'static str,
     /// Position in its section, before filtering.
     index: usize,
-    glyph: &'static str,
-    color: Hsla,
+    /// The name of its picture in `symbols`.
+    symbol: &'static str,
     label: String,
     path: PathBuf,
     depth: usize,
@@ -288,13 +255,6 @@ struct Place {
     /// The used part of a drive from zero to one, whether it is almost full, and the free
     /// space in words: short, and with the size of the drive.
     used: Option<(f32, bool, String, String)>,
-}
-
-pub fn row_height(settings: &Settings) -> Pixels {
-    match settings.density {
-        Density::Compact => px(24.),
-        Density::Comfortable => px(32.),
-    }
 }
 
 fn column_title(column: Column) -> &'static str {
@@ -307,18 +267,20 @@ fn column_title(column: Column) -> &'static str {
     }
 }
 
-fn column_width(column: Column) -> Pixels {
-    match column {
-        Column::Modified | Column::Created => px(140.),
-        Column::Type => px(110.),
-        Column::Size => px(90.),
-        Column::Status => px(60.),
-    }
+/// `stretch` is 1 for the usual size of the text.
+fn column_width(column: Column, stretch: f32) -> Pixels {
+    let width = match column {
+        Column::Modified | Column::Created => 140.,
+        Column::Type => 110.,
+        Column::Size => 90.,
+        Column::Status => 60.,
+    };
+    px((width * stretch).round())
 }
 
 /// The columns that fit beside the name. The least useful ones make way first, so the name
 /// always stays readable.
-fn fitting_columns(columns: &[Column], width: f32) -> Vec<Column> {
+fn fitting_columns(columns: &[Column], width: f32, stretch: f32) -> Vec<Column> {
     const NAME_WIDTH: f32 = 200.;
     const GAP: f32 = 8.;
     let mut shown = columns.to_vec();
@@ -331,9 +293,9 @@ fn fitting_columns(columns: &[Column], width: f32) -> Vec<Column> {
     ] {
         let used: f32 = shown
             .iter()
-            .map(|c| f32::from(column_width(*c)) + GAP)
+            .map(|c| f32::from(column_width(*c, stretch)) + GAP)
             .sum();
-        if used + NAME_WIDTH <= width {
+        if used + NAME_WIDTH * stretch <= width {
             break;
         }
         shown.retain(|c| *c != column);
@@ -369,13 +331,17 @@ impl Browser {
             - 24.
     }
 
+    fn list_width(&self) -> f32 {
+        (LIST_WIDTH * sizes::stretch(&self.settings)).round() + self.settings.list_icon as f32 - 20.
+    }
+
     /// The number of items side by side in a pane.
     pub fn row_length(&self, pane: usize, window: &Window) -> usize {
         let shown = &self.panes[pane];
         let item = match shown.tabs[shown.active].view.mode {
             ViewMode::Details | ViewMode::Columns => return 1,
-            ViewMode::List => LIST_WIDTH,
-            ViewMode::Grid | ViewMode::Gallery => GRID_WIDTH,
+            ViewMode::List => self.list_width(),
+            mode => sizes::cell(&self.settings, mode == ViewMode::Gallery).width,
         };
         (self.pane_width(pane, window) / item).max(1.) as usize
     }
@@ -564,10 +530,7 @@ impl Browser {
                 let active = index == active_tab;
                 let theme = cx.theme();
                 let (hover, background, ring) = (theme.list_hover, self.sheet(cx), theme.ring);
-                let (glyph, color) = match is_home(&tab.path) {
-                    true => (HOUSE, theme.primary),
-                    false => folder_look(cx),
-                };
+                let picture = if is_home(&tab.path) { "home" } else { "folder" };
                 let full_path: SharedString = tab.path.to_string_lossy().into_owned().into();
                 div()
                     .id(("tab", tab.id as usize))
@@ -599,7 +562,7 @@ impl Browser {
                             this.close_tab(pane, index, window, cx)
                         }),
                     )
-                    .child(icon(glyph).text_color(color))
+                    .child(symbol(picture, 18.))
                     .child(div().min_w_0().truncate().text_sm().child(tab.title()))
                     .child(
                         button(("close", tab.id as usize), "Close tab", cx)
@@ -640,42 +603,40 @@ impl Browser {
         let filter = self.sidebar_input.read(cx).value().to_lowercase();
         let recent = &self.settings.recent[..self.settings.recent.len().min(RECENT_SHOWN)];
         let groups = [
-            ("Favorites", STAR, &self.settings.favorites[..]),
-            ("Recent", CLOCK, recent),
+            ("Favorites", "star", &self.settings.favorites[..]),
+            ("Recent", "clock", recent),
         ];
-        let accent = cx.theme().primary;
         // Without a heading, above everything else.
         let mut places = vec![Place {
             section: "",
             index: 0,
-            glyph: HOUSE,
-            color: accent,
+            symbol: "home",
             label: name_of(&home()),
             path: home(),
             depth: 0,
             expanded: None,
             used: None,
         }];
-        places.extend(self.known.iter().enumerate().map(|(index, (kind, path))| {
-            let (glyph, color) = known_look(*kind, cx);
-            Place {
-                section: "Your folders",
-                index,
-                glyph,
-                color,
-                label: name_of(path),
-                path: path.clone(),
-                depth: 0,
-                expanded: None,
-                used: None,
-            }
-        }));
-        for (section, glyph, paths) in groups {
+        places.extend(
+            self.known
+                .iter()
+                .enumerate()
+                .map(|(index, (kind, path))| Place {
+                    section: "Your folders",
+                    index,
+                    symbol: of_known(*kind),
+                    label: name_of(path),
+                    path: path.clone(),
+                    depth: 0,
+                    expanded: None,
+                    used: None,
+                }),
+        );
+        for (section, symbol, paths) in groups {
             places.extend(paths.iter().enumerate().map(|(index, path)| Place {
                 section,
                 index,
-                glyph,
-                color: accent,
+                symbol,
                 label: name_of(path),
                 path: path.clone(),
                 depth: 0,
@@ -685,18 +646,17 @@ impl Browser {
         }
         for (index, row) in self.tree_rows().into_iter().enumerate() {
             let drive = self.drives.iter().find(|drive| drive.root == row.path);
-            let (glyph, color) = match drive {
-                Some(drive) => (drive_glyph(drive), accent),
-                None if row.depth == 0 && row.path.starts_with(LINUX) => (LINUX_SYSTEM, accent),
-                None if row.depth == 0 && is_remote(&row.path) => (PHONE, accent),
-                None if row.depth == 0 => (CLOUD, accent),
-                None => folder_look(cx),
+            let symbol = match drive {
+                Some(drive) => drive_symbol(drive),
+                None if row.depth == 0 && row.path.starts_with(LINUX) => "linux",
+                None if row.depth == 0 && is_remote(&row.path) => "phone",
+                None if row.depth == 0 => "cloud",
+                None => "folder",
             };
             places.push(Place {
                 section: "This PC",
                 index,
-                glyph,
-                color,
+                symbol,
                 label: row.label,
                 path: row.path,
                 depth: row.depth,
@@ -882,7 +842,7 @@ impl Browser {
             .row()
             .items_center()
             .gap_1()
-            .h(row_height(&self.settings))
+            .h(sizes::sidebar_row(&self.settings))
             .pad_start(px(match place.expanded {
                 Some(_) => 14. * place.depth as f32,
                 None => 6.,
@@ -917,14 +877,14 @@ impl Browser {
             .relative()
             .children(line)
             .children(arrow)
-            .child(icon(place.glyph).text_color(place.color))
+            .child(symbol(place.symbol, sizes::sidebar_icon(&self.settings)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .pad_start(px(4.))
                     .truncate()
-                    .text_sm()
+                    .text_size(px(self.settings.sidebar_text as f32))
                     .child(place.label),
             )
             .children(free)
@@ -979,9 +939,7 @@ impl Browser {
                 .justify_center()
                 .gap_2()
                 .text_color(cx.theme().muted_foreground)
-                .when(empty, |content| {
-                    content.child(icon(FOLDER).text_size(px(48.)).text_color(folder_color(cx)))
-                })
+                .when(empty, |content| content.child(symbol("folder", 72.)))
                 .child(tr(message))
                 .when(empty, |content| {
                     let action = |(command, text): (Command, &'static str),
@@ -1133,6 +1091,7 @@ impl Browser {
                 })
         };
         let shown = self.shown_columns(pane, window);
+        let stretch = sizes::stretch(&self.settings);
         let columns = shown.into_iter().enumerate().map(|(index, column)| {
             let key = match column {
                 Column::Modified => Some(SortKey::Modified),
@@ -1142,7 +1101,7 @@ impl Browser {
             };
             title(index + 1, column_title(column), key)
                 .flex_none()
-                .w(column_width(column))
+                .w(column_width(column, stretch))
                 .when(column == Column::Size, |title| {
                     title.justify_end().pad_end(px(12.))
                 })
@@ -1204,7 +1163,8 @@ impl Browser {
         if !self.in_onedrive(&tab.path) {
             columns.retain(|column| *column != Column::Status);
         }
-        fitting_columns(&columns, self.pane_width(pane, window))
+        let stretch = sizes::stretch(&self.settings);
+        fitting_columns(&columns, self.pane_width(pane, window), stretch)
     }
 
     /// As high as the other rows, which the virtual list requires.
@@ -1214,7 +1174,7 @@ impl Browser {
         let end = groups.get(group + 1);
         let end = end.map_or(tab.shown.order.len(), |next| next.start);
         let height = match tab.view.mode {
-            ViewMode::Grid | ViewMode::Gallery => px(GRID_HEIGHT),
+            ViewMode::Grid | ViewMode::Gallery => px(sizes::cell(&self.settings, false).height),
             ViewMode::Details | ViewMode::List | ViewMode::Columns => row_height(&self.settings),
         };
         let title = groups[group].title.clone();
@@ -1267,7 +1227,6 @@ impl Browser {
         let theme = cx.theme();
         let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
         let name = format::name(entry, self.settings.show_extensions);
-        let (glyph, color) = item_icon(entry, cx);
         let selected = tab.marked.contains(&position);
         // The accent color can be anything, so gray text on it could be hard to read.
         let quiet = if selected {
@@ -1293,6 +1252,7 @@ impl Browser {
             .items_center()
             .px_1()
             .rounded(px(6.))
+            .text_size(sizes::file_text(&self.settings))
             .border_1()
             .border_color(if outlined { ring } else { transparent_black() })
             .when(entry.is_hidden(), |item| item.opacity(0.6))
@@ -1371,69 +1331,65 @@ impl Browser {
                     div()
                         .flex_none()
                         .w(px(14.))
-                        .text_sm()
+                        .text_size(sizes::column_text(&self.settings))
                         .text_color(letter_color(letter, cx))
                         .child(letter.to_string())
                 }))
         };
+        let small = || {
+            let size = self.settings.list_icon as f32;
+            self.item_symbol(&tab.path, entry, size)
+        };
+        let stretch = sizes::stretch(&self.settings);
         match tab.view.mode {
             ViewMode::Grid | ViewMode::Gallery => {
+                let cell = sizes::cell(&self.settings, tab.view.mode == ViewMode::Gallery);
                 item.flex_col()
                     .justify_center()
                     .gap_1()
-                    .w(px(GRID_WIDTH))
-                    .h(px(GRID_HEIGHT))
+                    .w(px(cell.width))
+                    .h(px(cell.height))
                     .child(
                         div()
                             .row()
                             .flex_none()
-                            .size(px(PICTURE_SIZE))
+                            .size(px(cell.picture))
                             .items_center()
                             .justify_center()
-                            .map(|frame| match self.thumbnail(&tab.path, entry) {
-                                Some(image) => frame.child(
-                                    img(ImageSource::Render(image))
-                                        .debug_selector(|| {
-                                            format!("thumbnail-{}", entry.name.to_string_lossy())
-                                        })
-                                        .size_full()
-                                        .object_fit(ObjectFit::ScaleDown)
-                                        .rounded(px(4.)),
-                                ),
-                                None => match self.type_icon(entry) {
-                                    Some(image) => frame.child(
-                                        img(ImageSource::Render(image))
-                                            .size(px(64.))
-                                            .object_fit(ObjectFit::ScaleDown),
-                                    ),
-                                    None => frame
-                                        .child(icon(glyph).text_size(px(48.)).text_color(color)),
-                                },
-                            }),
+                            .child(self.grid_picture(&tab.path, entry, cell.picture)),
                     )
                     .child(
                         div()
                             .row()
                             .w_full()
-                            .items_center()
+                            // Names begin at the same height, also if some need more lines.
+                            .h(px(cell.lines as f32 * cell.line_height))
+                            .line_height(px(cell.line_height))
+                            .items_start()
                             .justify_center()
                             .gap_1()
-                            .text_sm()
                             .children(mark.and_then(|mark| mark.color).map(|color| dot(color, cx)))
-                            .child(div().min_w_0().truncate().text_center().child(name)),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_center()
+                                    .text_ellipsis()
+                                    .line_clamp(cell.lines)
+                                    .child(name),
+                            ),
                     )
             }
             ViewMode::List => item
                 .gap_2()
-                .w(px(LIST_WIDTH))
+                .w(px(self.list_width()))
                 .h(row_height(&self.settings))
-                .child(icon(glyph).text_color(color))
+                .child(small())
                 .child(label()),
             ViewMode::Columns => item
                 .gap_2()
                 .w_full()
                 .h(row_height(&self.settings))
-                .child(icon(glyph).text_color(color))
+                .child(small())
                 .child(label())
                 .children(
                     entry
@@ -1444,14 +1400,14 @@ impl Browser {
                 .gap_2()
                 .w_full()
                 .h(row_height(&self.settings))
-                .child(icon(glyph).text_color(color))
+                .child(small())
                 .child(label())
                 .children(columns.iter().map(|&column| {
                     let cell = div()
                         .flex_none()
-                        .w(column_width(column))
+                        .w(column_width(column, stretch))
                         .truncate()
-                        .text_sm()
+                        .text_size(sizes::column_text(&self.settings))
                         .text_color(quiet)
                         .when(column == Column::Size, |cell| {
                             cell.text_end().pad_end(px(12.))
@@ -1552,11 +1508,7 @@ impl Browser {
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .child(
-                    icon(FOLDER)
-                        .text_size(px(48.))
-                        .text_color(cx.theme().primary),
-                )
+                .child(symbol("folder", 64.))
                 .children(crate::about().lines().map(str::to_owned))
                 .child(
                     button("close-about", "Close", cx)
@@ -1941,11 +1893,7 @@ impl Render for Browser {
                         .items_center()
                         .gap_2()
                         .text_xs()
-                        .child(
-                            icon("\u{e8d5}")
-                                .text_size(px(14.))
-                                .text_color(folder_color(cx)),
-                        )
+                        .child(symbol("folder", 16.))
                         .child("BCM Files"),
                 ),
             )
@@ -2001,12 +1949,14 @@ mod tests {
     #[test]
     fn narrow_panes_drop_columns_to_keep_the_name() {
         let all = [Column::Status, Column::Modified, Column::Type, Column::Size];
-        assert_eq!(fitting_columns(&all, 900.), all);
+        assert_eq!(fitting_columns(&all, 900., 1.), all);
         assert_eq!(
-            fitting_columns(&all, 456.),
+            fitting_columns(&all, 456., 1.),
             [Column::Modified, Column::Size]
         );
-        assert!(fitting_columns(&all, 220.).is_empty());
+        assert!(fitting_columns(&all, 220., 1.).is_empty());
+        // Larger text needs wider columns, so fewer of them fit.
+        assert!(fitting_columns(&all, 900., 1.8).len() < all.len());
     }
 
     #[test]

@@ -29,12 +29,106 @@ pub enum ThemeChoice {
     Dark,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The height of rows in settings of older versions. `Measure` took its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Density {
     Compact,
-    #[default]
     Comfortable,
+}
+
+/// What stands for a file where there is no picture of its content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileIcons {
+    /// The icon of the program that opens it. Types without a program get a drawn page.
+    #[default]
+    Programs,
+    /// A page in the color of its type.
+    Drawn,
+}
+
+/// Every size that the user can choose, in pixels unless it says otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Measure {
+    /// How bright the gray behind the files is in the dark theme, from black to 255.
+    Shade,
+    InterfaceText,
+    FileText,
+    SidebarText,
+    ListIcon,
+    /// Added to the height that text and icon need.
+    RowSpacing,
+    SidebarSpacing,
+    /// The longer side of a picture in the grid.
+    GridPicture,
+    GridSpacing,
+    /// Lines of a name in the grid.
+    NameLines,
+}
+
+impl Measure {
+    pub const ALL: [Self; 10] = [
+        Self::Shade,
+        Self::InterfaceText,
+        Self::FileText,
+        Self::SidebarText,
+        Self::ListIcon,
+        Self::RowSpacing,
+        Self::SidebarSpacing,
+        Self::GridPicture,
+        Self::GridSpacing,
+        Self::NameLines,
+    ];
+
+    /// The least, the most, and the step between two values.
+    pub const fn range(self) -> (u32, u32, u32) {
+        match self {
+            Self::Shade => (0, 48, 2),
+            // More would not fit into the buttons and lines around it.
+            Self::InterfaceText => (12, 20, 1),
+            Self::FileText => (10, 28, 1),
+            Self::SidebarText => (10, 24, 1),
+            Self::ListIcon => (12, 48, 2),
+            Self::RowSpacing | Self::SidebarSpacing => (0, 32, 1),
+            Self::GridPicture => (48, 256, 8),
+            Self::GridSpacing => (0, 48, 2),
+            Self::NameLines => (1, 4, 1),
+        }
+    }
+
+    pub const fn get(self, settings: &Settings) -> u32 {
+        match self {
+            Self::Shade => settings.dark_shade,
+            Self::InterfaceText => settings.interface_text,
+            Self::FileText => settings.file_text,
+            Self::SidebarText => settings.sidebar_text,
+            Self::ListIcon => settings.list_icon,
+            Self::RowSpacing => settings.row_spacing,
+            Self::SidebarSpacing => settings.sidebar_spacing,
+            Self::GridPicture => settings.grid_picture,
+            Self::GridSpacing => settings.grid_spacing,
+            Self::NameLines => settings.name_lines,
+        }
+    }
+
+    /// Values outside the range become the nearest one inside.
+    pub fn set(self, settings: &mut Settings, value: u32) {
+        let (least, most, _) = self.range();
+        let place = match self {
+            Self::Shade => &mut settings.dark_shade,
+            Self::InterfaceText => &mut settings.interface_text,
+            Self::FileText => &mut settings.file_text,
+            Self::SidebarText => &mut settings.sidebar_text,
+            Self::ListIcon => &mut settings.list_icon,
+            Self::RowSpacing => &mut settings.row_spacing,
+            Self::SidebarSpacing => &mut settings.sidebar_spacing,
+            Self::GridPicture => &mut settings.grid_picture,
+            Self::GridSpacing => &mut settings.grid_spacing,
+            Self::NameLines => &mut settings.name_lines,
+        };
+        *place = value.clamp(least, most);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,7 +314,23 @@ pub struct Settings {
     /// Mirrors the window, for languages such as Arabic and Hebrew.
     pub right_to_left: bool,
     pub theme: ThemeChoice,
-    pub density: Density,
+    /// Only read, from older versions.
+    #[serde(skip_serializing)]
+    pub density: Option<Density>,
+    pub file_icons: FileIcons,
+    /// The icon of the program in the corner of a thumbnail.
+    pub program_badge: bool,
+    // The sizes. `Measure` has their limits.
+    pub dark_shade: u32,
+    pub interface_text: u32,
+    pub file_text: u32,
+    pub sidebar_text: u32,
+    pub list_icon: u32,
+    pub row_spacing: u32,
+    pub sidebar_spacing: u32,
+    pub grid_picture: u32,
+    pub grid_spacing: u32,
+    pub name_lines: u32,
     pub show_hidden: bool,
     pub show_extensions: bool,
     pub show_sidebar: bool,
@@ -295,7 +405,19 @@ impl Default for Settings {
             language: Language::default(),
             right_to_left: false,
             theme: ThemeChoice::default(),
-            density: Density::default(),
+            density: None,
+            file_icons: FileIcons::default(),
+            program_badge: true,
+            dark_shade: 24,
+            interface_text: 16,
+            file_text: 15,
+            sidebar_text: 14,
+            list_icon: 20,
+            row_spacing: COMFORTABLE.0,
+            sidebar_spacing: COMFORTABLE.1,
+            grid_picture: 96,
+            grid_spacing: 12,
+            name_lines: 2,
             show_hidden: false,
             show_extensions: true,
             show_sidebar: true,
@@ -336,6 +458,9 @@ impl Default for Settings {
 }
 
 const MAX_RECENT: usize = 20;
+/// The spacing of rows in the list and in the sidebar.
+const COMFORTABLE: (u32, u32) = (12, 13);
+const COMPACT: (u32, u32) = (4, 5);
 /// 1: "New" with its list took the place of "New folder".
 const TOOLBAR_VERSION: u32 = 1;
 
@@ -347,8 +472,23 @@ impl Settings {
         }
     }
 
+    pub fn is_compact(&self) -> bool {
+        self.row_spacing <= (COMPACT.0 + COMFORTABLE.0) / 2
+    }
+
+    pub fn set_compact(&mut self, compact: bool) {
+        (self.row_spacing, self.sidebar_spacing) = if compact { COMPACT } else { COMFORTABLE };
+    }
+
     /// Brings settings of older versions up to date, once. What the user changes later stays.
     fn upgrade(&mut self) {
+        if let Some(density) = self.density.take() {
+            self.set_compact(density == Density::Compact);
+        }
+        // Somebody can have written anything into the file.
+        for measure in Measure::ALL {
+            measure.set(self, measure.get(self));
+        }
         let new = Command::NewItem.id();
         if self.toolbar_version < 1 && !self.toolbar.iter().any(|id| id == new) {
             let old = Command::NewFolder.id();
@@ -498,6 +638,34 @@ mod tests {
         settings.toolbar = vec!["new.folder".into()];
         file.save(&settings).unwrap();
         assert_eq!(file.load().unwrap().toolbar, ["new.folder"]);
+    }
+
+    #[test]
+    fn sizes_come_from_older_settings_and_stay_in_their_limits() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        std::fs::write(&path, "density = \"compact\"\ngrid-picture = 100000\n").unwrap();
+        let mut file = SettingsFile::new(path);
+        let mut settings = file.load().unwrap();
+        assert!(settings.is_compact() && settings.density.is_none());
+        assert_eq!(settings.grid_picture, 256);
+        // The old value is gone, so it cannot undo what the user chooses now.
+        settings.row_spacing = 20;
+        file.save(&settings).unwrap();
+        assert_eq!(file.load().unwrap(), settings);
+    }
+
+    #[test]
+    fn every_size_has_a_usual_value_that_the_slider_can_reach() {
+        let mut settings = Settings::default();
+        for measure in Measure::ALL {
+            let (least, most, step) = measure.range();
+            let usual = measure.get(&settings);
+            assert!((least..=most).contains(&usual), "{measure:?}");
+            assert_eq!((usual - least) % step, 0, "{measure:?}");
+            measure.set(&mut settings, most + 1);
+            assert_eq!(measure.get(&settings), most, "{measure:?}");
+        }
     }
 
     #[test]

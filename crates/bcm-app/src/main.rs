@@ -41,6 +41,8 @@ mod remote_tests;
 mod repository;
 mod search;
 mod settings_page;
+mod sizes;
+mod symbols;
 mod tab;
 mod tasks;
 mod toolbar;

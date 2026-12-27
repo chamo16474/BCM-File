@@ -13,8 +13,7 @@ use std::time::{Duration, Instant};
 use bcm_core::command::Command;
 use bcm_core::marks::Marks;
 use bcm_core::settings::{
-    Backdrop, Column, Density, PaneSession, Session, Settings, SettingsFile, SortKey, ThemeChoice,
-    ViewMode,
+    Backdrop, Column, PaneSession, Session, Settings, SettingsFile, SortKey, ThemeChoice, ViewMode,
 };
 use bcm_fs::arrange::{Arrangement, arrange};
 use bcm_fs::entry::Entry;
@@ -320,7 +319,7 @@ impl Browser {
             phones: Vec::new(),
             expanded: HashSet::new(),
             children: HashMap::new(),
-            palette: Palette::new(false, None, true),
+            palette: Palette::new(false, 0, None, true),
             backdrop: None,
             wallpaper: Wallpaper::default(),
             conditions: Conditions::read(),
@@ -1335,10 +1334,14 @@ impl Browser {
             false => Backdrop::Solid,
         };
         let clear = (wanted != Backdrop::Solid).then_some(self.settings.translucency);
-        self.palette = Palette::new(dark, clear, self.settings.clear_list);
+        let shade = self.settings.dark_shade;
+        self.palette = Palette::new(dark, shade, clear, self.settings.clear_list);
         if !self.conditions.high_contrast {
-            self.palette.apply(dark, cx);
+            self.palette.apply(dark, shade, cx);
         }
+        // All texts and gaps outside the list of files grow with it.
+        let text = gpui::px(self.settings.interface_text as f32);
+        Theme::update(cx, |theme| theme.font_size = text);
         if let Err(error) = appearance::set_dark_frame(window, dark) {
             tracing::warn!("title bar theme: {error}");
         }
@@ -1357,7 +1360,7 @@ impl Browser {
                 theme.list_active = accent.opacity(if clear.is_some() { 0.4 } else { 0.25 });
             });
         }
-        let base = Palette::new(dark, None, false).window;
+        let base = Palette::new(dark, shade, None, false).window;
         if self.backdrop != Some((wanted, base)) {
             self.backdrop = Some((wanted, base));
             appearance::set_backdrop(window, wanted, base);
@@ -1585,6 +1588,7 @@ impl Browser {
             Command::GoHome | Command::Back | Command::Forward | Command::Up => {}
             Command::Refresh => {
                 let id = self.tab().id;
+                self.forget_program_icons();
                 self.load(id, cx);
                 self.find_places(cx);
             }
@@ -1646,10 +1650,8 @@ impl Browser {
                 self.save(cx);
             }
             Command::ToggleDensity => {
-                self.settings.density = match self.settings.density {
-                    Density::Compact => Density::Comfortable,
-                    Density::Comfortable => Density::Compact,
-                };
+                self.settings.set_compact(!self.settings.is_compact());
+                self.show_sizes(window, cx);
                 self.save(cx);
             }
             Command::ThemeLight => self.set_theme(ThemeChoice::Light, window, cx),

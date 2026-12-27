@@ -150,7 +150,7 @@ fn handle(request: Request) {
         }
         Request::Thumbnail(path, size) => send_picture(thumbnail::read(&path, size)),
         Request::Icon(path, size) => send_picture(thumbnail::icon(&path, size)),
-        Request::TypeIcon(ending) => send_picture(thumbnail::type_icon(&ending)),
+        Request::AppIcon(ending, size) => send_picture(apps::default_icon(&ending, size)),
         // It can ask for a password, so this thread must go on. The app waits for the answer,
         // and sends nothing else to this process before it.
         Request::Network(action, drive) => {

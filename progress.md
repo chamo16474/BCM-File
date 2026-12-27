@@ -44,6 +44,15 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-27
 
+- **New icons:** all files, folders, drives and places have colored pictures of our own, drawn as vectors, so they are
+  sharp in every size. The style follows the pictures that the owner sent. Nothing was copied from Icons8.
+- **Icons of programs:** lists show the icon of the program that opens a file, and thumbnails have it in the corner at
+  the bottom. Types without a default program show the colored page. Both can be switched off in the settings.
+  Seen with VS Code, Word, Excel and Media Player. **Not tested:** programs that were chosen in the Windows settings
+  for "Default apps", because this account has none.
+- **Settings, "Text and spacing":** size of the text for files, sidebar and everything else, icons, space between rows,
+  size and space of the grid, and lines for a name. The old "Row height" is still there as a quick choice.
+- **Darker background** in the dark theme, with a slider in "Appearance".
 - **Setup with an installation wizard:** welcome, license, folder and desktop shortcut, progress, and finish with
   "Start BCM Files now". These are the wizard pages of Windows itself, so there is no new dependency. It needs no
   administrator. An existing version is updated in its folder. The desktop shortcut is removed with the program, but

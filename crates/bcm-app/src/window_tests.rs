@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bcm_core::command::Command;
-use bcm_core::settings::{Density, PaneSession, Session, Settings, SettingsFile, ThemeChoice};
+use bcm_core::settings::{PaneSession, Session, Settings, SettingsFile, ThemeChoice};
 use bcm_shell_host::ShellClient;
 use gpui::{
     AppContext as _, Bounds, Entity, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke,
@@ -359,6 +359,93 @@ fn permanent_deletion_asks_first(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn programs_stand_for_files_and_in_the_corner_of_thumbnails(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["note.txt", "odd.unknown"]);
+    let wide = image::RgbImage::from_pixel(400, 100, image::Rgb([0u8, 200, 0]));
+    wide.save(window.root.join("from/a.png")).unwrap();
+    window.wait("the picture", |browser| {
+        position(browser, "a.png").is_some()
+    });
+    // Without an answer from Windows, the drawn pages are there.
+    window.bounds("a.png");
+    assert!(window.debug_bounds("symbol-note.txt").is_some());
+    let badge = crate::sizes::badge(96.);
+    window.read(|browser| {
+        browser.set_program_icon("txt", 40);
+        browser.set_program_icon("png", (badge * 2.) as u32);
+    });
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let icon = window.debug_bounds("program-note.txt").unwrap();
+    assert_eq!(icon.size.width, px(20.));
+    assert!(window.debug_bounds("symbol-odd.unknown").is_some());
+
+    window.run(Command::ViewGrid);
+    window.wait("the thumbnail", |browser| {
+        let entry = browser.tab().entry(position(browser, "a.png").unwrap());
+        let folder = &browser.tab().path;
+        browser.thumbnail(folder, entry.unwrap()).is_some()
+    });
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let picture = window.debug_bounds("thumbnail-a.png").unwrap();
+    assert_eq!(
+        (picture.size.width, picture.size.height),
+        (px(96.), px(24.))
+    );
+    // At the right end below, over the picture itself and not over its empty frame.
+    let corner = window.debug_bounds("badge-a.png").unwrap();
+    assert!(corner.right() > picture.right() && corner.left() > picture.center().x);
+    assert!(corner.bottom() > picture.bottom() && corner.top() < picture.bottom());
+
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |this, _| this.settings.program_badge = false);
+        window.refresh();
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("badge-a.png").is_none());
+}
+
+#[gpui::test]
+fn every_size_can_be_changed_and_reset(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "b.txt"]);
+    let row = window.bounds("a.txt").size.height;
+    let side = window.debug_bounds("sidebar").unwrap();
+    window.simulate_keystrokes("ctrl-,");
+    let topic = window.debug_bounds("topic-Text and spacing").unwrap();
+    window.simulate_click(topic.center(), Modifiers::none());
+    window.run_until_parked();
+    // At its right end is the largest text.
+    let slider = window.debug_bounds("measure-FileText").unwrap();
+    let end = point(slider.right() - px(1.), slider.center().y);
+    window.simulate_click(end, Modifiers::none());
+    window.run_until_parked();
+    assert!(window.read(|browser| browser.settings.file_text) >= 27);
+    let taller = window.bounds("a.txt").size.height;
+    assert!(taller > row + px(10.), "{row:?} {taller:?}");
+    assert_eq!(window.debug_bounds("sidebar").unwrap(), side);
+
+    window.simulate_keystrokes("escape");
+    window.run(Command::ToggleDensity);
+    assert!(window.bounds("a.txt").size.height < taller);
+
+    // The grid has room for larger pictures, and its cells never overlap.
+    let browser = window.browser.clone();
+    window.run(Command::ViewGrid);
+    for size in [48, 256] {
+        window.update(|window, cx| {
+            browser.update(cx, |this, _| this.settings.grid_picture = size);
+            window.refresh();
+        });
+        window.run_until_parked();
+        let (a, b) = (window.bounds("a.txt"), window.bounds("b.txt"));
+        assert!(a.size.width >= px(size as f32) && a.size.height >= px(size as f32));
+        assert!(a.right() <= b.left() || a.bottom() <= b.top());
+    }
+}
+
+#[gpui::test]
 fn previews_and_thumbnails_appear(cx: &mut TestAppContext) {
     let mut window = open(cx, &["b.md", "c.rs"]);
     let folder = window.root.join("from");
@@ -696,7 +783,7 @@ fn profiles_are_exported_and_imported_after_a_question(cx: &mut TestAppContext) 
     });
     window.read(|browser| {
         assert_eq!(browser.settings.theme, ThemeChoice::Dark);
-        assert_eq!(browser.settings.density, Density::Compact);
+        assert!(browser.settings.is_compact());
         // The folders of the user stay.
         assert_eq!(browser.settings.search_folders.len(), 1);
     });

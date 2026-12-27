@@ -117,16 +117,26 @@ pub struct Palette {
     pub quiet: u32,
 }
 
+/// The same amount of all three colors, solid.
+const fn gray(level: u32) -> u32 {
+    (level * 0x01_01_01) << 8 | 0xff
+}
+
+/// Around the files it is a little darker than behind them.
+const fn frame(shade: u32) -> u32 {
+    shade * 7 / 10
+}
+
 impl Palette {
-    /// `clear` is how much shines through, in percent. `None` is a solid window.
-    pub fn new(dark: bool, clear: Option<u32>, clear_list: bool) -> Self {
+    /// `shade` is the gray behind the files in the dark theme, up to 255. `clear` is how much shines through, in percent. `None` is a solid window.
+    pub fn new(dark: bool, shade: u32, clear: Option<u32>, clear_list: bool) -> Self {
         let Some(clear) = clear else {
             return match dark {
                 true => Self {
-                    window: 0x20_20_20_ff,
-                    sheet: 0x27_27_27_ff,
+                    window: gray(frame(shade)),
+                    sheet: gray(shade),
                     card: 0xff_ff_ff_0b,
-                    line: 0x3d_3d_3d_ff,
+                    line: gray(shade + 22),
                     hover: 0xff_ff_ff_12,
                     field: 0x75_75_75_ff,
                     text: 0xfa_fa_fa_ff,
@@ -148,11 +158,12 @@ impl Palette {
         let tint = (255. * (1. - 0.6 * clear.min(100) as f32 / 100.)) as u32;
         match dark {
             true => Self {
-                window: 0x14_14_14_00 | tint,
+                window: gray(frame(shade)) & 0xff_ff_ff_00 | tint,
+                // Darkens a bright picture behind the files a second time.
                 sheet: if clear_list {
-                    0xff_ff_ff_09
+                    gray(shade) & 0xff_ff_ff_00 | 0x73
                 } else {
-                    0x27_27_27_ff
+                    gray(shade)
                 },
                 card: 0xff_ff_ff_12,
                 line: 0xff_ff_ff_24,
@@ -179,11 +190,11 @@ impl Palette {
     }
 
     /// The library's own dark theme is almost black.
-    pub fn apply(self, dark: bool, cx: &mut App) {
+    pub fn apply(self, dark: bool, shade: u32, cx: &mut App) {
         let color = |rgba: u32| -> Hsla { gpui::rgba(rgba).into() };
         // Dialogs and menus stay solid, so that they are easy to read over anything.
         let (back, base, raised) = match dark {
-            true => (0x27_27_27_ff, 0x20_20_20_ff, 0x2c_2c_2c_ff),
+            true => (gray(shade + 4), gray(frame(shade)), gray(shade + 9)),
             false => (0xff_ff_ff_ff, 0xf3_f3_f3_ff, 0xfc_fc_fc_ff),
         };
         Theme::update(cx, |theme| {
@@ -382,6 +393,8 @@ fn read_string(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use bcm_core::settings::Measure;
+
     use super::*;
 
     #[test]
@@ -444,8 +457,10 @@ mod tests {
 
     #[test]
     fn text_is_readable_on_a_solid_window() {
-        for dark in [false, true] {
-            let palette = Palette::new(dark, None, true);
+        let (least, most, _) = Measure::Shade.range();
+        let shades = (least..=most).map(|shade| (true, shade));
+        for (dark, shade) in shades.chain([(false, 0)]) {
+            let palette = Palette::new(dark, shade, None, true);
             let window = over(palette.window, [0.; 3]);
             let sheet = over(palette.sheet, window);
             let card = over(palette.card, sheet);
@@ -462,9 +477,10 @@ mod tests {
 
     #[test]
     fn names_stay_readable_over_anything_at_the_usual_strength() {
-        let usual = bcm_core::settings::Settings::default().translucency;
+        let settings = bcm_core::settings::Settings::default();
+        let (usual, shade) = (settings.translucency, settings.dark_shade);
         for (dark, worst) in [(true, [1.; 3]), (false, [0.; 3])] {
-            let palette = Palette::new(dark, Some(usual), true);
+            let palette = Palette::new(dark, shade, Some(usual), true);
             let window = over(palette.window, worst);
             for below in [window, over(palette.sheet, window)] {
                 assert!(contrast(over(palette.text, below), below) >= 4.5, "{dark}");

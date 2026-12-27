@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
 //! The pictures of the buttons in the title bar. The component library asks for them by these
-//! names and shows an empty button if nobody has them.
+//! names and shows an empty button if nobody has them. Files and folders are in `symbols`.
 
 use std::borrow::Cow;
 
@@ -44,7 +44,9 @@ const PICTURES: [(&str, &str); 4] = [
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let found = PICTURES.iter().find(|(name, _)| *name == path);
-        Ok(found.map(|(_, picture)| Cow::Borrowed(picture.as_bytes())))
+        let found = found.map(|(_, picture)| Cow::Borrowed(picture.as_bytes()));
+        let drawn = || crate::symbols::load(path).map(|picture| Cow::Owned(picture.into_bytes()));
+        Ok(found.or_else(drawn))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {

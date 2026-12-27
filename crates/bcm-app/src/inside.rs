@@ -17,13 +17,11 @@ use crate::form::{Ask, Tone};
 use crate::format;
 use crate::pages::{Lines, Page, row, tool};
 use crate::picture::{self, Content};
+use crate::symbols::{name_of_file, symbol};
 use crate::tab::name_of;
-use crate::ui::icon;
 use crate::vault::{is_locked, key_of};
 
 const LARGEST: u32 = 1600;
-const FOLDER: &str = "\u{e8b7}";
-const FILE: &str = "\u{e8a5}";
 
 pub struct Inside {
     pub opened: Arc<Opened>,
@@ -194,7 +192,10 @@ impl Browser {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.show_inside(index, window, cx);
                 }))
-                .child(icon(if item.folder { FOLDER } else { FILE }))
+                .child(match item.folder {
+                    true => symbol("folder", 20.),
+                    false => symbol(&name_of_file(&item.path), 20.),
+                })
                 .child(
                     div()
                         .flex_1()

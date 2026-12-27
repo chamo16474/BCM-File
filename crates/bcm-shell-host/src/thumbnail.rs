@@ -11,13 +11,10 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
     DeleteObject, GetDIBits, GetObjectW, HBITMAP,
 };
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
-use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
     BHID_ThumbnailHandler, IShellItem, IShellItemImageFactory, IThumbnailProvider,
-    SHCreateItemFromParsingName, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
-    SHGetFileInfoW, SHGetImageList, SHIL_EXTRALARGE, SHIL_JUMBO, SIIGBF, SIIGBF_BIGGERSIZEOK,
-    SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY, WTS_ALPHATYPE,
+    SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SIIGBF_THUMBNAILONLY, WTS_ALPHATYPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 use windows::core::{HSTRING, Result};
@@ -50,53 +47,6 @@ fn without_store(path: &Path, size: u32) -> Result<Picture> {
 /// The icon of this very file, such as a program or a shortcut. The same rule applies.
 pub fn icon(path: &Path, size: u32) -> Result<Picture> {
     draw(path, size, SIIGBF_ICONONLY)
-}
-
-/// The icon of all files with this ending. Windows only looks at the name.
-/// Fails for types that Windows does not know, because the app has better symbols for them
-/// than an empty page.
-pub fn type_icon(ending: &str) -> Result<Picture> {
-    let index = type_index(ending)?;
-    if index == type_index("bcm-unknown-type")? {
-        return Err(E_FAIL.into());
-    }
-    let large = from_list(SHIL_JUMBO, index)?;
-    // An icon that has no large version sits small in the corner of a large picture.
-    let mut rows = large.bytes.chunks(large.width as usize * 4).enumerate();
-    let small = rows.all(|(y, row)| {
-        let mut points = row.chunks(4).enumerate();
-        points.all(|(x, point)| (x < 48 && y < 48) || point[3] == 0)
-    });
-    match small {
-        true => from_list(SHIL_EXTRALARGE, index),
-        false => Ok(large),
-    }
-}
-
-/// The place of the icon in the lists of Windows.
-fn type_index(ending: &str) -> Result<i32> {
-    let name = HSTRING::from(match ending {
-        "" => "x".to_owned(),
-        ending => format!("x.{ending}"),
-    });
-    let mut info = SHFILEINFOW::default();
-    let flags = SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES;
-    // SAFETY: the pointer and size describe `info`. COM is initialized on this thread.
-    unsafe {
-        let size = size_of::<SHFILEINFOW>() as u32;
-        if SHGetFileInfoW(&name, FILE_ATTRIBUTE_NORMAL, Some(&mut info), size, flags) == 0 {
-            return Err(E_FAIL.into());
-        }
-    }
-    Ok(info.iIcon)
-}
-
-fn from_list(size: u32, index: i32) -> Result<Picture> {
-    // SAFETY: COM is initialized on this thread. The icon is ours, and is released once.
-    unsafe {
-        let list: IImageList = SHGetImageList(size as i32)?;
-        from_icon(list.GetIcon(index, ILD_TRANSPARENT.0)?)
-    }
 }
 
 /// Releases the icon.

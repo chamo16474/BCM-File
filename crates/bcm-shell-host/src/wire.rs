@@ -36,8 +36,9 @@ pub enum Request {
     Thumbnail(PathBuf, u32),
     /// The icon of this very file, such as a program or a shortcut.
     Icon(PathBuf, u32),
-    /// The icon of all files with this ending. Needs no file and reads none.
-    TypeIcon(String),
+    /// The icon of the program that opens files with this ending, in this size. Needs no file
+    /// of this type and reads none.
+    AppIcon(String, u32),
     /// The programs for files with this ending, as menu items.
     Apps(String),
     /// Opens files with the program that has this `verb` in that list.
@@ -130,8 +131,8 @@ impl Request {
             Self::Facts(path) => ("facts".to_owned(), vec![path]),
             Self::Share(paths) => ("share".to_owned(), paths.iter().collect()),
             Self::Icon(path, size) => (format!("icon {size}"), vec![path]),
-            Self::TypeIcon(ending) => {
-                return format!("type-icon {}", word(OsStr::new(ending)));
+            Self::AppIcon(ending, size) => {
+                return format!("app-icon {size} {}", word(OsStr::new(ending)));
             }
             Self::Apps(ending) => return format!("apps {}", word(OsStr::new(ending))),
             Self::OpenIn(app, paths) => (
@@ -196,8 +197,9 @@ impl Request {
             let paths = words.map(path).collect::<Option<_>>()?;
             return Some(Self::OpenIn(app, paths));
         }
-        if word == "type-icon" {
-            return text(words.next()?).map(Self::TypeIcon);
+        if word == "app-icon" {
+            let size = words.next()?.parse().ok()?;
+            return Some(Self::AppIcon(text(words.next()?)?, size));
         }
         if matches!(word, "thumbnail" | "icon") {
             let (size, path) = (words.next()?.parse().ok()?, path(words.next()?)?);
@@ -404,8 +406,8 @@ mod tests {
             Request::Apps("txt".into()),
             Request::OpenIn(r"C:\b c.exe".into(), vec![odd.clone()]),
             Request::Icon(odd.clone(), 64),
-            Request::TypeIcon("docx".into()),
-            Request::TypeIcon(String::new()),
+            Request::AppIcon("docx".into(), 40),
+            Request::AppIcon(String::new(), 192),
             Request::Invoke {
                 inside: true,
                 paths: vec![odd.clone(), r"C:\x".into()],

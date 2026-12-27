@@ -6,10 +6,10 @@
 use std::path::{Path, PathBuf};
 
 use bcm_core::command::Command;
-use bcm_fs::places::{Drive, DriveKind, Known};
+use bcm_fs::places::{Drive, DriveKind};
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent,
-    Role, SharedString, Stateful, Window, div, prelude::*, px, relative,
+    AnyElement, App, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Role,
+    SharedString, Stateful, Window, div, prelude::*, px, relative,
 };
 use gpui_component::ActiveTheme;
 
@@ -19,11 +19,9 @@ use crate::direction::{self, Directed as _};
 use crate::format;
 use crate::language::tr;
 use crate::remote::is_remote;
+use crate::symbols::{of_known, symbol};
 use crate::tab::name_of;
-use crate::ui::{
-    CLOCK, CLOUD, DRIVE, FOLDER, LINUX_SYSTEM, NETWORK_DRIVE, PHONE, STAR, button, folder_color,
-    icon,
-};
+use crate::ui::{button, icon};
 
 /// A server name cannot contain a colon, so this is never the path of a real folder.
 const HOME: &str = r"\\home:\This PC";
@@ -92,19 +90,6 @@ pub fn works_at_home(command: Command) -> bool {
             | Command::ReportProblem
             | Command::About
     )
-}
-
-/// The picture and color of the user's own folders, in the sidebar and here.
-pub fn known_look(kind: Known, cx: &App) -> (&'static str, Hsla) {
-    let theme = cx.theme();
-    match kind {
-        Known::Desktop => ("\u{e7f4}", theme.cyan),
-        Known::Downloads => ("\u{e896}", theme.green),
-        Known::Documents => ("\u{e8a5}", theme.blue),
-        Known::Pictures => ("\u{e91b}", theme.magenta),
-        Known::Music => ("\u{e8d6}", theme.red),
-        Known::Videos => ("\u{e714}", theme.magenta),
-    }
 }
 
 /// The used part of a drive from zero to one, and whether it is almost full.
@@ -211,7 +196,7 @@ impl Browser {
         id: (&'static str, usize),
         path: &Path,
         name: String,
-        (glyph, color): (&'static str, Hsla),
+        picture: &'static str,
         width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -222,7 +207,7 @@ impl Browser {
         };
         self.place_tile(id, path, name.clone(), width, cx)
             .h(px(56.))
-            .child(icon(glyph).text_size(px(22.)).text_color(color))
+            .child(symbol(picture, 32.))
             .child(
                 div()
                     .flex_1()
@@ -272,11 +257,7 @@ impl Browser {
                 move || format!("home-{root}")
             })
             .h(px(80.))
-            .child(
-                icon(drive_glyph(drive))
-                    .text_size(px(26.))
-                    .text_color(cx.theme().primary),
-            )
+            .child(symbol(drive_symbol(drive), 40.))
             .child(
                 div()
                     .flex_1()
@@ -313,7 +294,7 @@ impl Browser {
 
         let known: Vec<_> = self.known.iter().enumerate().collect();
         let tiles = known.into_iter().map(|(index, (kind, path))| {
-            let (id, look) = (("home-known", index), known_look(*kind, cx));
+            let (id, look) = (("home-known", index), of_known(*kind));
             self.folder_tile(id, path, name_of(path), look, width, cx)
         });
         let tiles: Vec<_> = tiles.collect();
@@ -326,21 +307,20 @@ impl Browser {
         let tiles: Vec<_> = tiles.collect();
         page.extend([section("This PC"), grid(tiles)]);
 
-        let accent = cx.theme().primary;
         let mut more: Vec<(PathBuf, String, &'static str)> = Vec::new();
-        for (accounts, glyph) in [(&self.accounts, CLOUD), (&self.linux, LINUX_SYSTEM)] {
+        for (accounts, picture) in [(&self.accounts, "cloud"), (&self.linux, "linux")] {
             let accounts = accounts.iter();
-            more.extend(accounts.map(|a| (a.folder.clone(), a.name.clone(), glyph)));
+            more.extend(accounts.map(|a| (a.folder.clone(), a.name.clone(), picture)));
         }
         more.extend(self.phones.iter().map(|phone| {
             let folder = bcm_remote::Server::phone(phone).path("");
-            (folder, phone.clone(), PHONE)
+            (folder, phone.clone(), "phone")
         }));
         let mut tiles: Vec<AnyElement> = more
             .iter()
             .enumerate()
-            .map(|(index, (path, name, glyph))| {
-                let (id, look) = (("home-more", index), (*glyph, accent));
+            .map(|(index, (path, name, picture))| {
+                let (id, look) = (("home-more", index), *picture);
                 self.folder_tile(id, path, name.clone(), look, width, cx)
             })
             .collect();
@@ -359,18 +339,22 @@ impl Browser {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.run(command, window, cx);
                     }))
-                    .child(icon(NETWORK_DRIVE).text_size(px(22.)).text_color(accent))
+                    .child(symbol("network-drive", 32.))
                     .child(div().min_w_0().truncate().text_sm().child(label))
                     .into_any_element(),
             );
         }
         page.extend([section("Cloud and network"), grid(tiles)]);
 
-        let (star, folder) = ((STAR, accent), folder_color(cx));
         let recent = &self.settings.recent[..self.settings.recent.len().min(RECENT_SHOWN)];
         for (title, id, paths, look) in [
-            ("Favorites", "home-star", &self.settings.favorites[..], star),
-            ("Recent", "home-recent", recent, (CLOCK, folder)),
+            (
+                "Favorites",
+                "home-star",
+                &self.settings.favorites[..],
+                "star",
+            ),
+            ("Recent", "home-recent", recent, "clock"),
         ] {
             let tiles = paths.iter().enumerate();
             let tiles = tiles
@@ -393,13 +377,13 @@ impl Browser {
     }
 }
 
-pub fn drive_glyph(drive: &Drive) -> &'static str {
+pub fn drive_symbol(drive: &Drive) -> &'static str {
     match drive.kind {
-        DriveKind::Network => NETWORK_DRIVE,
-        _ if drive.is_online() => CLOUD,
-        DriveKind::Optical => "\u{e958}",
-        DriveKind::Removable => "\u{e88e}",
-        DriveKind::Local => DRIVE,
+        DriveKind::Network => "network-drive",
+        _ if drive.is_online() => "cloud",
+        DriveKind::Optical => "optical-drive",
+        DriveKind::Removable => "removable-drive",
+        DriveKind::Local => "drive",
     }
 }
 
@@ -411,11 +395,6 @@ pub fn drive_label(drive: &Drive) -> String {
         "" => letter.to_owned(),
         label => format!("{label} ({letter})"),
     }
-}
-
-/// The picture of a folder in the tree.
-pub fn folder_look(cx: &App) -> (&'static str, Hsla) {
-    (FOLDER, folder_color(cx))
 }
 
 #[cfg(test)]

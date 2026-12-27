@@ -28,7 +28,7 @@ use crate::direction::Directed as _;
 use crate::format;
 use crate::launch;
 use crate::tab::name_of;
-use crate::ui::{button, icon, item_icon};
+use crate::ui::{button, icon};
 
 const SHOWN: usize = 500;
 /// The most files whose content is searched when no folder is given.
@@ -512,9 +512,10 @@ impl Browser {
                 "results",
                 count,
                 cx.processor(|this, range: Range<usize>, _, cx| {
-                    range
-                        .filter_map(|index| this.render_result(index, cx))
-                        .collect::<Vec<_>>()
+                    let rows = range.filter_map(|index| this.render_result(index, cx));
+                    let rows = rows.collect::<Vec<_>>();
+                    this.follow_thumbnails(cx);
+                    rows
                 }),
             );
             div()
@@ -638,7 +639,6 @@ impl Browser {
         let theme = cx.theme();
         let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
         let chosen = index == self.finder.chosen;
-        let (glyph, color) = item_icon(&found.entry, cx);
         let name: SharedString = found.entry.name.to_string_lossy().into_owned().into();
         let folder = found.path.parent().unwrap_or(&found.path);
         let below = match line {
@@ -682,7 +682,7 @@ impl Browser {
                         this.open_menu(about, Some(&path), event.position, window, cx);
                     }),
                 )
-                .child(icon(glyph).text_size(px(20.)).text_color(color))
+                .child(self.item_symbol(folder, &found.entry, 28.))
                 .child(
                     div()
                         .flex_1()

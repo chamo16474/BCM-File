@@ -4,21 +4,22 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::mpsc::{Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bcm_core::command::Command;
-use bcm_core::settings::ViewMode;
+use bcm_core::settings::{FileIcons, ViewMode};
 use bcm_fs::entry::{CloudState, Entry};
 use bcm_fs::listing::Cancel;
 use bcm_fs::{places, walk};
 use bcm_ops::sizes::total;
 use bcm_shell_host::{Request, Response};
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, FontWeight, ImageSource, ObjectFit, Pixels,
-    RenderImage, Role, SharedString, UniformListScrollHandle, Window, div, img, prelude::*, px,
-    relative, uniform_list,
+    AnyElement, ClipboardItem, Context, FontWeight, ImageSource, ObjectFit, Pixels, RenderImage,
+    Role, SharedString, UniformListScrollHandle, Window, div, img, prelude::*, px, relative,
+    uniform_list,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::scroll::ScrollableElement;
@@ -34,15 +35,19 @@ use crate::language::tr;
 use crate::operations::items_text;
 use crate::picture::{self, Content, Key, Studio, Want, Way};
 use crate::tab::Pick;
-use crate::ui::{button, command_icon, icon, item_icon};
+use crate::ui::{button, command_icon, icon};
+use crate::{sizes, symbols};
 
 /// The selection has to stay for a moment, so that moving through a list reads nothing.
 const REST: Duration = Duration::from_millis(70);
 const LOOK: Duration = Duration::from_millis(15);
 /// Larger than the pane, for the quick preview and for screens with a high resolution.
 const LARGEST: u32 = 1920;
-/// About 90 MB at the size of a thumbnail.
-const KEPT: usize = 600;
+/// Thumbnails and icons that are kept, and how much memory they may take.
+const KEPT: usize = 2000;
+const MOST_BYTES: usize = 128 << 20;
+/// Those that were used last stay in any case, because they can be on the screen.
+const ALWAYS: usize = 200;
 /// Decoding a larger picture takes longer than asking Windows.
 const LARGE: u64 = 150_000;
 
@@ -158,6 +163,15 @@ enum Slot {
     Ready(Arc<RenderImage>),
 }
 
+impl Slot {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Ready(image) => image.as_bytes(0).map_or(0, <[u8]>::len),
+            Self::Waiting | Self::None => 0,
+        }
+    }
+}
+
 /// All thumbnails, with the time each was last on the screen.
 pub struct Thumbnails {
     slots: HashMap<Key, (Slot, u64)>,
@@ -226,20 +240,37 @@ impl Thumbnails {
             }
         }
         let mut unused = Vec::new();
-        if self.slots.len() > KEPT + KEPT / 4 {
+        let bytes: usize = self.slots.values().map(|(slot, _)| slot.bytes()).sum();
+        if self.slots.len() > KEPT + KEPT / 4 || bytes > MOST_BYTES + MOST_BYTES / 4 {
             let finished = self.slots.iter();
             let finished = finished.filter(|(_, (slot, _))| !matches!(slot, Slot::Waiting));
-            let mut ages: Vec<(u64, Key)> = finished
-                .map(|(key, (_, used))| (*used, key.clone()))
+            let mut ages: Vec<(u64, usize, Key)> = finished
+                .map(|(key, (slot, used))| (*used, slot.bytes(), key.clone()))
                 .collect();
-            ages.sort_unstable_by_key(|(used, _)| *used);
-            for (_, key) in ages.into_iter().take(self.slots.len() - KEPT) {
+            ages.sort_unstable_by_key(|(used, ..)| std::cmp::Reverse(*used));
+            let mut kept = 0;
+            for (at, (_, bytes, key)) in ages.into_iter().enumerate() {
+                kept += bytes;
+                if at < ALWAYS || (at < KEPT && kept <= MOST_BYTES) {
+                    continue;
+                }
                 if let Some((Slot::Ready(image), _)) = self.slots.remove(&key) {
                     unused.push(image);
                 }
             }
         }
         (news, unused)
+    }
+
+    /// Asks for the icons of programs again. Returns the pictures to release.
+    fn forget_programs(&mut self) -> Vec<Arc<RenderImage>> {
+        let done = |key: &Key, slot: &Slot| key.is_type() && !matches!(slot, Slot::Waiting);
+        let old = self.slots.extract_if(|key, (slot, _)| done(key, slot));
+        old.filter_map(|(_, (slot, _))| match slot {
+            Slot::Ready(image) => Some(image),
+            _ => None,
+        })
+        .collect()
     }
 }
 
@@ -250,8 +281,19 @@ fn may_read(entry: &Entry) -> bool {
 
 impl Browser {
     /// The picture of a file in the grid, if it is ready.
-    pub fn thumbnail(&self, folder: &std::path::Path, entry: &Entry) -> Option<Arc<RenderImage>> {
-        if !self.settings.show_thumbnails || !may_read(entry) || self.archive_at(folder).is_some() {
+    pub fn thumbnail(&self, folder: &Path, entry: &Entry) -> Option<Arc<RenderImage>> {
+        // Sharp on a screen with twice the points, up to a size that is still quick to make.
+        let pixels = match self.settings.grid_picture {
+            ..=96 => picture::THUMBNAIL_SIZE,
+            97..=160 => 320,
+            _ => 512,
+        };
+        let shown = self.settings.show_thumbnails;
+        shown.then(|| self.picture_of(folder, entry, pixels))?
+    }
+
+    fn picture_of(&self, folder: &Path, entry: &Entry, pixels: u32) -> Option<Arc<RenderImage>> {
+        if !may_read(entry) || self.archive_at(folder).is_some() {
             return None;
         }
         let way = picture::way(entry);
@@ -259,40 +301,101 @@ impl Browser {
             return None;
         }
         let network = places::is_network(folder, &self.drives);
-        let key = Key::new(folder, entry);
+        let key = Key::new(folder, entry).sized(pixels);
         self.thumbnails.borrow_mut().get(key, way, network)
     }
 
-    /// The icon that Windows has for this type of file, if it is ready. Reads no file.
-    pub fn type_icon(&self, entry: &Entry) -> Option<Arc<RenderImage>> {
-        if entry.is_dir() || entry.is_link() || !self.settings.show_thumbnails {
+    /// The icon of the program that opens this file, if it is ready. Reads no file.
+    fn program_icon(&self, entry: &Entry, pixels: u32) -> Option<Arc<RenderImage>> {
+        // Programs and shortcuts are not opened by another program.
+        if entry.is_dir() || picture::way(entry) == Way::Icon {
             return None;
         }
-        let ending = entry.extension().unwrap_or_default().to_string_lossy();
-        let key = Key::of_type(&ending);
-        self.thumbnails.borrow_mut().get(key, Way::TypeIcon, false)
+        let ending = entry.extension()?.to_string_lossy();
+        let key = Key::of_type(&ending).sized(pixels);
+        self.thumbnails.borrow_mut().get(key, Way::Program, false)
     }
 
-    /// A small picture for the title of the details.
-    fn item_picture(&self, entry: &Entry, size: f32, cx: &App) -> AnyElement {
-        let folder = &self.tab().path;
-        let own = match picture::way(entry) {
-            Way::Icon => self.thumbnail(folder, entry),
-            _ => None,
-        };
-        match own.or_else(|| self.type_icon(entry)) {
-            Some(image) => img(ImageSource::Render(image))
-                .size_full()
-                .object_fit(ObjectFit::ScaleDown)
-                .into_any_element(),
-            None => {
-                let (glyph, color) = item_icon(entry, cx);
-                icon(glyph)
-                    .text_size(px(size))
-                    .text_color(color)
-                    .into_any_element()
+    /// As if Windows had answered. Tests have no shell host.
+    #[cfg(test)]
+    pub fn set_program_icon(&self, ending: &str, pixels: u32) {
+        let image = picture::render_image(8, 8, vec![255; 8 * 8 * 4]).unwrap();
+        let key = Key::of_type(ending).sized(pixels);
+        let mut thumbnails = self.thumbnails.borrow_mut();
+        thumbnails.slots.insert(key, (Slot::Ready(image), u64::MAX));
+    }
+
+    pub fn forget_program_icons(&mut self) {
+        let old = self.thumbnails.get_mut().forget_programs();
+        self.unused_images.extend(old);
+    }
+
+    /// The icon of a file or folder in any list, as the settings want it. Until the icon of
+    /// the program is ready, and where there is none, the drawn picture stands there.
+    pub fn item_symbol(&self, folder: &Path, entry: &Entry, size: f32) -> AnyElement {
+        // Twice the size is sharp on every usual screen.
+        let pixels = (size * 2.).ceil() as u32;
+        let image = match self.settings.file_icons {
+            FileIcons::Drawn => None,
+            FileIcons::Programs if picture::way(entry) == Way::Icon => {
+                self.picture_of(folder, entry, pixels)
             }
+            FileIcons::Programs => self.program_icon(entry, pixels),
+        };
+        match image {
+            Some(image) => img(ImageSource::Render(image))
+                .debug_selector(|| format!("program-{}", entry.name.to_string_lossy()))
+                .flex_none()
+                .size(px(size))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => symbols::symbol(&symbols::name_of(entry), size)
+                .debug_selector(|| format!("symbol-{}", entry.name.to_string_lossy()))
+                .into_any_element(),
         }
+    }
+
+    /// What the grid shows: the content with the icon of the program in its corner, or
+    /// only an icon.
+    pub fn grid_picture(&self, folder: &Path, entry: &Entry, size: f32) -> AnyElement {
+        let Some(image) = self.thumbnail(folder, entry) else {
+            return self.item_symbol(folder, entry, (size * 0.75).round());
+        };
+        let sides = image.size(0);
+        let sides = (sides.width.0 as f32, sides.height.0 as f32);
+        // Small pictures are not enlarged.
+        let scale = (size / sides.0.max(sides.1).max(1.)).min(1.);
+        let (width, height) = (sides.0 * scale, sides.1 * scale);
+        let badge = sizes::badge(size);
+        let program = (self.settings.program_badge && picture::way(entry) != Way::Icon)
+            .then(|| self.program_icon(entry, (badge * 2.) as u32))
+            .flatten();
+        div()
+            .relative()
+            .row()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            // The corner is that of the picture. Beside a tiny one, the icon needs some room.
+            .w(px(width.max(badge * 1.6)))
+            .h(px(height.max(badge * 1.6)))
+            .child(
+                img(ImageSource::Render(image))
+                    .debug_selector(|| format!("thumbnail-{}", entry.name.to_string_lossy()))
+                    .w(px(width))
+                    .h(px(height))
+                    .rounded(px(4.)),
+            )
+            .children(program.map(|program| {
+                img(ImageSource::Render(program))
+                    .debug_selector(|| format!("badge-{}", entry.name.to_string_lossy()))
+                    .absolute()
+                    .bottom(px(-3.))
+                    .at_end(px(-3.))
+                    .size(px(badge))
+                    .object_fit(ObjectFit::Contain)
+            }))
+            .into_any_element()
     }
 
     /// Shows thumbnails as they are finished. Runs only while some are being made.
@@ -702,7 +805,7 @@ impl Browser {
                             .items_center()
                             .justify_center()
                             .size(px(96.))
-                            .child(self.item_picture(entry, 72., cx)),
+                            .child(self.item_symbol(&self.tab().path, entry, 80.)),
                     )
                     .children(note.map(|note| div().text_sm().text_color(muted).child(note))),
             })
@@ -724,10 +827,11 @@ impl Browser {
                             .gap_2()
                             .when(shows, |title| {
                                 title.child(
-                                    div()
-                                        .flex_none()
-                                        .size(px(28.))
-                                        .child(self.item_picture(entry, 24., cx)),
+                                    div().flex_none().size(px(28.)).child(self.item_symbol(
+                                        &self.tab().path,
+                                        entry,
+                                        28.,
+                                    )),
                                 )
                             })
                             .child(
@@ -778,10 +882,7 @@ impl Browser {
                 .gap_3()
                 .p_3()
         };
-        let symbol = || {
-            let (glyph, color) = item_icon(entry, cx);
-            icon(glyph).text_size(px(72.)).text_color(color)
-        };
+        let symbol = || self.item_symbol(&self.tab().path, entry, 80.);
         match &self.preview.content {
             Content::Empty => center().child(symbol()).into_any_element(),
             Content::Note(note) => center()

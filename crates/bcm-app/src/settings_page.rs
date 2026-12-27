@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use bcm_core::command::Command;
 use bcm_core::settings::{
-    Backdrop, CustomButton, Density, Language, Place, Settings, SettingsFile, ThemeChoice, ToolSize,
+    Backdrop, CustomButton, FileIcons, Language, Measure, Place, Settings, SettingsFile,
+    ThemeChoice, ToolSize,
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Role, ScrollHandle, Stateful,
@@ -32,6 +33,8 @@ const PROGRAM_HINT: &str = "Program and arguments. {files} and {folder} are fill
 
 pub struct SettingsPage {
     translucency: Entity<SliderState>,
+    /// In the order of `Measure::ALL`.
+    measures: [Entity<SliderState>; Measure::ALL.len()],
     pub search: Entity<InputState>,
     pub topic: Topic,
     /// The chosen button in the preview of the toolbar.
@@ -42,7 +45,7 @@ pub struct SettingsPage {
     pub button_name: Entity<InputState>,
     pub button_program: Entity<InputState>,
     pub profiles: Vec<String>,
-    _changes: [Subscription; 2],
+    _changes: Vec<Subscription>,
 }
 
 /// Splits like a command line: spaces separate, quotes keep together.
@@ -102,8 +105,35 @@ impl SettingsPage {
             }
             cx.notify();
         });
+        let measures = Measure::ALL.map(|measure| {
+            let (least, most, step) = measure.range();
+            let value = measure.get(settings) as f32;
+            cx.new(|_| {
+                let state = SliderState::new().min(least as f32).max(most as f32);
+                state.step(step as f32).default_value(value)
+            })
+        });
+        let mut _changes = vec![changes, typed];
+        for (measure, slider) in Measure::ALL.into_iter().zip(&measures) {
+            _changes.push(
+                cx.subscribe_in(slider, window, move |this, _, event, window, cx| {
+                    let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                    if let SliderValue::Single(value) = value {
+                        measure.set(&mut this.settings, value.max(0.).round() as u32);
+                        if matches!(measure, Measure::Shade | Measure::InterfaceText) {
+                            this.apply_theme(window, cx);
+                        }
+                    }
+                    if matches!(event, SliderEvent::Release(_)) {
+                        this.save(cx);
+                    }
+                    cx.notify();
+                }),
+            );
+        }
         Self {
             translucency,
+            measures,
             search,
             topic: Topic::Look,
             tool: None,
@@ -113,7 +143,7 @@ impl SettingsPage {
             button_name,
             button_program,
             profiles: Vec::new(),
-            _changes: [changes, typed],
+            _changes,
         }
     }
 
@@ -131,6 +161,7 @@ impl SettingsPage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Topic {
     Look,
+    Sizes,
     Files,
     Toolbar,
     Work,
@@ -139,8 +170,9 @@ pub enum Topic {
 }
 
 impl Topic {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Look,
+        Self::Sizes,
         Self::Files,
         Self::Toolbar,
         Self::Work,
@@ -151,6 +183,7 @@ impl Topic {
     const fn title(self) -> &'static str {
         match self {
             Self::Look => "Appearance",
+            Self::Sizes => "Text and spacing",
             Self::Files => "Files and folders",
             Self::Toolbar => "Toolbar",
             Self::Work => "Copy and search",
@@ -162,6 +195,7 @@ impl Topic {
     const fn glyph(self) -> &'static str {
         match self {
             Self::Look => "\u{e790}",
+            Self::Sizes => "\u{e8d2}",
             Self::Files => "\u{e8b7}",
             Self::Toolbar => "\u{e90f}",
             Self::Work => "\u{e8c8}",
@@ -358,9 +392,43 @@ impl Browser {
         self.page
             .translucency
             .update(cx, |slider, cx| slider.set_value(strength, window, cx));
+        self.show_sizes(window, cx);
         self.apply_theme(window, cx);
         self.rearrange_all(cx);
         self.save(cx);
+    }
+
+    /// Moves the sliders to the sizes that were changed in another way.
+    pub fn show_sizes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (measure, slider) in Measure::ALL.into_iter().zip(&self.page.measures) {
+            let value = measure.get(&self.settings) as f32;
+            slider.update(cx, |slider, cx| slider.set_value(value, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn measure(&self, measure: Measure, title: &str, unit: &str, cx: &App) -> Div {
+        let at = Measure::ALL.iter().position(|other| *other == measure);
+        let slider = &self.page.measures[at.unwrap_or(0)];
+        let value = measure.get(&self.settings);
+        div()
+            .row()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .debug_selector(move || format!("measure-{measure:?}"))
+                    .w(px(180.))
+                    .child(Slider::new(slider).accessibility_label(tr(title.to_owned()))),
+            )
+            .child(
+                div()
+                    .w(px(52.))
+                    .text_end()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("{value} {unit}").trim_end().to_owned()),
+            )
     }
 
     fn add_button(&mut self, cx: &mut Context<Self>) {
@@ -499,6 +567,19 @@ impl Browser {
         );
         row!(
             Topic::Look,
+            "\u{f2b7}",
+            "Language",
+            "Names of files are never translated.",
+            self.choice(
+                "language",
+                &languages,
+                settings.language,
+                cx,
+                |this, language, window, cx| this.set_language(language, window, cx),
+            )
+        );
+        row!(
+            Topic::Look,
             "\u{e81e}",
             "Window material",
             "Acrylic blurs what is behind the window, if Windows can. Wallpaper always blurs your desktop picture.",
@@ -585,32 +666,35 @@ impl Browser {
         }
         row!(
             Topic::Look,
-            "\u{e8cb}",
-            "Row height",
-            "Compact rows show more files at once.",
+            "\u{e793}",
+            "Background in the dark theme",
+            "Left is black, right is a lighter gray.",
+            self.measure(Measure::Shade, "Background in the dark theme", "", cx)
+        );
+        row!(
+            Topic::Look,
+            "\u{e8a5}",
+            "Icons of files",
+            "Of the program that opens them, or a page in the color of the type.",
             self.choice(
-                "rows",
+                "file-icons",
                 &[
-                    ("Compact", Density::Compact),
-                    ("Comfortable", Density::Comfortable),
+                    ("Programs", FileIcons::Programs),
+                    ("Colored pages", FileIcons::Drawn),
                 ],
-                settings.density,
+                settings.file_icons,
                 cx,
-                |this, density, _, _| this.settings.density = density,
+                |this, icons, _, _| this.settings.file_icons = icons,
             )
         );
         row!(
             Topic::Look,
-            "\u{f2b7}",
-            "Language",
-            "Names of files are never translated.",
-            self.choice(
-                "language",
-                &languages,
-                settings.language,
-                cx,
-                |this, language, window, cx| this.set_language(language, window, cx),
-            )
+            "\u{ecaa}",
+            "Program on thumbnails",
+            "Its icon stands in the corner of every picture in the grid.",
+            self.switch("badge", settings.program_badge, cx, |this, on, _, _| {
+                this.settings.program_badge = on;
+            })
         );
         row!(
             Topic::Look,
@@ -626,6 +710,104 @@ impl Browser {
                     crate::direction::set(on, cx);
                 }
             )
+        );
+
+        // ---- Text and spacing ----
+        row!(
+            Topic::Sizes,
+            "\u{e8cb}",
+            "Row height",
+            "Compact rows show more files at once.",
+            self.choice(
+                "rows",
+                &[("Compact", true), ("Comfortable", false)],
+                settings.is_compact(),
+                cx,
+                |this, compact, window, cx| {
+                    this.settings.set_compact(compact);
+                    this.show_sizes(window, cx);
+                },
+            )
+        );
+        row!(
+            Topic::Sizes,
+            "\u{e8d2}",
+            "Text of files and folders",
+            "Names in every view. Dates and sizes are a little smaller.",
+            self.measure(Measure::FileText, "Text of files and folders", "px", cx)
+        );
+        row!(
+            Topic::Sizes,
+            "\u{e8d2}",
+            "Text of the sidebar",
+            "Its pictures grow with it.",
+            self.measure(Measure::SidebarText, "Text of the sidebar", "px", cx)
+        );
+        row!(
+            Topic::Sizes,
+            "\u{e8d2}",
+            "Text of everything else",
+            "Menus, toolbar, dialogs and settings.",
+            self.measure(Measure::InterfaceText, "Text of everything else", "px", cx)
+        );
+        row!(
+            Topic::Sizes,
+            "\u{e8b9}",
+            "Icons in lists",
+            "In the details, list and column views.",
+            self.measure(Measure::ListIcon, "Icons in lists", "px", cx)
+        );
+        row!(
+            Topic::Sizes,
+            "\u{e8cb}",
+            "Space between rows",
+            "In the details, list and column views.",
+            self.measure(Measure::RowSpacing, "Space between rows", "px", cx)
+        );
+        row!(
+            Topic::Sizes,
+            "\u{e90c}",
+            "Space in the sidebar",
+            "Between its lines.",
+            self.measure(Measure::SidebarSpacing, "Space in the sidebar", "px", cx)
+        );
+        row!(
+            Topic::Sizes,
+            "\u{e80a}",
+            "Pictures in the grid",
+            "Thumbnails and large icons.",
+            self.measure(Measure::GridPicture, "Pictures in the grid", "px", cx)
+        );
+        row!(
+            Topic::Sizes,
+            "\u{f0e2}",
+            "Space in the grid",
+            "Between the pictures.",
+            self.measure(Measure::GridSpacing, "Space in the grid", "px", cx)
+        );
+        row!(
+            Topic::Sizes,
+            "\u{e8a4}",
+            "Lines for a name in the grid",
+            "Longer names end with dots.",
+            self.measure(Measure::NameLines, "Lines for a name in the grid", "", cx)
+        );
+        row!(
+            Topic::Sizes,
+            "\u{e777}",
+            "Original sizes",
+            "Only what is on this page, and the background.",
+            Self::text_button("reset-sizes", "Reset", cx).on_click(cx.listener(
+                |this, _, window, cx| {
+                    let usual = Settings::default();
+                    for measure in Measure::ALL {
+                        measure.set(&mut this.settings, measure.get(&usual));
+                    }
+                    this.show_sizes(window, cx);
+                    this.apply_theme(window, cx);
+                    this.save(cx);
+                }
+            ))
         );
 
         // ---- Files ----

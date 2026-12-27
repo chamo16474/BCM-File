@@ -40,8 +40,8 @@ pub enum Way {
     Windows,
     /// Programs and shortcuts have an icon of their own.
     Icon,
-    /// The icon of all files of this type.
-    TypeIcon,
+    /// The icon of the program that opens files of this type.
+    Program,
     Markdown,
     Text,
     /// The text of an office document. Its thumbnail comes from Windows.
@@ -219,7 +219,7 @@ pub fn preview(path: &Path, entry: &Entry, page: u32, largest: u32, shell: &Shel
             Ok((picture, _)) => drawn(picture, None, None),
             Err(_) => Content::Note("There is no preview for this type.".to_owned()),
         },
-        Way::Icon | Way::TypeIcon => match ask(shell, &Request::Icon(path.to_owned(), 256)) {
+        Way::Icon | Way::Program => match ask(shell, &Request::Icon(path.to_owned(), 256)) {
             Ok((picture, _)) => drawn(picture, None, None),
             Err(_) => Content::Note("There is no preview for this type.".to_owned()),
         },
@@ -289,21 +289,24 @@ fn thumbnail(want: &Want, largest: u32, shell: &Shell) -> Option<Arc<RenderImage
         }
         Way::Windows | Way::Office | Way::Music => from_windows().ok()?.0,
         Way::Icon => ask(shell, &Request::Icon(path.clone(), largest)).ok()?.0,
-        Way::TypeIcon => {
+        Way::Program => {
             let ending = path.to_string_lossy().trim_start_matches('*').to_owned();
-            ask(shell, &Request::TypeIcon(ending)).ok()?.0
+            ask(shell, &Request::AppIcon(ending, largest)).ok()?.0
         }
         Way::Markdown | Way::Text | Way::Unknown => return None,
     };
     render_image(picture.width, picture.height, picture.bytes)
 }
 
-/// Names one version of a file, so that a changed file gets a new picture.
+/// Names one version of a file, so that a changed file gets a new picture. The same file can
+/// have pictures in more than one size.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     pub path: PathBuf,
     pub modified: i64,
     pub size: u64,
+    /// The longer side of the picture.
+    pub pixels: u32,
 }
 
 impl Key {
@@ -312,7 +315,16 @@ impl Key {
             path: folder.join(&entry.name),
             modified: entry.modified,
             size: entry.size,
+            pixels: THUMBNAIL_SIZE,
         }
+    }
+
+    pub fn sized(self, pixels: u32) -> Self {
+        Self { pixels, ..self }
+    }
+
+    pub fn is_type(&self) -> bool {
+        self.path.as_os_str().as_encoded_bytes().starts_with(b"*")
     }
 
     /// Stands for all files with this ending. No path begins with a star.
@@ -321,6 +333,7 @@ impl Key {
             path: format!("*{}", ending.to_lowercase()).into(),
             modified: 0,
             size: 0,
+            pixels: THUMBNAIL_SIZE,
         }
     }
 }
@@ -430,7 +443,7 @@ fn work(line: &(Mutex<Line>, Condvar)) {
             continue;
         };
         // A decoder that panics must not end this thread.
-        let make = std::panic::AssertUnwindSafe(|| thumbnail(&want, THUMBNAIL_SIZE, &shell));
+        let make = std::panic::AssertUnwindSafe(|| thumbnail(&want, want.key.pixels, &shell));
         let picture = std::panic::catch_unwind(make).unwrap_or_default();
         lock(&line.0).done.push((want.key, picture));
     }
@@ -471,7 +484,7 @@ mod tests {
         for (name, frame) in [("a", 1), ("b", 1), ("c", 2), ("d", 2)] {
             line.waiting.push(Want {
                 key: Key::of_type(name),
-                way: Way::TypeIcon,
+                way: Way::Program,
                 windows_first: false,
                 frame,
             });
