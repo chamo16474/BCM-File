@@ -273,10 +273,35 @@ pub fn cell(text: String, width: Pixels, cx: &App) -> Div {
 
 impl Browser {
     pub fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shows_key() {
+            // The key exists only on that page, so everything else waits until it is closed.
+            self.waiting_pages.push(page);
+            return;
+        }
         self.results = Some(page);
         self.results_scroll = UniformListScrollHandle::new();
         self.overlay = Overlay::Page;
         self.dialog_focus[0].focus(window, cx);
+        cx.notify();
+    }
+
+    /// A recovery key that the user may not have written down yet.
+    pub fn shows_key(&self) -> bool {
+        matches!(self.results, Some(Page::Recovery(_)))
+    }
+
+    /// Closes what is on top. A recovery key that was below it is on top again.
+    pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.shows_key() {
+            true => {
+                self.overlay = Overlay::Page;
+                self.dialog_focus[0].focus(window, cx);
+            }
+            false => {
+                self.overlay = Overlay::None;
+                self.focus_list(window, cx);
+            }
+        }
         cx.notify();
     }
 

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::command::Command;
+use crate::merge::{lock_beside, merge};
 
 /// Of the interface. File names always stay as they are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -557,6 +558,8 @@ pub struct SettingsFile {
     path: PathBuf,
     /// Set after a failed load, so the user's file is not replaced by defaults.
     protected: bool,
+    /// What this window has read or written last. Only what differs from it is written.
+    base: Option<toml::Table>,
 }
 
 /// Writes a new file next to the old one, then swaps it in. The old one is never half written.
@@ -577,6 +580,7 @@ impl SettingsFile {
         Self {
             path,
             protected: false,
+            base: None,
         }
     }
 
@@ -587,31 +591,61 @@ impl SettingsFile {
     /// Returns defaults if there is no file yet.
     pub fn load(&mut self) -> Result<Settings, SettingsError> {
         self.protected = true;
-        let text = match std::fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                self.protected = false;
-                return Ok(Settings::default());
-            }
-            Err(source) => return Err(self.io(source)),
-        };
-        let mut settings: Settings =
-            toml::from_str(&text).map_err(|source| SettingsError::Invalid {
-                path: self.path.clone(),
-                source: Box::new(source),
-            })?;
+        let mut settings = self.read()?.unwrap_or_default();
+        // Before the upgrade, which is a change that has to be written, too.
+        self.base = Some(toml::Table::try_from(&settings)?);
         settings.upgrade();
         self.protected = false;
         Ok(settings)
     }
 
-    /// Writes a new file next to the old one, then swaps it in.
-    pub fn save(&self, settings: &Settings) -> Result<(), SettingsError> {
+    /// `None` if there is no file yet.
+    fn read(&self) -> Result<Option<Settings>, SettingsError> {
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(self.io(source)),
+        };
+        let settings = toml::from_str(&text).map_err(|source| SettingsError::Invalid {
+            path: self.path.clone(),
+            source: Box::new(source),
+        })?;
+        Ok(Some(settings))
+    }
+
+    /// Writes what was changed since the last time. What other windows have written meanwhile
+    /// stays. A new file is written next to the old one, and then swapped in.
+    pub fn save(&mut self, settings: &Settings) -> Result<(), SettingsError> {
         if self.protected {
             return Err(SettingsError::Protected(self.path.clone()));
         }
-        let text = settings.to_text()?;
-        write_whole(&self.path, &text).map_err(|source| self.io(source))
+        let ours = toml::Table::try_from(settings)?;
+        let _lock = lock_beside(&self.path).map_err(|source| self.io(source))?;
+        let theirs = match &self.base {
+            Some(_) => self.read()?,
+            None => None,
+        };
+        let text = match (&self.base, theirs) {
+            (Some(base), Some(theirs)) => {
+                let mut merged = merge(base, &ours, &toml::Table::try_from(&theirs)?);
+                // The open folders of two windows make no sense together.
+                merged.extend(
+                    ours.get_key_value("session")
+                        .map(|(k, v)| (k.clone(), v.clone())),
+                );
+                let mut merged: Settings =
+                    merged.try_into().map_err(|source| SettingsError::Invalid {
+                        path: self.path.clone(),
+                        source: Box::new(source),
+                    })?;
+                merged.recent.truncate(MAX_RECENT);
+                merged.to_text()?
+            }
+            _ => settings.to_text()?,
+        };
+        write_whole(&self.path, &text).map_err(|source| self.io(source))?;
+        self.base = Some(ours);
+        Ok(())
     }
 
     fn io(&self, source: std::io::Error) -> SettingsError {
@@ -701,6 +735,51 @@ mod tests {
         assert_eq!(file.load().unwrap(), settings);
         let folder = file.path().parent().unwrap();
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn two_windows_keep_the_changes_of_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        // From an older version, so both windows upgrade it.
+        std::fs::write(&path, r#"favorites = ["C:\\old"]"#).unwrap();
+        let (mut a, mut b) = (SettingsFile::new(path.clone()), SettingsFile::new(path));
+        let (mut in_a, mut in_b) = (a.load().unwrap(), b.load().unwrap());
+        in_b.favorites.push(r"C:\b".into());
+        in_b.theme = ThemeChoice::Dark;
+        in_b.visit(Path::new(r"C:\seen in b"));
+        b.save(&in_b).unwrap();
+        in_a.favorites.insert(0, r"C:\a".into());
+        in_a.show_hidden = true;
+        in_a.visit(Path::new(r"C:\seen in a"));
+        a.save(&in_a).unwrap();
+        // Also when a window saves again that does not know the changes of the other one.
+        in_a.favorites.retain(|path| path != Path::new(r"C:\old"));
+        a.save(&in_a).unwrap();
+        b.save(&in_b).unwrap();
+
+        let both = a.load().unwrap();
+        assert_eq!(both.favorites, [r"C:\a", r"C:\b"].map(PathBuf::from));
+        assert_eq!(both.recent.len(), 2);
+        assert!(both.show_hidden && both.theme == ThemeChoice::Dark);
+        assert_eq!(both.toolbar, in_a.toolbar);
+    }
+
+    #[test]
+    fn a_file_that_was_damaged_meanwhile_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let mut file = SettingsFile::new(path.clone());
+        let settings = file.load().unwrap();
+        file.save(&settings).unwrap();
+        std::fs::write(&path, "theme = [oops").unwrap();
+        let saved = file.save(&settings);
+        assert!(matches!(saved, Err(SettingsError::Invalid { .. })));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = [oops");
+        // If the file is gone, everything is written again.
+        std::fs::remove_file(&path).unwrap();
+        file.save(&settings).unwrap();
+        assert_eq!(file.load().unwrap(), settings);
     }
 
     #[test]

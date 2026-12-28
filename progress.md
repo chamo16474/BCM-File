@@ -42,6 +42,24 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   Instead, "Look inside a locked file..." shows names, text and pictures without unpacking.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
+## 2026-12-28
+
+### Review of the whole code: 14 errors corrected
+- **Could lose data:** a failed replacement of a locked file, an archive or a photo (Windows now keeps a backup until it
+  has worked); "Replace" after another program had saved the file again (asks again now); the recovery key, whose page
+  could be replaced by a finished search; settings and tags of two open windows (each window now writes only its own
+  changes); joining split files with a missing part (now an error that names it).
+- **Said something wrong:** `-ext:tmp` in the search showed only those files; "Undone." after a failed or stopped undo
+  (the rest can now be undone with Ctrl+Z again); files that a phone refused to delete; finished copies whose journal
+  could not be removed; administrator work that ended at the first problem.
+- **Rare:** interrupted administrator work is now taken back by the next administrator helper, which believes only
+  folders that belong to administrators; many small files in an archive no longer fill the drive; folders copied into
+  themselves on drives without file numbers; a failed swap of names in a batch rename.
+- `-content:` in the search is refused with a message, because it cannot say anything about files that cannot be read.
+- **Limits:** a second window shows the changes of the first one only after a new start. If both change the same setting,
+  the last one counts. **Not tested:** a real phone, and a network drive without file numbers. The helper with real
+  administrator rights is tested only on the build server.
+
 ## 2026-12-27
 
 - **New icons:** all files, folders, drives and places have colored pictures of our own, drawn as vectors, so they are

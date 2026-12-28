@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bcm_ops::{Change, Kind, Operation, Phase};
+use bcm_ops::{Change, Kind, Operation, Phase, Report};
 use bcm_shell_host::{Refusal, Request, Response, ShellClient};
 use gpui::{Context, Window};
 
@@ -25,6 +25,8 @@ pub struct Action {
     pub recycled: Vec<(PathBuf, PathBuf)>,
     /// Items that came back from the Recycle Bin.
     pub restored: Vec<PathBuf>,
+    /// It is what an undo has left, because it did not work the first time.
+    pub again: bool,
 }
 
 impl Action {
@@ -106,6 +108,34 @@ fn problem_text(what: &str, refused: &[Refusal], error: Option<&String>) -> Opti
         first.path.display(),
         first.message
     ))
+}
+
+/// What did not work in an undo.
+fn undo_problems(report: &Report) -> Vec<String> {
+    let mut problems = Vec::new();
+    if let Some(first) = report.failed.first() {
+        let more = match report.failed.len() {
+            1 => String::new(),
+            count => format!(", and {} more", count - 1),
+        };
+        let path = first.path.display();
+        problems.push(format!("Not undone: {path}: {}{more}.", first.message));
+    }
+    if report.cancelled {
+        problems.push("Stopped before the end.".to_owned());
+    }
+    problems
+}
+
+/// What an undo of `action` has left, if it makes sense to try that again. Something that
+/// fails twice in the same way must not block everything before it for ever.
+fn left_of(action: &Action, rest: Action, stopped: bool) -> Option<Action> {
+    let count = |action: &Action| action.changes.len() + action.recycled.len();
+    let stuck = action.again && !stopped && count(&rest) >= count(action);
+    (!rest.is_empty() && !stuck).then_some(Action {
+        again: true,
+        ..rest
+    })
 }
 
 impl Browser {
@@ -197,18 +227,24 @@ impl Browser {
         cx.spawn_in(window, async move |this, cx| {
             let folders = action.folders();
             let mut back = Action::default();
+            let mut rest = Action::default();
+            let mut stopped = false;
             let mut problems = Vec::new();
             if !action.recycled.is_empty() {
                 let shell = shell.clone();
-                let work = async move { ask_shell(&shell, &Request::Restore(action.recycled)) };
+                let request = Request::Restore(action.recycled.clone());
+                let work = async move { ask_shell(&shell, &request) };
                 let outcome = cx.background_executor().spawn(work).await;
                 let error = outcome.error.as_ref();
                 problems.extend(problem_text("Not restored", &outcome.refused, error));
+                rest.recycled.clone_from(&action.recycled);
+                rest.recycled
+                    .retain(|(_, original)| !outcome.restored.contains(original));
                 back.restored = outcome.restored;
             }
-            let mut unwanted = action.restored;
+            let mut unwanted = action.restored.clone();
             if !action.changes.is_empty() {
-                let operation = Operation::undoing(action.changes);
+                let operation = Operation::undoing(action.changes.clone());
                 let Ok(job) = this.update_in(cx, |this, window, cx| {
                     this.add_operation(operation, window, cx)
                 }) else {
@@ -218,11 +254,18 @@ impl Browser {
                     cx.background_executor().timer(POLL_LOADING).await;
                     match job.phase() {
                         Phase::Done(report) => break Some(report),
-                        Phase::Failed(_) => break None,
+                        Phase::Failed(error) => {
+                            problems.push(format!("Not undone: {error}."));
+                            rest.changes.clone_from(&action.changes);
+                            break None;
+                        }
                         _ => {}
                     }
                 };
                 if let Some(report) = report {
+                    problems.extend(undo_problems(&report));
+                    stopped = report.cancelled;
+                    rest.changes.clone_from(&report.remaining);
                     let _ = this.update(cx, |this, cx| this.move_marks(&report.changes, cx));
                     back.changes.clone_from(&report.changes);
                     unwanted.extend(report.unwanted.iter().cloned());
@@ -237,6 +280,14 @@ impl Browser {
             }
             let _ = this.update(cx, |this, cx| {
                 this.history.running = false;
+                if let Some(rest) = left_of(&action, rest, stopped) {
+                    let (name, stack) = match redo {
+                        true => ("Redo", &mut this.history.redo),
+                        false => ("Undo", &mut this.history.undo),
+                    };
+                    stack.push(rest);
+                    problems.push(format!("{name} again to try the rest."));
+                }
                 let done = if redo { "Done again." } else { "Undone." };
                 this.message = Some(match problems.is_empty() {
                     true => done.into(),
@@ -278,6 +329,26 @@ mod tests {
     }
 
     #[test]
+    fn the_rest_of_an_undo_is_offered_again_but_not_for_ever() {
+        let moved = |name: &str| Change::Moved {
+            from: format!(r"C:\a\{name}").into(),
+            to: format!(r"C:\b\{name}").into(),
+        };
+        let of = |changes: Vec<Change>| Action {
+            changes,
+            ..Default::default()
+        };
+        let whole = of(vec![moved("x"), moved("y")]);
+        assert!(left_of(&whole, Action::default(), false).is_none());
+        let rest = left_of(&whole, of(vec![moved("y")]), false).unwrap();
+        assert!(rest.again);
+        // The second time nothing got better.
+        assert!(left_of(&rest, of(vec![moved("y")]), false).is_none());
+        // The user has stopped it, so it has not failed.
+        assert!(left_of(&rest, of(vec![moved("y")]), true).is_some());
+    }
+
+    #[test]
     fn the_changed_folders_are_known() {
         let action = Action {
             changes: vec![Change::Moved {
@@ -285,7 +356,7 @@ mod tests {
                 to: r"C:\b\x".into(),
             }],
             recycled: vec![(r"C:\bin\1".into(), r"C:\a\y".into())],
-            restored: Vec::new(),
+            ..Default::default()
         };
         assert_eq!(action.folders(), [Path::new(r"C:\a"), Path::new(r"C:\b")]);
     }

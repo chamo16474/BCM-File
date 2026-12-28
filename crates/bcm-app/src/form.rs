@@ -199,8 +199,7 @@ impl Browser {
             return;
         };
         let answers = form.answers(cx);
-        self.overlay = Overlay::None;
-        self.focus_list(window, cx);
+        self.close_overlay(window, cx);
         let then = form.then.clone();
         if let Err(problem) = then(self, &answers, window, cx) {
             let first = form.inputs().next().cloned();

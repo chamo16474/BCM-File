@@ -179,8 +179,7 @@ impl Browser {
 
     pub fn look_at_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.overlay, Overlay::Question(_)) && self.dialog().is_none() {
-            self.overlay = Overlay::None;
-            self.focus_list(window, cx);
+            self.close_overlay(window, cx);
         }
         for job in self.queue.jobs() {
             match job.phase() {
@@ -845,8 +844,8 @@ impl Browser {
             self.for_all = !self.for_all;
             return;
         }
-        let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
-        self.focus_list(window, cx);
+        let overlay = self.overlay;
+        self.close_overlay(window, cx);
         match reply {
             Reply::Answer(choice) => {
                 if let Overlay::Question(id) = overlay

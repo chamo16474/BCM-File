@@ -197,14 +197,13 @@ impl Browser {
             return;
         }
         *lock(&self.latest_marks) = self.marks.clone();
-        let (latest, file) = (
-            self.latest_marks.clone(),
-            self.data_folder.join("marks.toml"),
-        );
+        let (latest, saved) = (self.latest_marks.clone(), self.saved_marks.clone());
+        let file = self.data_folder.join("marks.toml");
         let work = cx.background_executor().spawn(async move {
             // The last state wins, whatever the order of the threads is.
-            let marks = lock(&latest);
-            marks.save(&file)
+            let mut saved = lock(&saved);
+            let marks = lock(&latest).clone();
+            marks.save_changes(&file, &mut saved)
         });
         cx.spawn(async move |this, cx| {
             if let Err(error) = work.await {
@@ -220,10 +219,14 @@ impl Browser {
     /// Reads the marks, and looks for items that other programs have moved.
     pub fn load_marks(&mut self, cx: &mut Context<Self>) {
         let file = self.data_folder.join("marks.toml");
+        let saved = self.saved_marks.clone();
         cx.spawn(async move |this, cx| {
-            let work = cx
-                .background_executor()
-                .spawn(async move { Marks::load(&file) });
+            let work = cx.background_executor().spawn(async move {
+                let mut saved = lock(&saved);
+                let marks = Marks::load(&file)?;
+                saved.clone_from(&marks);
+                Ok::<_, bcm_core::settings::SettingsError>(marks)
+            });
             let result = work.await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(marks) => {

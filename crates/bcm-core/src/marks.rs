@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::merge::lock_beside;
 use crate::settings::{SettingsError, write_whole};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,7 +218,38 @@ impl Marks {
         Ok(marks)
     }
 
-    pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
+    /// The stored path and the mark.
+    fn entry(&self, path: &Path) -> Option<&(PathBuf, Mark)> {
+        let (folder, name) = key(path)?;
+        self.folders.get(&folder)?.get(&name)
+    }
+
+    /// Writes what was changed since `base`, which is what this window has read or written last.
+    /// What other windows have written meanwhile stays.
+    pub fn save_changes(&self, path: &Path, base: &mut Self) -> Result<(), SettingsError> {
+        let _lock = lock_beside(path).map_err(|source| SettingsError::Io {
+            path: path.to_owned(),
+            source,
+        })?;
+        let mut whole = match path.exists() {
+            true => Self::load(path)?,
+            // Somebody has removed the file, so all of it is written again.
+            false => base.clone(),
+        };
+        for (item, _) in base.all().filter(|(item, _)| self.entry(item).is_none()) {
+            whole.set(item, Mark::default());
+        }
+        for entry in self.all() {
+            if base.entry(&entry.0) != Some(entry) {
+                whole.set(&entry.0, entry.1.clone());
+            }
+        }
+        whole.save(path)?;
+        base.clone_from(self);
+        Ok(())
+    }
+
+    fn save(&self, path: &Path) -> Result<(), SettingsError> {
         let mut items: Vec<Line> = self
             .all()
             .map(|(path, mark)| Line {
@@ -243,6 +275,36 @@ mod tests {
             tags: tags_of(tags),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn two_windows_keep_the_marks_of_each_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = folder.path().join("marks.toml");
+        let [x, y, z] = [r"C:\x", r"C:\y", r"C:\z"].map(Path::new);
+        let mut a = Marks::default();
+        a.set(x, mark("first"));
+        a.save_changes(&store, &mut Marks::default()).unwrap();
+
+        let mut a = Marks::load(&store).unwrap();
+        let (mut b, mut base_a, mut base_b) = (a.clone(), a.clone(), a.clone());
+        b.set(y, mark("from b"));
+        b.save_changes(&store, &mut base_b).unwrap();
+        a.set(z, mark("from a"));
+        a.save_changes(&store, &mut base_a).unwrap();
+        b.moved(x, Path::new(r"D:\x"));
+        b.save_changes(&store, &mut base_b).unwrap();
+        a.save_changes(&store, &mut base_a).unwrap();
+
+        let both = Marks::load(&store).unwrap();
+        assert_eq!(both.get(y).unwrap().tags, ["from b"]);
+        assert_eq!(both.get(z).unwrap().tags, ["from a"]);
+        assert!(both.get(x).is_none() && both.get(Path::new(r"D:\x")).is_some());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+
+        std::fs::remove_file(&store).unwrap();
+        a.save_changes(&store, &mut base_a).unwrap();
+        assert_eq!(Marks::load(&store).unwrap().folders, a.folders);
     }
 
     #[test]

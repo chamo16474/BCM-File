@@ -119,22 +119,36 @@ pub fn run(helper: &Path, order: &Order) -> Result<Option<Outcome>, String> {
     }
 }
 
-/// All orders, one after the other, on a thread that Windows may use for its question.
+/// All orders, one after the other. A problem in one place does not stop the others, but it is
+/// what is reported in the end.
+fn run_each(
+    orders: &[Order],
+    mut run: impl FnMut(&Order) -> Result<Option<Outcome>, String>,
+) -> Result<Option<Outcome>, String> {
+    let weight = |outcome| match outcome {
+        Outcome::Done => 0,
+        Outcome::Skipped => 1,
+        Outcome::NotUnderstood => 2,
+        Outcome::Failed => 3,
+    };
+    let mut all = Outcome::Done;
+    for order in orders {
+        match run(order)? {
+            Some(outcome) if weight(outcome) > weight(all) => all = outcome,
+            Some(_) => {}
+            // Saying no once counts for the rest.
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(all))
+}
+
+/// The same with the helper, on a thread that Windows may use for its question.
 fn run_all(orders: &[Order]) -> Result<Option<Outcome>, String> {
     let helper = helper()?;
     // SAFETY: the first COM call on this new thread. Undone only if it worked.
     let ready = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-    let mut all = Ok(Some(Outcome::Done));
-    for order in orders {
-        match run(&helper, order) {
-            Ok(Some(Outcome::Done)) => {}
-            // Saying no once counts for the rest.
-            other => {
-                all = other;
-                break;
-            }
-        }
-    }
+    let all = run_each(orders, |order| run(&helper, order));
     if ready.is_ok() {
         // SAFETY: see above.
         unsafe { CoUninitialize() };
@@ -287,6 +301,23 @@ mod tests {
             files(r"C:\b.txt", r"D:\to"),
         ];
         assert_eq!(orders(&operation, &report), expected);
+    }
+
+    #[test]
+    fn a_problem_in_one_place_does_not_stop_the_others() {
+        let orders = ["a", "b", "c"].map(|name| Order::NewFolder(r"C:\x".into(), name.into()));
+        let all = |answers: [Result<Option<Outcome>, String>; 3]| {
+            let mut answers = answers.into_iter();
+            let result = run_each(&orders, |_| answers.next().unwrap());
+            (result, 3 - answers.len())
+        };
+        let ok = |outcome| Ok(Some(outcome));
+        let (done, skipped, failed) = (Outcome::Done, Outcome::Skipped, Outcome::Failed);
+        assert_eq!(all([ok(skipped), ok(done), ok(done)]), (ok(skipped), 3));
+        assert_eq!(all([ok(failed), ok(skipped), ok(done)]), (ok(failed), 3));
+        assert_eq!(all([ok(done), ok(done), ok(done)]), (ok(done), 3));
+        assert_eq!(all([ok(done), Ok(None), ok(done)]), (Ok(None), 2));
+        assert_eq!(all([Err("x".into()), ok(done), ok(done)]).1, 1);
     }
 
     #[test]

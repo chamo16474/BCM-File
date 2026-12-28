@@ -6,6 +6,7 @@ pub mod category;
 pub mod command;
 pub mod file_header;
 pub mod marks;
+mod merge;
 pub mod provenance;
 pub mod settings;
 pub mod signed;

@@ -214,9 +214,13 @@ pub struct Browser {
     /// By the folder that is shown.
     pub git: HashMap<PathBuf, Repository>,
     pub latest_marks: Arc<Mutex<Marks>>,
+    /// What this window has read from the file, or written to it, last.
+    pub saved_marks: Arc<Mutex<Marks>>,
     /// The file is damaged, so it is not replaced.
     pub marks_protected: bool,
     pub results: Option<Page>,
+    /// Pages that open when the recovery key is closed.
+    pub waiting_pages: Vec<Page>,
     pub results_scroll: UniformListScrollHandle,
     pub archives: Archives,
     pub remote: Remote,
@@ -377,8 +381,10 @@ impl Browser {
             marks: Marks::default(),
             git: HashMap::new(),
             latest_marks: Arc::default(),
+            saved_marks: Arc::default(),
             marks_protected: false,
             results: None,
+            waiting_pages: Vec::new(),
             results_scroll: UniformListScrollHandle::new(),
             archives: Archives::default(),
             remote: Remote::default(),
@@ -1301,15 +1307,23 @@ impl Browser {
             return;
         }
         if self.overlay != Overlay::None {
-            self.overlay = Overlay::None;
             self.naming = None;
             self.pending = None;
             self.confirmation = None;
             self.form = None;
-            self.forget_inside(window, cx);
-            self.results = None;
             self.close_menu();
             self.stop_search();
+            // Something that was opened above a recovery key does not close the key.
+            if self.overlay == Overlay::Page || !self.shows_key() {
+                self.forget_inside(window, cx);
+                self.results = None;
+            }
+            self.close_overlay(window, cx);
+            if self.results.is_none() && !self.waiting_pages.is_empty() {
+                let page = self.waiting_pages.remove(0);
+                self.open_page(page, window, cx);
+            }
+            return;
         } else if self.editing_path {
             self.editing_path = false;
         } else {
@@ -1450,7 +1464,7 @@ impl Browser {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let file = lock(&file);
+                    let mut file = lock(&file);
                     let settings = lock(&latest).clone();
                     file.save(&settings)
                 })

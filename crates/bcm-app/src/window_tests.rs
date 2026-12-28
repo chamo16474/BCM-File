@@ -1177,6 +1177,64 @@ fn a_folder_is_locked_and_unlocked_with_the_recovery_key(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn nothing_takes_the_place_of_a_recovery_key(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["diary/monday.txt", "other.txt"]);
+    window.select("diary");
+    window.run(Command::Lock);
+    window.fill(&["rain on the roof", "rain on the roof"]);
+    window.wait_for_page();
+    // As if a search for duplicates had ended now.
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |this, cx| this.open_page(Page::Workspaces, window, cx));
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("recovery-key").is_some());
+    // Something else opens above it, which only a task can do, and is closed again.
+    window.update(|window, cx| {
+        browser.update(cx, |this, cx| this.run(Command::About, window, cx));
+    });
+    window.run_until_parked();
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::About);
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(window.debug_bounds("recovery-key").is_some());
+    window.click("button-Keep the originals");
+    let open = |browser: &Browser| matches!(browser.results, Some(Page::Workspaces));
+    assert!(window.read(open));
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Page);
+    window.simulate_keystrokes("escape");
+    assert!(window.read(|browser| browser.results.is_none()));
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+}
+
+#[gpui::test]
+fn an_undo_that_fails_says_so_and_can_be_repeated(cx: &mut TestAppContext) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut window = open(cx, &["a.txt"]);
+    let (from, to) = (window.root.join("from/a.txt"), window.root.join("to/a.txt"));
+    window.select("a.txt");
+    window.run(Command::MoveToOtherPane);
+    window.wait_for_file(&to, true);
+    window.wait("the summary", |browser| {
+        browser.message.as_deref() == Some("Moved 1 item.")
+    });
+    let busy = fs::File::options().read(true).share_mode(1).open(&to);
+    window.run(Command::Undo);
+    window.wait("the problem", |browser| {
+        let message = browser.message.as_deref().unwrap_or_default();
+        message.starts_with("Not undone") && message.ends_with("Undo again to try the rest.")
+    });
+    assert!(to.exists() && !from.exists());
+    drop(busy);
+    window.run(Command::Undo);
+    window.wait_for_file(&from, true);
+    window.wait("the end", |browser| {
+        browser.message.as_deref() == Some("Undone.")
+    });
+}
+
+#[gpui::test]
 fn a_locked_file_is_looked_into_without_writing_anything(cx: &mut TestAppContext) {
     let mut window = open(cx, &["diary/monday.txt", "diary/sun.png", "other.txt"]);
     let from = window.root.join("from");
