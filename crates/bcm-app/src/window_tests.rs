@@ -1200,12 +1200,53 @@ fn nothing_takes_the_place_of_a_recovery_key(cx: &mut TestAppContext) {
     window.run_until_parked();
     assert!(window.debug_bounds("recovery-key").is_some());
     window.click("button-Keep the originals");
+    window.click("button-I saved the key");
     let open = |browser: &Browser| matches!(browser.results, Some(Page::Workspaces));
     assert!(window.read(open));
     assert_eq!(window.read(|browser| browser.overlay), Overlay::Page);
     window.simulate_keystrokes("escape");
     assert!(window.read(|browser| browser.results.is_none()));
     assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+}
+
+#[gpui::test]
+fn a_recovery_key_is_closed_only_after_a_question(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["diary/monday.txt"]);
+    window.select("diary");
+    window.run(Command::Lock);
+    window.fill(&["rain on the roof", "rain on the roof"]);
+    window.wait_for_page();
+    let browser = window.browser.clone();
+    let overlay = |window: &mut Fixture| window.read(|browser| browser.overlay);
+    // Escape, both buttons and the window itself ask. Everything but "yes" shows the key again.
+    for way in ["escape", "Close", "Keep the originals", "window"] {
+        for no in ["escape", "Cancel"] {
+            match way {
+                "escape" => window.simulate_keystrokes("escape"),
+                "window" => {
+                    let closes = window
+                        .update(|window, cx| browser.update(cx, |this, cx| this.quit(window, cx)));
+                    assert!(!closes);
+                }
+                button => window.click(&format!("button-{button}")),
+            }
+            window.run_until_parked();
+            assert_eq!(overlay(&mut window), Overlay::Confirm, "{way}");
+            match no {
+                "escape" => window.simulate_keystrokes("escape"),
+                button => window.click(&format!("button-{button}")),
+            }
+            window.run_until_parked();
+            assert_eq!(overlay(&mut window), Overlay::Page, "{way}");
+            assert!(window.debug_bounds("recovery-key").is_some());
+        }
+    }
+    window.simulate_keystrokes("escape");
+    window.click("button-I saved the key");
+    assert!(window.read(|browser| browser.results.is_none()));
+    assert_eq!(overlay(&mut window), Overlay::None);
+    // Nothing was deleted.
+    assert!(window.root.join("from/diary/monday.txt").exists());
 }
 
 #[gpui::test]
@@ -1246,6 +1287,7 @@ fn a_locked_file_is_looked_into_without_writing_anything(cx: &mut TestAppContext
     window.fill(&["rain on the roof", "rain on the roof"]);
     window.wait_for_page();
     window.click("button-Keep the originals");
+    window.click("button-I saved the key");
     let count = || fs::read_dir(&from).unwrap().count();
     let before = count();
 

@@ -290,6 +290,34 @@ impl Browser {
         matches!(self.results, Some(Page::Recovery(_)))
     }
 
+    /// Asks whether the recovery key is saved, and runs `then` only if it is. Any other answer
+    /// shows the key again.
+    pub fn ask_about_key(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let lines = vec![
+            "The recovery key is shown only this once. BCM Files keeps no copy of it.".into(),
+            "If you forget the password and do not have the key, nobody can open the locked file."
+                .into(),
+        ];
+        let yes = "I saved the key";
+        self.confirm("Did you save the key?".into(), lines, yes, window, cx, then);
+    }
+
+    /// Closes the page, and shows the next one that was waiting for it.
+    pub fn close_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_inside(window, cx);
+        self.results = None;
+        self.close_overlay(window, cx);
+        if !self.waiting_pages.is_empty() {
+            let page = self.waiting_pages.remove(0);
+            self.open_page(page, window, cx);
+        }
+    }
+
     /// Closes what is on top. A recovery key that was below it is on top again.
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.shows_key() {

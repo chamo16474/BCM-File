@@ -732,8 +732,17 @@ impl Browser {
         self.open_dialog(Overlay::Delete, window, cx);
     }
 
-    /// Closes the window, or asks first if operations are running.
+    /// Closes the window, or asks first if operations are running or a recovery key is shown.
     pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.shows_key() && !self.quitting {
+            self.ask_about_key(window, cx, |this, window, cx| {
+                this.close_page(window, cx);
+                if this.quit(window, cx) {
+                    window.remove_window();
+                }
+            });
+            return false;
+        }
         let busy = (self.queue.is_busy() || !self.tasks.is_empty()) && !self.quitting;
         if busy {
             self.open_dialog(Overlay::Quit, window, cx);

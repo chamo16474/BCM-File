@@ -1306,6 +1306,10 @@ impl Browser {
             // Only an answer lets the operation continue.
             return;
         }
+        if self.overlay == Overlay::Page && self.shows_key() {
+            self.ask_about_key(window, cx, Self::close_page);
+            return;
+        }
         if self.overlay != Overlay::None {
             self.naming = None;
             self.pending = None;
@@ -1315,13 +1319,9 @@ impl Browser {
             self.stop_search();
             // Something that was opened above a recovery key does not close the key.
             if self.overlay == Overlay::Page || !self.shows_key() {
-                self.forget_inside(window, cx);
-                self.results = None;
-            }
-            self.close_overlay(window, cx);
-            if self.results.is_none() && !self.waiting_pages.is_empty() {
-                let page = self.waiting_pages.remove(0);
-                self.open_page(page, window, cx);
+                self.close_page(window, cx);
+            } else {
+                self.close_overlay(window, cx);
             }
             return;
         } else if self.editing_path {
