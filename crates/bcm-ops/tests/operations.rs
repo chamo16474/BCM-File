@@ -933,3 +933,28 @@ fn a_journal_that_stays_does_not_hide_what_was_done() {
     assert_eq!(sandbox.read("to/x.txt").unwrap(), "x");
     sandbox.assert_tidy();
 }
+
+#[test]
+fn a_file_that_never_stops_changing_is_not_replaced() {
+    for kind in [Kind::Copy, Kind::Move] {
+        let sandbox = Sandbox::new();
+        sandbox.write("from/x.txt", "new");
+        let target = sandbox.write("to/x.txt", "old");
+        let asked = Cell::new(0);
+        // Like a log that is written all the time, and "Replace" for all questions.
+        let mut ask = |_: &Conflict| {
+            asked.set(asked.get() + 1);
+            assert!(asked.get() < 100, "it goes on for ever");
+            fs::write(&target, "x".repeat(asked.get() + 3)).unwrap();
+            Choice::Replace
+        };
+        let control = Control::default();
+        let options = like_other_drive();
+        let report = sandbox.run_with(kind, "from/x.txt", &control, &mut ask, &options);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.changes, []);
+        assert_eq!(sandbox.read("from/x.txt").unwrap(), "new");
+        assert_eq!(sandbox.read("to/x.txt").unwrap().len(), asked.get() + 3);
+        sandbox.assert_tidy();
+    }
+}

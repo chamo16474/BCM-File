@@ -281,6 +281,8 @@ const BATCH: usize = 256;
 const HELD: usize = 1024;
 /// A file can change while it waits for a long copy before it, so not too much waits.
 const HELD_BYTES: u64 = 256 << 20;
+/// How often it is asked again about a file that changes before it can be replaced.
+const MOST_CHANGES: u32 = 5;
 
 /// A folder whose files may still be waiting. It gets its dates after them.
 struct Filled {
@@ -681,6 +683,7 @@ impl Run<'_> {
             }
         };
         // The name may have been taken during the copy. The rename itself notices that.
+        let mut changed = 0;
         let placed = loop {
             let result = match &replace {
                 Some(agreed) => self.place_instead(&ready, item, &target, agreed),
@@ -694,7 +697,12 @@ impl Run<'_> {
                 Err(PlaceError::Windows(error)) if !is_taken(&error) => {
                     break Err(error.into());
                 }
-                Err(PlaceError::Windows(_) | PlaceError::Changed) => {
+                // "Replace" for all questions would go on for as long as something writes to it.
+                Err(PlaceError::Changed) if changed == MOST_CHANGES => {
+                    break fail("another program keeps changing the file that is there");
+                }
+                Err(error @ (PlaceError::Windows(_) | PlaceError::Changed)) => {
+                    changed += u32::from(matches!(error, PlaceError::Changed));
                     match self.settle(source, item, &mut target) {
                         Ok(Settled::Skip) => break Ok(false),
                         Ok(Settled::Free) => replace = None,
