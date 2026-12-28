@@ -219,7 +219,7 @@ pub fn apply(folder: &Path, plans: &[Planned]) -> (Vec<Change>, Vec<String>) {
         if free.is_empty() {
             // Only circles are left. One item steps aside.
             let (from, to) = left.remove(0);
-            let aside = format!(".bcm-r{:x}-{}.part", std::process::id(), left.len());
+            let aside = items::part_name('r');
             match rename(&mut changes, &from, &aside) {
                 Ok(()) => {
                     left.push((aside.clone(), to));

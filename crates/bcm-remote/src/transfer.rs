@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bcm_ops::Control;
-use bcm_ops::items::move_to_free_name;
+use bcm_ops::items::{move_to_free_name, part_name};
 
 use crate::storage::changed;
 use crate::{Client, Error, Item, Kind, Result};
@@ -50,10 +50,6 @@ fn numbered(name: &str, number: usize) -> String {
 
 fn join(folder: &str, name: &str) -> String {
     format!("{}/{name}", folder.trim_end_matches('/'))
-}
-
-fn part_name(number: usize) -> String {
-    format!(".bcm-{}-{number}.part", std::process::id())
 }
 
 /// Copies from the server into a folder of this computer.
@@ -144,7 +140,7 @@ fn get_file(
     control: &Control,
     done: &mut Transfer,
 ) -> Result<String> {
-    let part = to.join(part_name(done.files as usize));
+    let part = to.join(part_name('d'));
     let mut file = File::create_new(&part).map_err(local)?;
     let mut size = 0;
     let read = client.read(source, |data| {
@@ -264,7 +260,7 @@ fn put_file(
     let whole = client.is_whole();
     let part = match whole {
         true => join(to, &free_name(client, to, name)?),
-        false => join(to, &part_name(done.files as usize)),
+        false => join(to, &part_name('u')),
     };
     let mut size = 0;
     let written = client.write(&part, expected, |buffer| {
@@ -301,7 +297,7 @@ fn put_file(
     let result = finish(client);
     match &result {
         Ok(_) => done.files += 1,
-        // Has the name from above, so it can only be ours. A name without our mark could be
+        // Nobody else has the name from above, so it is ours. A name without our mark could be
         // that of somebody else, and nothing appears there before it is complete.
         Err(_) if !whole && !client.is_broken() => remove_part(client, &part),
         Err(_) => {}

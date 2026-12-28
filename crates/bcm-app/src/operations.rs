@@ -4,7 +4,6 @@
 //! `bcm_ops`; this follows it and shows questions.
 
 use std::ffi::OsString;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -964,14 +963,9 @@ fn take_over(
     target: &Path,
     copy: impl FnOnce(&Path) -> Result<(), HostError>,
 ) -> (Vec<OsString>, Option<String>) {
-    let mut part = PathBuf::new();
-    for number in 0..100 {
-        part = target.join(format!(".bcm-w{:x}-{number}.part", std::process::id()));
-        match std::fs::create_dir(&part) {
-            Ok(()) => break,
-            Err(error) if error.kind() == ErrorKind::AlreadyExists && number < 99 => {}
-            Err(error) => return (Vec::new(), Some(error.to_string())),
-        }
+    let part = target.join(items::part_name('w'));
+    if let Err(error) = std::fs::create_dir(&part) {
+        return (Vec::new(), Some(error.to_string()));
     }
     let mut problem = match copy(&part) {
         Ok(()) => None,

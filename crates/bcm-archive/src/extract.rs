@@ -6,10 +6,9 @@ use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
-use bcm_ops::items::{ItemError, move_to_free_name};
+use bcm_ops::items::{ItemError, move_to_free_name, part_name};
 
 use crate::names::inside;
 use crate::read::{format, pour, visit};
@@ -21,22 +20,34 @@ const RESERVE: u64 = 64 * 1024 * 1024;
 const STEP: u64 = 16 * 1024 * 1024;
 
 /// Decides when to ask Windows for the free space, because asking for every small file is slow.
-#[derive(Default)]
 struct Space {
-    /// Bytes that may have been written since it was last asked.
-    since: u64,
+    /// Bytes that may still be written before it is asked again.
+    budget: u64,
+}
+
+impl Default for Space {
+    fn default() -> Self {
+        Self { budget: STEP }
+    }
 }
 
 impl Space {
     /// `free` is only called when it is time.
     fn has_room(&mut self, size: u64, free: impl FnOnce() -> Option<u64>) -> bool {
-        self.since = self.since.saturating_add(size);
-        if self.since <= STEP {
+        if let Some(rest) = self.budget.checked_sub(size) {
+            self.budget = rest;
             return true;
         }
-        self.since = 0;
-        // With the step, the reserve is still there when it is asked again.
-        free().is_none_or(|free| free >= size.saturating_add(RESERVE + STEP))
+        let Some(free) = free() else {
+            self.budget = STEP;
+            return true;
+        };
+        let Some(spare) = free.checked_sub(size.saturating_add(RESERVE)) else {
+            return false;
+        };
+        // Never more than there is, so that the reserve is still there when it is asked again.
+        self.budget = spare.min(STEP);
+        true
     }
 }
 
@@ -55,15 +66,7 @@ pub(crate) struct Part(pub PathBuf);
 
 impl Part {
     pub fn new(folder: &Path) -> Self {
-        static NUMBER: AtomicU32 = AtomicU32::new(0);
-        let time = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |time| time.as_nanos() as u64);
-        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-        Self(folder.join(format!(
-            ".bcm-x{time:x}{number:x}{:x}.part",
-            std::process::id()
-        )))
+        Self(folder.join(part_name('x')))
     }
 }
 
@@ -273,6 +276,10 @@ mod tests {
             assert!(free >= RESERVE, "{size}: {free} bytes are left");
             assert!(asked < 40, "{size}: asked {asked} times");
         }
+        // Only the reserve has to stay free, not more.
+        let fits = |size, free| Space::default().has_room(size, || Some(free));
+        assert!(fits(30 * MB, 94 * MB));
+        assert!(!fits(30 * MB, 94 * MB - 1));
         // Drives that do not tell their free space are used until they are full.
         assert!(Space::default().has_room(u64::MAX, || None));
     }

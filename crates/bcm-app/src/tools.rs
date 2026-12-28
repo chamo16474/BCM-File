@@ -13,7 +13,7 @@ use bcm_ops::batch::{self, Letters, Rules};
 use bcm_ops::compare::{self, Do};
 use bcm_ops::diff::{self, Pair};
 use bcm_ops::hash::{self, Algorithm};
-use bcm_ops::items::move_to_free_name;
+use bcm_ops::items::{move_to_free_name, part_name};
 use bcm_ops::{Change, Control, duplicates, sizes, split};
 use bcm_plugin::Abilities;
 use bcm_search::content::read_text;
@@ -132,7 +132,7 @@ fn contents(folder: &Path, entries: &[Entry]) -> Result<Vec<Vec<u8>>, String> {
 
 /// A new file with a free name. Nothing is replaced.
 fn save_report(folder: &Path, plugin: &str, text: &str) -> Result<PathBuf, String> {
-    let part = folder.join(format!(".bcm-report-{}.part", std::process::id()));
+    let part = folder.join(part_name('t'));
     let problem = |error: std::io::Error| error.to_string();
     let mut file = std::fs::File::create_new(&part).map_err(problem)?;
     let written = std::io::Write::write_all(&mut file, text.replace('\n', "\r\n").as_bytes());
@@ -276,11 +276,13 @@ impl Browser {
             return Err("Some names do not work yet. Nothing was renamed.".into());
         }
         let place = folder.clone();
+        // A swap of two names needs three steps, so the steps say nothing.
+        let count = plans.iter().filter(|plan| plan.from != plan.to).count();
         let work = move || (batch::apply(&folder, &plans), folder);
         self.ask_disk(&place, work, window, cx, move |this, done, _, cx| {
             let ((changes, problems), folder) = done;
             this.message = Some(match problems.first() {
-                None => format!("Renamed {}.", items_text(changes.len())).into(),
+                None => format!("Renamed {}.", items_text(count)).into(),
                 Some(first) => {
                     format!("{} not renamed: {first}.", items_text(problems.len())).into()
                 }

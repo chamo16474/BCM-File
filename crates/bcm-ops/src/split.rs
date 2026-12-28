@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Control;
 use crate::hash::feed;
-use crate::items::move_to_free_name;
+use crate::items::{move_to_free_name, part_name};
 
 const MOST: u64 = 999;
 
@@ -117,7 +117,7 @@ pub fn join(first: &Path, control: &Control) -> io::Result<Option<PathBuf>> {
         let missing = part(Path::new(name), next);
         return Err(bad(format!("{} is missing", missing.display())));
     }
-    let temporary = folder.join(format!(".bcm-j{:x}.part", std::process::id()));
+    let temporary = folder.join(part_name('j'));
     let mut to = File::create_new(&temporary)?;
     let _unfinished = Unfinished(vec![temporary.clone()]);
     for path in parts {
@@ -157,6 +157,28 @@ mod tests {
         control.cancel();
         assert_eq!(join(&part(&file, 1), &control).unwrap(), None);
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 5);
+    }
+
+    #[test]
+    fn two_files_of_one_folder_are_joined_at_the_same_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let [one, two] = ["one", "two"].map(|name| folder.path().join(name));
+        for (file, number) in [(&one, 1), (&one, 2), (&two, 1), (&two, 2)] {
+            fs::write(part(file, number), "x").unwrap();
+        }
+        let control = Control::default();
+        control.set_paused(true);
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| join(&part(&one, 1), &control).unwrap());
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while control.bytes() == 0 && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let second = join(&part(&two, 1), &Control::default());
+            control.set_paused(false);
+            assert_eq!(first.join().unwrap(), Some(one.clone()));
+            assert_eq!(second.unwrap(), Some(two.clone()));
+        });
     }
 
     #[test]

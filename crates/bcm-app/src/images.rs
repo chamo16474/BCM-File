@@ -7,7 +7,7 @@ use std::io::{BufReader, BufWriter, Error, ErrorKind, Result, Write};
 use std::path::{Path, PathBuf};
 
 use bcm_ops::Control;
-use bcm_ops::items::move_to_free_name;
+use bcm_ops::items::{move_to_free_name, part_name};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
@@ -93,7 +93,7 @@ pub fn copy_changed(path: &Path, change: Change, control: &Control) -> Result<Op
     };
 
     let folder = path.parent().unwrap_or(path);
-    let temporary = folder.join(format!(".bcm-i{:x}.part", std::process::id()));
+    let temporary = folder.join(part_name('i'));
     let written = (|| {
         let mut to = BufWriter::new(File::create_new(&temporary)?);
         write(&picture, format, change.quality, colors, &mut to)?;

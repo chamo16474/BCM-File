@@ -534,6 +534,41 @@ fn ftp_does_everything() {
 }
 
 #[test]
+fn two_downloads_into_one_folder_do_not_disturb_each_other() {
+    let (port, files) = listen(|stream, files| ftp(stream, files, true));
+    for name in ["one", "two"] {
+        let content = Some(name.as_bytes().to_vec());
+        files.lock().unwrap().insert(format!("/{name}"), content);
+    }
+    let address = format!("ftp://me@127.0.0.1:{port}");
+    let guard = tempfile::tempdir().unwrap();
+    let to = guard.path();
+    let control = Control::default();
+    control.set_paused(true);
+    thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            let mut client = connect(&address, "right").unwrap();
+            download(&mut client, &["/one".to_owned()], to, &control).unwrap()
+        });
+        // The first one now stands still in the middle of its file.
+        let end = Instant::now() + Duration::from_secs(10);
+        while control.bytes() == 0 && Instant::now() < end {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let mut client = connect(&address, "right").unwrap();
+        let second = download(&mut client, &["/two".to_owned()], to, &Control::default());
+        control.set_paused(false);
+        for done in [first.join().unwrap(), second.unwrap()] {
+            assert_eq!((done.files, done.problems.len()), (1, 0), "{done:?}");
+        }
+    });
+    for name in ["one", "two"] {
+        assert_eq!(fs::read_to_string(to.join(name)).unwrap(), name);
+    }
+    assert_eq!(fs::read_dir(to).unwrap().count(), 2);
+}
+
+#[test]
 fn webdav_does_everything() {
     let (port, files) = listen(dav);
     files.lock().unwrap().insert("/dav".to_owned(), None);

@@ -6,14 +6,13 @@
 //! that knows these keys can open the second part without BCM Files.
 
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Read, Seek as _, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use age::secrecy::{ExposeSecret as _, SecretString};
 use age::{DecryptError, Decryptor, Encryptor, pq, scrypt};
 use bcm_core::file_header;
-use bcm_ops::items::move_to_free_name;
+use bcm_ops::items::{move_to_free_name, part_name};
 use bcm_ops::win::Item;
 
 use crate::pack::{self, Inside, Seen, damaged, display};
@@ -79,13 +78,7 @@ struct Part(PathBuf);
 
 impl Part {
     fn new(folder: &Path) -> Self {
-        static NUMBER: AtomicU32 = AtomicU32::new(0);
-        let time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |time| time.as_nanos() as u64);
-        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-        let process = std::process::id();
-        Self(folder.join(format!(".bcm-v{time:x}{number:x}{process:x}.part")))
+        Self(folder.join(part_name('v')))
     }
 }
 
@@ -320,14 +313,12 @@ pub fn change_password(path: &Path, key: &Key, password: &str, control: &Control
     let before = Item::look(path)?.identity;
     let mut file = BufReader::with_capacity(1 << 20, File::open(path)?);
     let secret = secret(&mut file, key)?;
-    let start = file.stream_position()?;
     let part = Part::new(folder);
     let mut out = BufWriter::with_capacity(1 << 20, File::create_new(&part.0)?);
     write_key(&secret, password, &mut out)?;
-    let mut copied = Marked(file, blake3::Hasher::new());
     let mut buffer = vec![0; 1 << 18];
     loop {
-        let read = copied.read(&mut buffer)?;
+        let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
         }
@@ -344,9 +335,9 @@ pub fn change_password(path: &Path, key: &Key, password: &str, control: &Control
         &mut open(File::open(&part.0)?, &Key::password(password))?,
         control,
     )?;
-    drop(copied);
+    drop(file);
     let now = Item::look(path)?.identity;
-    if now != before || start == 0 {
+    if now != before {
         return Err(Error::Refused("another program changed the file".into()));
     }
     bcm_ops::win::replace(path, &part.0)?;

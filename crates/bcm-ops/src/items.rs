@@ -5,7 +5,7 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
@@ -104,6 +104,20 @@ pub fn rename(path: &Path, name: &OsStr) -> Result<PathBuf, ItemError> {
     Ok(target)
 }
 
+/// A name for an unfinished file or folder, which the lists do not show. Never the same twice,
+/// because several tasks can work in one folder, also from several computers. `kind` says what
+/// made it.
+pub fn part_name(kind: char) -> String {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let time = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
+    format!(
+        ".bcm-{kind}{:x}-{process:x}-{number:x}.part",
+        time.as_nanos()
+    )
+}
+
 /// Virus scanners and the search of Windows open new files for a moment, and then they, and
 /// the folders around them, cannot be renamed.
 fn rename_new(from: &Path, to: &Path) -> windows::core::Result<()> {
@@ -176,6 +190,17 @@ mod tests {
         let target = move_to_free_name(&new, folder.path(), "ready".as_ref()).unwrap();
         assert_eq!(target, folder.path().join("ready"));
         scanner.join().unwrap();
+    }
+
+    #[test]
+    fn unfinished_files_never_share_a_name() {
+        let names: std::collections::HashSet<_> = (0..1000).map(|_| part_name('x')).collect();
+        assert_eq!(names.len(), 1000);
+        for name in names {
+            assert_eq!(check_name(name.as_ref()), Ok(()));
+            // This is how the lists know what to leave out.
+            assert!(name.starts_with(".bcm-") && name.ends_with(".part"));
+        }
     }
 
     #[test]
