@@ -21,6 +21,8 @@ const NO_PARENT: u32 = u32::MAX;
 /// The item was deleted. Its place is not used again until the next full scan.
 const DELETED: u32 = u32::MAX - 1;
 const FOLDER: u32 = 0x10;
+/// The end of a list of children.
+const NONE: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug)]
 struct Item {
@@ -33,6 +35,8 @@ struct Item {
     name_length: u16,
     lower_length: u16,
     reparse_tag: u32,
+    /// The next item with the same parent, or `NONE`. Not saved.
+    next: u32,
 }
 
 #[derive(Default)]
@@ -42,6 +46,9 @@ pub struct Index {
     names: Vec<u8>,
     /// From the parent and a hash of the lowercase name to a folder.
     folders: HashMap<(u32, u64), u32>,
+    /// The first item in each folder, or `NONE`, with the same numbers as `items`. With `next`
+    /// it finds the content of a folder without looking at all items.
+    first: Vec<u32>,
     deleted: usize,
 }
 
@@ -97,6 +104,26 @@ impl Index {
         self.add(NO_PARENT, &entry).unwrap_or(NO_PARENT)
     }
 
+    /// Whether so many items were deleted that reading everything again is worth it.
+    pub fn is_worn(&self) -> bool {
+        self.deleted > self.items.len() / 3
+    }
+
+    /// Puts the item with this number into the list of its parent.
+    fn attach(&mut self, id: u32) {
+        let item = &mut self.items[id as usize];
+        // Roots and deleted items have no parent.
+        if let Some(first) = self.first.get_mut(item.parent as usize) {
+            item.next = std::mem::replace(first, id);
+        }
+    }
+
+    fn children(&self, folder: u32) -> impl Iterator<Item = u32> + '_ {
+        let known = |id: u32| (id != NONE).then_some(id);
+        let first = self.first.get(folder as usize).copied().and_then(known);
+        std::iter::successors(first, move |id| known(self.items[*id as usize].next))
+    }
+
     /// `None` if the index is full, which takes 4 GB of names.
     pub fn add(&mut self, parent: u32, entry: &Entry) -> Option<u32> {
         let name = entry.name.as_encoded_bytes();
@@ -113,7 +140,10 @@ impl Index {
             name_length: u16::try_from(name.len()).ok()?,
             lower_length: u16::try_from(lower.len()).ok()?,
             reparse_tag: entry.reparse_tag,
+            next: NONE,
         });
+        self.first.push(NONE);
+        self.attach(id);
         self.names.extend(name);
         self.names.extend(lower.as_bytes());
         if entry.is_dir() {
@@ -184,12 +214,9 @@ impl Index {
     /// Replaces what is known about the content of a folder. Returns the folders that are new
     /// and have to be read too.
     pub fn replace_children(&mut self, folder: u32, entries: &[Entry]) -> Vec<(u32, PathBuf)> {
-        let mut old: HashMap<Vec<u8>, u32> = HashMap::new();
-        for (id, item) in self.items.iter().enumerate() {
-            if item.parent == folder {
-                old.insert(self.name(item).as_encoded_bytes().to_vec(), id as u32);
-            }
-        }
+        let name = |id: u32| self.name(&self.items[id as usize]).as_encoded_bytes();
+        let known = self.children(folder).map(|id| (name(id).to_vec(), id));
+        let mut old: HashMap<Vec<u8>, u32> = known.collect();
         let mut new = Vec::new();
         for entry in entries {
             let name = entry.name.as_encoded_bytes();
@@ -212,27 +239,31 @@ impl Index {
                 new.push((id, path));
             }
         }
+        if old.is_empty() {
+            return new;
+        }
         let mut gone: Vec<u32> = old.into_values().collect();
-        while !gone.is_empty() {
-            for id in &gone {
-                let item = self.items[*id as usize];
-                let key = (item.parent, hash(self.lower(&item)));
-                // A new folder may have the same name already.
-                if self.folders.get(&key) == Some(id) {
-                    self.folders.remove(&key);
-                }
-                self.items[*id as usize].parent = DELETED;
-                self.deleted += 1;
+        let out: HashSet<u32> = gone.iter().copied().collect();
+        let stay: Vec<u32> = self
+            .children(folder)
+            .filter(|id| !out.contains(id))
+            .collect();
+        self.first[folder as usize] = NONE;
+        for id in stay {
+            self.attach(id);
+        }
+        while let Some(id) = gone.pop() {
+            // What is inside is gone too.
+            gone.extend(self.children(id));
+            self.first[id as usize] = NONE;
+            let item = self.items[id as usize];
+            let key = (item.parent, hash(self.lower(&item)));
+            // A new folder may have the same name already.
+            if self.folders.get(&key) == Some(&id) {
+                self.folders.remove(&key);
             }
-            // What was inside is gone too.
-            let parents: HashSet<u32> = gone.into_iter().collect();
-            gone = self
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| parents.contains(&item.parent))
-                .map(|(id, _)| id as u32)
-                .collect();
+            self.items[id as usize].parent = DELETED;
+            self.deleted += 1;
         }
         new
     }
@@ -469,6 +500,7 @@ impl Index {
         }
         let mut index = Self {
             items: Vec::with_capacity(count),
+            first: vec![NONE; count],
             names: names.to_vec(),
             ..Self::default()
         };
@@ -485,6 +517,7 @@ impl Index {
                 name_length: two(28),
                 lower_length: two(30),
                 reparse_tag: four(32),
+                next: NONE,
             };
             let end =
                 item.name as usize + usize::from(item.name_length) + usize::from(item.lower_length);
@@ -495,6 +528,7 @@ impl Index {
                 return None;
             }
             index.items.push(item);
+            index.attach(id);
             if item.parent == DELETED {
                 index.deleted += 1;
             } else if item.attributes & FOLDER != 0 {
@@ -662,6 +696,44 @@ mod tests {
         assert_eq!(names(&index, "deep"), [""; 0]);
         assert_eq!(index.folder(Path::new(r"C:\Work\inner")), None);
         assert_eq!(index.len(), 2);
+    }
+
+    #[test]
+    fn many_changes_keep_the_lists_of_folders_right() {
+        let mut index = sample();
+        let root = index.folder(Path::new(r"C:\")).unwrap();
+        // Different files come and go. Folder "a" loses its content each time it is gone.
+        for round in 0..60u32 {
+            let kept = |step: u32| !(round + step).is_multiple_of(3);
+            let mut now = vec![entry("Work", true, 0)];
+            now.extend(kept(0).then(|| entry("a", true, 0)));
+            now.extend(
+                (1..9)
+                    .filter(|n| kept(*n))
+                    .map(|n| entry(format!("f{n}"), false, 1)),
+            );
+            for (id, path) in index.replace_children(root, &now) {
+                assert_eq!(path, Path::new(r"C:\a"));
+                index.replace_children(id, &[entry("in a", false, 1)]);
+            }
+            if round == 30 {
+                let mut bytes = Vec::new();
+                index.save(&mut bytes).unwrap();
+                index = Index::load(&bytes[..]).unwrap();
+            }
+            for id in 0..index.items.len() as u32 {
+                let mut listed: Vec<u32> = index.children(id).collect();
+                listed.sort_unstable();
+                let all = index.items.iter().enumerate();
+                let inside = all.filter(|(_, item)| item.parent == id);
+                let inside: Vec<u32> = inside.map(|(id, _)| id as u32).collect();
+                assert_eq!(listed, inside, "round {round}, item {id}");
+            }
+            assert_eq!(names(&index, "\"in a\"").len(), usize::from(kept(0)));
+            // The four files in "Work" are never touched.
+            assert_eq!(index.len(), 1 + 4 + now.len() + usize::from(kept(0)));
+        }
+        assert!(index.is_worn());
     }
 
     #[test]

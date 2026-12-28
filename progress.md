@@ -44,6 +44,14 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-28
 
+### Much less work for the processor in the background
+- **Cause:** the index for the instant search read all drives again whenever many files changed at once, and kept doing it
+  while the changes went on. Each changed folder also needed a look at every item of the index.
+- Now a folder knows its own content, Windows can report far more changes at once, all drives are read again at most every
+  5 minutes, and the index rests after busy moments. After 60,000 written files: 3 % of one core instead of 72 %.
+- After an extreme burst of changes, the search can miss a few new files for some minutes. Folders on the screen are not
+  affected. The numbers are in `docs/benchmarks.md`.
+
 ### A close button for every pane, and `\\server` in the path field
 - With two or more panes, each has an X at its top right. It closes the pane with all its tabs.
 - `\\AD` or `\\192.168.1.5` in the path field (`Ctrl+L`) lists the shared folders of that computer, as Explorer does. Hidden

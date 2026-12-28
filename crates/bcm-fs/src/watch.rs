@@ -12,16 +12,19 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_OVERLAPPED, FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_DIR_NAME,
     FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
-    ReadDirectoryChangesW,
+    GetDriveTypeW, ReadDirectoryChangesW,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
-use windows::core::PCWSTR;
+use windows::core::{HSTRING, PCWSTR};
 
 use crate::listing::{Folder, ListError};
 
 /// Network shares refuse buffers above 64 KB.
 const BUFFER_BYTES: usize = 16 * 1024;
+/// For everything below a folder of a local drive, where a program can change thousands of files
+/// at once. Windows forgets all changes when they do not fit.
+const LARGE_BUFFER_BYTES: usize = 1024 * 1024;
 
 /// Stops watching when dropped. Does not wait, because a lost share can delay the thread.
 pub struct Watcher {
@@ -56,7 +59,7 @@ impl Watcher {
     /// `changed` runs on the watcher's thread. Watching ends when the folder is no longer
     /// available, for example after it was deleted. `changed` is called once more then.
     pub fn new(path: &Path, changed: impl Fn() + Send + 'static) -> Result<Self, ListError> {
-        Self::start(path, false, move |_| changed())
+        Self::start(path, false, BUFFER_BYTES, move |_| changed())
     }
 
     /// Also watches everything below the folder, and names what changed, relative to it.
@@ -65,12 +68,19 @@ impl Watcher {
         path: &Path,
         changed: impl Fn(Option<Vec<PathBuf>>) + Send + 'static,
     ) -> Result<Self, ListError> {
-        Self::start(path, true, move |bytes| changed(bytes.and_then(names)))
+        let size = match is_local(path) {
+            true => LARGE_BUFFER_BYTES,
+            false => BUFFER_BYTES,
+        };
+        Self::start(path, true, size, move |bytes| {
+            changed(bytes.and_then(names))
+        })
     }
 
     fn start(
         path: &Path,
         recursive: bool,
+        size: usize,
         changed: impl Fn(Option<&[u32]>) + Send + 'static,
     ) -> Result<Self, ListError> {
         let folder = Folder::open(path, FILE_FLAG_OVERLAPPED)?;
@@ -79,7 +89,14 @@ impl Watcher {
         let thread_stop = stop.clone();
         let (watching, begun) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            run(folder, &thread_stop, &ready, recursive, watching, changed);
+            run(
+                folder,
+                &thread_stop,
+                &ready,
+                (recursive, size),
+                watching,
+                changed,
+            );
         });
         // Windows remembers changes only from the first request on. The caller lists the folder
         // next, so a change after the listing must not come before that request.
@@ -93,6 +110,15 @@ impl Drop for Watcher {
         // SAFETY: the event is open.
         let _ = unsafe { SetEvent(self.stop.0) };
     }
+}
+
+/// Whether the folder is on a drive of this PC, removable (2) or fixed (3).
+fn is_local(path: &Path) -> bool {
+    let Some(root) = path.ancestors().last().filter(|root| root.has_root()) else {
+        return false;
+    };
+    // SAFETY: the name is null-terminated.
+    matches!(unsafe { GetDriveTypeW(&HSTRING::from(root)) }, 2 | 3)
 }
 
 /// Reads a list of `FILE_NOTIFY_INFORMATION`: the distance to the next one, the action, the
@@ -121,7 +147,7 @@ fn run(
     folder: Folder,
     stop: &Event,
     ready: &Event,
-    recursive: bool,
+    (recursive, size): (bool, usize),
     watching: Sender<()>,
     changed: impl Fn(Option<&[u32]>),
 ) {
@@ -131,7 +157,7 @@ fn run(
         | FILE_NOTIFY_CHANGE_ATTRIBUTES
         | FILE_NOTIFY_CHANGE_SIZE
         | FILE_NOTIFY_CHANGE_LAST_WRITE;
-    let mut buffer = vec![0u32; BUFFER_BYTES / size_of::<u32>()];
+    let mut buffer = vec![0u32; size / size_of::<u32>()];
     loop {
         let mut request = OVERLAPPED {
             hEvent: ready.0,
@@ -143,7 +169,7 @@ fn run(
             ReadDirectoryChangesW(
                 folder.0,
                 buffer.as_mut_ptr().cast(),
-                BUFFER_BYTES as u32,
+                size as u32,
                 recursive,
                 filter,
                 None,

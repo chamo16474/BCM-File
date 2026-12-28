@@ -21,6 +21,14 @@ const THREADS: usize = 4;
 /// Changes are collected for a moment, because one action often causes many.
 const PAUSE: Duration = Duration::from_millis(500);
 const SAVE_EVERY: Duration = Duration::from_secs(10 * 60);
+/// After taking over changes, this many times as long is only waited, so that a busy computer
+/// is not kept busier. But never longer than `LONGEST_PAUSE`.
+const REST: u32 = 10;
+const LONGEST_PAUSE: Duration = Duration::from_secs(20);
+/// Reading all drives again takes several threads for a while. If changes get lost all the time,
+/// it must not happen all the time.
+const SCAN_REST: Duration = Duration::from_secs(5 * 60);
+const SCAN_REST_TIMES: u32 = 20;
 
 #[derive(Default)]
 struct Changes {
@@ -104,37 +112,59 @@ impl Shared {
         }
         // Watches first, so that nothing that changes during the scan is missed.
         let _watchers: Vec<Watcher> = self.roots.iter().filter_map(|r| self.watch(r)).collect();
-        self.scan();
+        let mut next_scan = self.scan();
         let mut saved = Instant::now();
         let mut unsaved = false;
+        let mut pause = PAUSE;
+        // The index is not complete any more, and has to be read again when that is due.
+        let mut lost = false;
         while !self.stop.is_cancelled() {
-            let waited =
-                self.changed
-                    .wait_timeout_while(lock(&self.changes), SAVE_EVERY, |changes| {
-                        changes.folders.is_empty() && !changes.lost && !self.stop.is_cancelled()
-                    });
-            drop(waited);
+            let longest = match lost {
+                true => next_scan.saturating_duration_since(Instant::now()),
+                false => SAVE_EVERY,
+            };
+            self.wait(longest, |changes| {
+                changes.folders.is_empty() && (lost || !changes.lost)
+            });
+            self.wait(pause, |_| true);
             if self.stop.is_cancelled() {
                 break;
             }
-            std::thread::sleep(PAUSE);
             let changes = std::mem::take(&mut *lock(&self.changes));
-            if changes.lost {
-                self.scan();
+            lost |= changes.lost;
+            if lost && Instant::now() >= next_scan {
+                next_scan = self.scan();
                 saved = Instant::now();
                 unsaved = false;
+                lost = false;
+                pause = PAUSE;
                 continue;
             }
             unsaved |= !changes.folders.is_empty();
+            let started = Instant::now();
             for folder in changes.folders {
                 self.read_again(folder);
             }
+            pause = (started.elapsed() * REST).clamp(PAUSE, LONGEST_PAUSE);
+            lost |= self
+                .index
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_worn();
             if unsaved && saved.elapsed() >= SAVE_EVERY {
                 self.save();
                 saved = Instant::now();
                 unsaved = false;
             }
         }
+    }
+
+    /// Waits while `quiet` is true for the changes, but not longer than `longest`, and not when
+    /// the program ends.
+    fn wait(&self, longest: Duration, quiet: impl Fn(&Changes) -> bool) {
+        let go_on = |changes: &mut Changes| quiet(changes) && !self.stop.is_cancelled();
+        let changes = lock(&self.changes);
+        drop(self.changed.wait_timeout_while(changes, longest, go_on));
     }
 
     fn replace(&self, index: Index) {
@@ -168,7 +198,17 @@ impl Shared {
             .ok()
     }
 
-    fn scan(&self) {
+    /// Reads everything, and returns when that may happen again.
+    fn scan(&self) -> Instant {
+        let started = Instant::now();
+        self.read_all();
+        let took = started.elapsed();
+        let count = self.scanned.load(Ordering::Relaxed);
+        tracing::debug!("read {count} items in {took:?}");
+        Instant::now() + (took * SCAN_REST_TIMES).max(SCAN_REST)
+    }
+
+    fn read_all(&self) {
         self.scanned.store(0, Ordering::Relaxed);
         let mut index = Index::default();
         let roots: Vec<_> = self
@@ -280,6 +320,15 @@ mod tests {
         wait("a deleted file", || count("alpha") == 0);
         std::fs::rename(root.join("new"), root.join("renamed")).unwrap();
         wait("a renamed folder", || count("beta path:renamed") == 1);
+
+        // When changes get lost, not everything is read again at once, and others still count.
+        let written = || std::fs::metadata(&file).unwrap().modified().unwrap();
+        let before = written();
+        lock(&service.0.changes).lost = true;
+        service.0.changed.notify_all();
+        std::fs::write(root.join("sub/gamma.txt"), "x").unwrap();
+        wait("a change after lost ones", || count("gamma") == 1);
+        assert_eq!(written(), before);
 
         let saved = Index::load(std::fs::File::open(&file).unwrap()).unwrap();
         assert_eq!(saved.roots(), [root]);

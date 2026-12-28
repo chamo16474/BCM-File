@@ -86,3 +86,20 @@ folders, on the system drive with virus protection on, 7 runs each in turn. Targ
   file at a time.
 - A move to another drive still forces every file to the disk before the original is deleted. It
   is as slow as before, on purpose.
+
+## Processor use in the background, 2026-12-28, machine A
+
+Release build, one window with 13 files, all local drives in the index (697,000 items). Between the
+lines "quiet" and "after", another program wrote 60,000 to 70,000 small files in a temporary folder and
+deleted them. 100 % is one of 16 logical processors. One run each.
+
+| State | Before | After |
+|---|---|---|
+| Quiet, 20 s | 6 % | 7 % |
+| While the files are written, 25 s | 36 % | 20 % |
+| After it, 10 s | 72 % | 3 % |
+
+- Before, Windows had more changes than fit in the list, so all drives were read again, and again while changes went on.
+  And each changed folder needed a look at every item of the index.
+- The quiet use is not ours: with an index of 13 items it is the same. GPUI wakes the window at every refresh of the
+  screen. The index itself needs about 0.1 %.
