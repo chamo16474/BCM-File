@@ -42,6 +42,21 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   Instead, "Look inside a locked file..." shows names, text and pictures without unpacking.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
+## 2026-12-29
+
+### Second review: 8 errors corrected
+- **Could lose data:** saving the settings removed a file of the user such as `settings.lock`, if there was one beside them;
+  two uploads into the same folder of a server at the same time could mix up or delete each other's unfinished file, and so
+  could two picture conversions. Every unfinished file now has a name that is never used twice.
+- **Did not end or did not start:** "Replace" for a file that another program writes to all the time (gives up after five
+  questions, and both files stay); two downloads into one folder, and joining two split files in one folder (the second
+  one failed); extracting an archive although there was enough space.
+- **After a crash:** one journal that could not be read or removed stopped the clean-up of all others.
+- **Said something wrong:** the number of renamed items after two names were swapped.
+- Removed: eight separate ways to make temporary names, a copy of `hex`, and a checksum that nobody looked at.
+- 357 tests pass here. **Not tested:** two uploads at once to a real server. The tests that run only on the build server
+  have not run for this yet.
+
 ## 2026-12-28
 
 ### Much less work for the processor in the background

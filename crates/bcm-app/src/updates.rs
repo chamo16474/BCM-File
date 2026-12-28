@@ -12,6 +12,7 @@ use std::ptr::null_mut;
 use bcm_core::provenance::UPDATE_KEY;
 use bcm_core::signed::is_signed;
 use bcm_ops::Control;
+use bcm_ops::hash::hex;
 use sha2::{Digest, Sha256};
 
 use gpui::{Context, Window};
@@ -158,9 +159,7 @@ fn expected(sums: &str, signature: &str, key: &str, version: &str) -> Result<Str
 }
 
 fn has_sum(content: &[u8], expected: &str) -> bool {
-    let sum = Sha256::digest(content);
-    let sum: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
-    sum == expected
+    hex(&Sha256::digest(content)) == expected
 }
 
 /// The folder of the installed program. `None` for the portable version and for builds.

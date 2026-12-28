@@ -416,7 +416,7 @@ impl Browser {
                     |this, result, _, _| {
                         this.message = Some(match result {
                             Ok(()) => "The new password works.".into(),
-                            Err(error) => format!("Nothing was changed: {error}.").into(),
+                            Err(error) => format!("Not finished: {error}.").into(),
                         });
                     },
                 );
