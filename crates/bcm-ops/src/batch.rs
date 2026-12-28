@@ -201,7 +201,9 @@ pub fn apply(folder: &Path, plans: &[Planned]) -> (Vec<Change>, Vec<String>) {
         .filter(|plan| plan.from != plan.to && plan.problem.is_none())
         .map(|plan| (plan.from.clone(), plan.to.clone()))
         .collect();
-    let mut rename = |from: &str, to: &str| {
+    // Items that stepped aside, with their old names.
+    let mut asides: HashMap<String, String> = HashMap::new();
+    let rename = |changes: &mut Vec<Change>, from: &str, to: &str| {
         let (from, to) = (folder.join(from), folder.join(to));
         win::rename(&from, &to).map_err(items::ItemError::from)?;
         changes.push(Change::Moved { from, to });
@@ -218,24 +220,53 @@ pub fn apply(folder: &Path, plans: &[Planned]) -> (Vec<Change>, Vec<String>) {
             // Only circles are left. One item steps aside.
             let (from, to) = left.remove(0);
             let aside = format!(".bcm-r{:x}-{}.part", std::process::id(), left.len());
-            match rename(&from, &aside) {
-                Ok(()) => left.push((aside, to)),
+            match rename(&mut changes, &from, &aside) {
+                Ok(()) => {
+                    left.push((aside.clone(), to));
+                    asides.insert(aside, from);
+                }
                 Err(error) => problems.push(format!("{from}: {error}")),
             }
             continue;
         }
         for (from, to) in free {
-            if let Err(error) = rename(&from, &to) {
-                problems.push(format!("{from}: {error}"));
+            if let Err(error) = rename(&mut changes, &from, &to) {
+                problems.push(match asides.get(&from) {
+                    Some(old) => {
+                        let place = step_back(folder, &from, old, &mut changes);
+                        format!("{old}: {error}{place}")
+                    }
+                    None => format!("{from}: {error}"),
+                });
             }
         }
     }
     (changes, problems)
 }
 
+/// Gives an item that stepped aside its old name again, or one that is close to it. Returns
+/// what to add to the message if it has another name now.
+fn step_back(folder: &Path, aside: &str, old: &str, changes: &mut Vec<Change>) -> String {
+    let (from, wanted) = (folder.join(aside), folder.join(old));
+    match items::move_to_free_name(&from, folder, old.as_ref()) {
+        Ok(to) if to == wanted => {
+            // As if nothing had happened, so there is nothing to undo.
+            changes.retain(|change| !matches!(change, Change::Moved { to, .. } if *to == from));
+            String::new()
+        }
+        Ok(to) => {
+            let name = to.file_name().unwrap_or_default().display().to_string();
+            changes.push(Change::Moved { from, to });
+            format!(". It is now named {name}")
+        }
+        Err(error) => format!(". It is now named {aside}: {error}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
 
     use super::*;
 
@@ -312,6 +343,54 @@ mod tests {
         );
     }
 
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_failed_swap_gives_the_first_item_its_name_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        for name in ["a", "b"] {
+            fs::write(folder.join(name), name).unwrap();
+        }
+        // Another program uses "b", so it cannot be renamed.
+        let mut busy = fs::OpenOptions::new();
+        let busy = busy
+            .read(true)
+            .share_mode(1)
+            .open(folder.join("b"))
+            .unwrap();
+        let plans = [("a", "b"), ("b", "a")].map(|(from, to)| Planned {
+            from: from.into(),
+            to: to.into(),
+            problem: None,
+        });
+        let (changes, problems) = apply(folder, &plans);
+        drop(busy);
+        assert_eq!(names_in(folder), ["a", "b"]);
+        assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "a");
+        assert_eq!((changes.len(), problems.len()), (0, 2), "{problems:?}");
+        assert!(problems.iter().all(|text| !text.contains(".bcm-")));
+    }
+
+    #[test]
+    fn an_item_that_stepped_aside_gets_a_similar_name_if_its_own_is_taken() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        fs::write(folder.join(".bcm-r1-1.part"), "a").unwrap();
+        fs::write(folder.join("a.txt"), "b").unwrap();
+        let mut changes = Vec::new();
+        let text = step_back(folder, ".bcm-r1-1.part", "a.txt", &mut changes);
+        assert_eq!(text, ". It is now named a (2).txt");
+        assert_eq!(changes.len(), 1);
+        assert_eq!(names_in(folder), ["a (2).txt", "a.txt"]);
+    }
     #[test]
     fn chains_circles_and_letters_are_renamed_without_loss() {
         let folder = tempfile::tempdir().unwrap();

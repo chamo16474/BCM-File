@@ -97,6 +97,10 @@ impl Journal {
         self.write(&Record::Replaced(backup.to_owned()))
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Removes the journal. Call only when nothing is unfinished.
     pub fn finish(self) -> io::Result<()> {
         drop(self.file);

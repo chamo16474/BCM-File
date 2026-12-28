@@ -90,7 +90,20 @@ pub fn first_part(path: &Path) -> Option<&str> {
     path.file_name()?.to_str()?.strip_suffix(".001")
 }
 
-/// Joins all parts that follow the first one into a new file beside them.
+/// The highest number that a part of this file has in its folder.
+fn last_part(whole: &Path) -> io::Result<u64> {
+    let start = format!("{}.", whole.file_name().unwrap_or_default().display()).to_lowercase();
+    let mut last = 0;
+    for entry in fs::read_dir(whole.parent().unwrap_or(whole))? {
+        let name = entry?.file_name().to_string_lossy().to_lowercase();
+        let number = name.strip_prefix(&start).filter(|number| number.len() == 3);
+        last = last.max(number.and_then(|n| n.parse().ok()).unwrap_or(0));
+    }
+    Ok(last)
+}
+
+/// Joins all parts that follow the first one into a new file beside them. A part that is
+/// missing between others is an error. Nobody can tell whether more should follow the last one.
 pub fn join(first: &Path, control: &Control) -> io::Result<Option<PathBuf>> {
     let name = first_part(first).ok_or_else(|| bad("select the part that ends with .001"))?;
     let folder = first.parent().unwrap_or(first);
@@ -99,6 +112,11 @@ pub fn join(first: &Path, control: &Control) -> io::Result<Option<PathBuf>> {
         .map(|number| part(&whole, number))
         .take_while(|part| part.exists())
         .collect();
+    let next = parts.len() as u64 + 1;
+    if last_part(&whole)? > next {
+        let missing = part(Path::new(name), next);
+        return Err(bad(format!("{} is missing", missing.display())));
+    }
     let temporary = folder.join(format!(".bcm-j{:x}.part", std::process::id()));
     let mut to = File::create_new(&temporary)?;
     let _unfinished = Unfinished(vec![temporary.clone()]);
@@ -139,5 +157,22 @@ mod tests {
         control.cancel();
         assert_eq!(join(&part(&file, 1), &control).unwrap(), None);
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 5);
+    }
+
+    #[test]
+    fn a_missing_part_is_named_and_nothing_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("Film [1].mkv");
+        for number in [1, 2, 4] {
+            fs::write(part(&file, number), "x").unwrap();
+        }
+        fs::write(folder.path().join("film [1].mkv.txt"), "no part").unwrap();
+        let none = Control::default();
+        let error = join(&part(&file, 1), &none).unwrap_err();
+        assert_eq!(error.to_string(), "Film [1].mkv.003 is missing");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 4);
+        fs::write(part(&file, 3), "y").unwrap();
+        let joined = join(&part(&file, 1), &none).unwrap().unwrap();
+        assert_eq!(fs::read_to_string(joined).unwrap(), "xxyx");
     }
 }

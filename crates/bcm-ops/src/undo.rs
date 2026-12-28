@@ -14,9 +14,12 @@ use crate::win::{self, Item};
 impl Run<'_> {
     pub(crate) fn undo(&mut self, changes: &[Change]) {
         let mut created = Vec::new();
+        // The places of changes that stay.
+        let mut left = HashSet::new();
         // Taken before anything leaves these folders, because that changes their dates.
         let mut details = HashMap::new();
-        for change in changes.iter().rev() {
+        for (at, change) in changes.iter().enumerate().rev() {
+            let failed = self.report.failed.len();
             let (path, result) = match change {
                 Change::Created(path) => {
                     created.push(path.clone());
@@ -51,9 +54,21 @@ impl Run<'_> {
             };
             if self.note(path, result).is_err() {
                 self.report.cancelled = true;
+                // New files are reported only at the end, so they are not taken back either.
+                self.report.remaining = remaining(changes, |place, change| {
+                    place <= at
+                        || left.contains(&place)
+                        || matches!(change, Change::Created(path) | Change::CreatedFolder(path)
+                            if created.contains(path))
+                });
                 return;
             }
+            // What was deleted never comes back, so there is nothing to try again.
+            if self.report.failed.len() > failed && !matches!(change, Change::Deleted(_)) {
+                left.insert(at);
+            }
         }
+        self.report.remaining = remaining(changes, |place, _| left.contains(&place));
         self.report.unwanted = whole_items(&created);
     }
 
@@ -97,6 +112,32 @@ impl Run<'_> {
         });
         Ok(())
     }
+}
+
+/// The changes that stay, in their order. A folder that could not go back needs the note about
+/// its old place again.
+fn remaining(changes: &[Change], stays: impl Fn(usize, &Change) -> bool) -> Vec<Change> {
+    let staying: Vec<bool> = changes
+        .iter()
+        .enumerate()
+        .map(|(at, change)| stays(at, change))
+        .collect();
+    let folders: HashSet<&PathBuf> = changes
+        .iter()
+        .zip(&staying)
+        .filter_map(|(change, stays)| match change {
+            Change::CreatedFolder(path) if *stays => Some(path),
+            _ => None,
+        })
+        .collect();
+    changes
+        .iter()
+        .zip(&staying)
+        .filter(|(change, stays)| {
+            **stays || matches!(change, Change::RemovedFolder { to, .. } if folders.contains(to))
+        })
+        .map(|(change, _)| change.clone())
+        .collect()
 }
 
 /// Reduces new files and folders to the fewest items. A folder counts as a whole only if it

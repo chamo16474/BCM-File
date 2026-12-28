@@ -806,3 +806,130 @@ fn crash_everywhere(mode: &str) {
     println!("mode {mode}: survived a crash at each of {steps} steps");
     assert!(steps >= 8, "too few steps were tested: {steps}");
 }
+
+#[test]
+fn a_file_that_changed_after_the_question_is_asked_about_again() {
+    for kind in [Kind::Copy, Kind::Move] {
+        for last in [Choice::Skip, Choice::Replace] {
+            let sandbox = Sandbox::new();
+            sandbox.write("from/x.txt", "new");
+            let target = sandbox.write("to/x.txt", "old");
+            // Another program saves something while the copy is made.
+            let save = |step| {
+                if step == Step::Copied {
+                    fs::write(&target, "saved during the copy").unwrap();
+                }
+            };
+            let options = Options {
+                never_rename: true,
+                on_step: Some(&save),
+                ..Default::default()
+            };
+            let asked = Cell::new(0);
+            let mut ask = |conflict: &Conflict| {
+                asked.set(asked.get() + 1);
+                match asked.get() {
+                    1 => Choice::Replace,
+                    _ => {
+                        assert_eq!(conflict.existing_details.size, 21);
+                        last
+                    }
+                }
+            };
+            let control = Control::default();
+            let report = sandbox.run_with(kind, "from/x.txt", &control, &mut ask, &options);
+            assert_eq!(asked.get(), 2);
+            clean(&report);
+            let expected = match last {
+                Choice::Skip => "saved during the copy",
+                _ => "new",
+            };
+            assert_eq!(sandbox.read("to/x.txt").unwrap(), expected);
+            let stays = kind == Kind::Copy || last == Choice::Skip;
+            assert_eq!(sandbox.read("from/x.txt").is_some(), stays);
+            sandbox.assert_tidy();
+        }
+    }
+}
+
+#[test]
+fn what_could_not_be_undone_can_be_tried_again() {
+    for options in [Options::default(), like_other_drive()] {
+        let sandbox = Sandbox::new();
+        sandbox.write("from/tree/a.txt", "a");
+        sandbox.write("from/tree/b.txt", "b");
+        // Item by item, as between drives.
+        let report = sandbox.run(Kind::Move, "from/tree", Choice::Cancel, &like_other_drive());
+        let mut busy = fs::File::options();
+        let busy = busy.read(true).share_mode(0);
+        let busy = busy.open(sandbox.path("to/tree/b.txt")).unwrap();
+        let first = undo(&sandbox, report.changes, &options);
+        assert!(!first.failed.is_empty() && !first.remaining.is_empty());
+        assert_eq!(sandbox.files("from"), ["tree/a.txt"]);
+        assert_eq!(sandbox.files("to"), ["tree/b.txt"]);
+        drop(busy);
+        let second = undo(&sandbox, first.remaining, &options);
+        clean(&second);
+        assert_eq!(second.remaining, []);
+        assert_eq!(sandbox.files("from"), ["tree/a.txt", "tree/b.txt"]);
+        assert!(!sandbox.path("to/tree").exists());
+        sandbox.assert_tidy();
+    }
+}
+
+#[test]
+fn a_cancelled_undo_leaves_the_rest_for_later() {
+    let sandbox = Sandbox::new();
+    sandbox.write("from/tree/a.txt", "a");
+    let report = sandbox.run(Kind::Copy, "from/tree", Choice::Cancel, &Options::default());
+    let mut changes = report.changes;
+    changes.push(Change::Moved {
+        from: sandbox.path("from/x.txt"),
+        to: sandbox.write("to/x.txt", "x"),
+    });
+    let control = Control::default();
+    control.cancel();
+    let mut ask = |_: &Conflict| Choice::Skip;
+    let report = run(
+        &Operation::undoing(changes.clone()),
+        &sandbox.path("journal"),
+        &control,
+        &mut ask,
+        &Options::default(),
+    )
+    .unwrap();
+    assert!(report.cancelled);
+    assert_eq!(report.remaining, changes);
+}
+
+/// Changes the permissions of a folder in the sandbox.
+fn icacls(folder: &Path, arguments: &[&str]) {
+    let done = Command::new("icacls").arg(folder).args(arguments).output();
+    assert!(done.unwrap().status.success());
+}
+
+#[test]
+fn a_journal_that_stays_does_not_hide_what_was_done() {
+    let sandbox = Sandbox::new();
+    sandbox.write("from/x.txt", "x");
+    let journals = sandbox.path("journal");
+    let protect = |step| {
+        if step == Step::Placed {
+            // Nobody (S-1-1-0 is everyone) may delete the journal.
+            icacls(&journals, &["/deny", "*S-1-1-0:(OI)(CI)(DE,DC)"]);
+        }
+    };
+    let options = Options {
+        on_step: Some(&protect),
+        ..Default::default()
+    };
+    let report = sandbox.run(Kind::Copy, "from/x.txt", Choice::Cancel, &options);
+    icacls(&journals, &["/remove:d", "*S-1-1-0", "/T"]);
+    assert_eq!(report.changes, [Change::Created(sandbox.path("to/x.txt"))]);
+    assert_eq!(report.warnings.len(), 1);
+    // The next start removes it, and nothing else.
+    let recovered = recover(&journals).unwrap();
+    assert_eq!((recovered.removed, recovered.failed.len()), (0, 0));
+    assert_eq!(sandbox.read("to/x.txt").unwrap(), "x");
+    sandbox.assert_tidy();
+}

@@ -4,7 +4,9 @@
 
 use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::OsStringExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use bcm_fs::path::verbatim;
 use windows::Win32::Foundation::{
@@ -286,11 +288,71 @@ fn rename_with(from: &Path, to: &Path, how: MOVE_FILE_FLAGS) -> Result<()> {
     unsafe { MoveFileExW(&from, &to, how) }
 }
 
-/// Puts `new` in the place of `old`, which keeps its permissions and other attributes.
+/// Puts `new` in the place of `old`, which keeps its permissions and other attributes. After
+/// an error, the content of `old` still exists: under its own name, or under the name that the
+/// error tells.
 pub fn replace(old: &Path, new: &Path) -> Result<()> {
-    let (old, new) = (long(old)?, long(new)?);
-    // SAFETY: both strings live for the duration of the call.
-    unsafe { ReplaceFileW(&old, &new, None, REPLACE_FILE_FLAGS(0), None, None) }
+    // Without a backup, Windows can fail after the old file is gone and before the new one has
+    // its name.
+    let backup = backup_name(old);
+    let (from, to, kept) = (long(new)?, long(old)?, long(&backup)?);
+    // SAFETY: all names are null-terminated and live through the call.
+    let replaced = unsafe { ReplaceFileW(&to, &from, &kept, REPLACE_FILE_FLAGS(0), None, None) };
+    if let Err(error) = replaced {
+        return Err(put_back(old, &backup, error));
+    }
+    // A virus scanner may hold it for a moment.
+    let removed = patiently(|| Item::open(&backup).and_then(Item::delete));
+    removed.map_err(|error| {
+        let text = format!(
+            "the new version is in place, but the old one remains as {}: {}",
+            backup.display(),
+            error.message()
+        );
+        Error::new(error.code(), text)
+    })
+}
+
+fn backup_name(old: &Path) -> PathBuf {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let time = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
+    old.with_file_name(format!(
+        ".bcm-b{:x}-{process:x}-{number:x}.old",
+        time.as_nanos()
+    ))
+}
+
+/// Gives the old file its name again if a failed `replace` has taken it. Returns the error to
+/// report.
+fn put_back(old: &Path, backup: &Path, error: Error) -> Error {
+    if exists(old) || !exists(backup) {
+        return error;
+    }
+    match patiently(|| rename(backup, old)) {
+        Ok(()) => error,
+        Err(second) => Error::new(
+            error.code(),
+            format!(
+                "{}. The old file is now named {}: {}",
+                error.message(),
+                backup.display(),
+                second.message()
+            ),
+        ),
+    }
+}
+
+/// Tries again for two seconds.
+fn patiently(mut action: impl FnMut() -> Result<()>) -> Result<()> {
+    for _ in 0..20 {
+        if action().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    action()
 }
 
 pub fn create_folder(path: &Path) -> Result<()> {
@@ -544,4 +606,48 @@ pub fn streams(path: &Path) -> Result<Vec<(OsString, i64)>> {
     let _ = unsafe { FindClose(search) };
     streams.sort();
     Ok(streams)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use super::*;
+
+    #[test]
+    fn a_replaced_file_leaves_nothing_behind_and_a_failure_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (old, new) = (folder.path().join("x.txt"), folder.path().join("new.part"));
+        fs::write(&old, "old").unwrap();
+        fs::write(&new, "new").unwrap();
+        // Like a virus scanner that reads the new file.
+        let mut scanner = fs::OpenOptions::new();
+        let scanner = scanner.read(true).share_mode(FILE_SHARE_READ.0);
+        let scanner = scanner.open(&new).unwrap();
+        assert!(replace(&old, &new).is_err());
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+        drop(scanner);
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2);
+        replace(&old, &new).unwrap();
+        assert_eq!(fs::read_to_string(&old).unwrap(), "new");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_that_lost_its_name_gets_it_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = folder.path().join("x.txt");
+        let backup = backup_name(&old);
+        fs::write(&backup, "old").unwrap();
+        let error = || Error::from_hresult(ERROR_NOT_SUPPORTED.to_hresult());
+        assert_eq!(put_back(&old, &backup, error()).code(), error().code());
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+        assert!(!backup.exists());
+        // Something with its name is never replaced.
+        fs::write(&backup, "older").unwrap();
+        put_back(&old, &backup, error());
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+        assert!(backup.exists());
+    }
 }

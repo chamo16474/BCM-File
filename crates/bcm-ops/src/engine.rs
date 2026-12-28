@@ -152,6 +152,8 @@ pub struct Report {
     pub warnings: Vec<Problem>,
     /// After an undo: new files that should go to the Recycle Bin.
     pub unwanted: Vec<PathBuf>,
+    /// After an undo: changes that were not taken back, in their old order.
+    pub remaining: Vec<Change>,
     pub cancelled: bool,
 }
 
@@ -244,10 +246,18 @@ struct Job {
     source: PathBuf,
     item: Item,
     target: PathBuf,
-    /// Replace the file that is at the target.
-    replace: bool,
+    /// Replace the file at the target, if it is still this one.
+    replace: Option<Identity>,
     /// It only needs a new name on the same drive.
     rename: bool,
+}
+
+/// What to do about the name of a target.
+enum Settled {
+    Free,
+    /// The user has agreed to lose exactly this file.
+    Replace(Identity),
+    Skip,
 }
 
 /// What became of a file with content.
@@ -344,7 +354,15 @@ pub fn run(
     }
     // A journal that stays is what `recover` works from later.
     if !run.left_behind {
-        run.journal.finish()?;
+        let path = run.journal.path().to_owned();
+        if let Err(error) = run.journal.finish() {
+            // Everything is done, and that must be known. `recover` removes the journal later.
+            run.report.warnings.push(Problem {
+                path,
+                message: format!("done, but the journal could not be removed: {error}"),
+                denied: false,
+            });
+        }
     }
     Ok(run.report)
 }
@@ -397,6 +415,10 @@ impl Run<'_> {
                 if Item::look(ancestor).is_ok_and(|a| a.identity.is_same_item(&item.identity)) {
                     return fail("a folder cannot be copied or moved into itself");
                 }
+            }
+            // Some network drives have no file numbers.
+            if item.identity.volume().is_none() && is_inside(folder, source) {
+                return fail("a folder cannot be copied or moved into itself");
             }
         }
         self.transfer(source, &folder.join(name))
@@ -535,8 +557,12 @@ impl Run<'_> {
             // A file with this name is about to appear, so there is a question to ask.
             self.copy_held()?;
         }
-        let replace = self.settle(source, &item, &mut target)?;
-        Ok(replace.map(|replace| Job {
+        let replace = match self.settle(source, &item, &mut target)? {
+            Settled::Free => None,
+            Settled::Replace(existing) => Some(existing),
+            Settled::Skip => return Ok(None),
+        };
+        Ok(Some(Job {
             source: source.to_owned(),
             item,
             target,
@@ -641,11 +667,10 @@ impl Run<'_> {
             source,
             item,
             mut target,
-            replace,
+            mut replace,
             rename,
         } = job;
         let (source, item) = (source.as_path(), &item);
-        let mut replace = Some(replace);
         let ready = match copied? {
             Copied::NotNeeded => source.to_owned(),
             Copied::Ready(part) => part,
@@ -657,8 +682,8 @@ impl Run<'_> {
         };
         // The name may have been taken during the copy. The rename itself notices that.
         let placed = loop {
-            let result = match replace {
-                Some(true) => self.place_instead(&ready, item, &target),
+            let result = match &replace {
+                Some(agreed) => self.place_instead(&ready, item, &target, agreed),
                 _ if self.kind == Kind::Copy => {
                     win::rename_soon(&ready, &target).map_err(PlaceError::Windows)
                 }
@@ -666,14 +691,17 @@ impl Run<'_> {
             };
             match result {
                 Ok(()) => break Ok(true),
-                Err(PlaceError::Windows(error)) if is_taken(&error) => {
+                Err(PlaceError::Windows(error)) if !is_taken(&error) => {
+                    break Err(error.into());
+                }
+                Err(PlaceError::Windows(_) | PlaceError::Changed) => {
                     match self.settle(source, item, &mut target) {
-                        Ok(None) => break Ok(false),
-                        Ok(again) => replace = again,
+                        Ok(Settled::Skip) => break Ok(false),
+                        Ok(Settled::Free) => replace = None,
+                        Ok(Settled::Replace(existing)) => replace = Some(existing),
                         Err(failure) => break Err(failure),
                     }
                 }
-                Err(PlaceError::Windows(error)) => break Err(error.into()),
                 Err(PlaceError::Journal(error)) => break Err(error.into()),
             }
         };
@@ -684,7 +712,7 @@ impl Run<'_> {
             return placed.map(drop);
         }
         self.step(Step::Placed);
-        if replace == Some(true) {
+        if replace.is_some() {
             self.report.changes.push(Change::Replaced(target.clone()));
         }
         if self.kind == Kind::Copy {
@@ -716,26 +744,21 @@ impl Run<'_> {
     }
 
     /// Decides what to do if `target` exists, and changes it to a free name for "keep both".
-    /// `Some(true)` means replace, `Some(false)` means the name is free, `None` means skip.
-    fn settle(
-        &mut self,
-        source: &Path,
-        item: &Item,
-        target: &mut PathBuf,
-    ) -> Outcome<Option<bool>> {
+    fn settle(&mut self, source: &Path, item: &Item, target: &mut PathBuf) -> Outcome<Settled> {
         if !win::exists(target) {
-            return Ok(Some(false));
+            return Ok(Settled::Free);
         }
         let existing = Item::look(target)?;
         if existing.identity.is_same_item(&item.identity) {
             // Replacing a file with itself would destroy it.
             if self.kind == Kind::Move {
                 self.report.skipped.push(source.to_owned());
-                return Ok(None);
+                return Ok(Settled::Skip);
             }
             *target = free_name(target);
-            return Ok(Some(false));
+            return Ok(Settled::Free);
         }
+        let identity = existing.identity;
         let can_replace = !existing.is_dir() && !existing.link && !item.link;
         let existing_details = Details::of(&existing);
         drop(existing);
@@ -747,15 +770,15 @@ impl Run<'_> {
             can_replace,
         });
         match choice {
-            Choice::Replace if can_replace => Ok(Some(true)),
+            Choice::Replace if can_replace => Ok(Settled::Replace(identity)),
             Choice::Replace => fail("a folder or link is not replaced by a file"),
             Choice::KeepBoth => {
                 *target = free_name(target);
-                Ok(Some(false))
+                Ok(Settled::Free)
             }
             Choice::Skip => {
                 self.report.skipped.push(source.to_owned());
-                Ok(None)
+                Ok(Settled::Skip)
             }
             Choice::Cancel => Err(Failure::Cancelled),
         }
@@ -783,7 +806,7 @@ impl Run<'_> {
                 let job = &jobs[index];
                 let warnings = copy_checked(job, part, control, verify, flush)?;
                 // A move needs more steps, in their order. This fails if the name is taken.
-                let early = !flush && !job.replace;
+                let early = !flush && job.replace.is_none();
                 if let Some(before) = before_name {
                     before(&job.target);
                 }
@@ -854,15 +877,21 @@ impl Run<'_> {
     }
 
     /// Puts `ready` in the place of an existing file, which survives until that has worked.
+    /// Only the file that the user has `agreed` to lose is replaced.
     fn place_instead(
         &mut self,
         ready: &Path,
         source: &Item,
         target: &Path,
+        agreed: &Identity,
     ) -> Result<(), PlaceError> {
         if self.kind == Kind::Copy && !source.link {
             // The old file is deleted below, so the new one must be on the disk before.
             win::finish(ready, source, true).map_err(PlaceError::Windows)?;
+        }
+        // The copy may have taken long, and the file at the target may be a new one by now.
+        if !Item::look(target).is_ok_and(|there| there.identity == *agreed) {
+            return Err(PlaceError::Changed);
         }
         let backup = self.journal.backup(target).map_err(PlaceError::Journal)?;
         win::rename(target, &backup).map_err(PlaceError::Windows)?;
@@ -883,14 +912,16 @@ impl Run<'_> {
         }
         self.step(Step::Confirmed);
         // The new file is in place. What follows only tidies up, so it is no failure.
-        let removed = self
-            .journal
-            .replaced(&backup)
-            .map_err(|error| error.to_string())
-            .and_then(|()| {
-                Item::open(&backup)
-                    .and_then(Item::delete)
-                    .map_err(|error| error.message())
+        let removed = Item::open(&backup)
+            .map_err(|error| error.message())
+            .and_then(|old| {
+                // While it is open, nobody can write to it, so this is the last word.
+                if old.identity != *agreed {
+                    return Err("it changed at the last moment".to_owned());
+                }
+                let noted = self.journal.replaced(&backup);
+                noted.map_err(|error| error.to_string())?;
+                old.delete().map_err(|error| error.message())
             });
         if let Err(message) = removed {
             self.left_behind = true;
@@ -1019,6 +1050,16 @@ fn in_use(path: &Path, message: String) -> String {
 enum PlaceError {
     Windows(windows::core::Error),
     Journal(io::Error),
+    /// The file at the target is not the one that the user has agreed to replace.
+    Changed,
+}
+
+/// Compares paths, for drives whose items have no numbers.
+fn is_inside(folder: &Path, source: &Path) -> bool {
+    match (std::fs::canonicalize(folder), std::fs::canonicalize(source)) {
+        (Ok(folder), Ok(source)) => folder.starts_with(source),
+        _ => Path::new(&name_key(folder)).starts_with(name_key(source)),
+    }
 }
 
 /// "a.txt" becomes "a (2).txt", or the next number that is free.
@@ -1042,5 +1083,30 @@ fn free_name(path: &Path) -> PathBuf {
 impl Identity {
     fn is_same_drive(&self, other: &Self) -> bool {
         self.volume().is_some() && self.volume() == other.volume()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_in_itself_is_found_by_its_path() {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join("Work");
+        std::fs::create_dir_all(work.join("backup")).unwrap();
+        std::fs::create_dir(root.path().join("Work 2")).unwrap();
+        for (folder, expected) in [
+            ("Work", true),
+            (r"WORK\backup", true),
+            (r"Work 2\..\work\backup", true),
+            ("Work 2", false),
+            ("", false),
+        ] {
+            assert_eq!(is_inside(&root.path().join(folder), &work), expected);
+        }
+        // Also if Windows cannot say more about them.
+        let (missing, below) = (Path::new(r"C:\no such"), Path::new(r"c:\NO SUCH\x"));
+        assert!(is_inside(below, missing) && !is_inside(missing, below));
     }
 }
