@@ -17,6 +17,28 @@ use crate::{Control, Error, Item, Kind, Result, stem, win};
 
 /// Space that always stays free, so that a small archive with huge contents cannot fill a drive.
 const RESERVE: u64 = 64 * 1024 * 1024;
+/// How much is written at most before the free space is looked at again.
+const STEP: u64 = 16 * 1024 * 1024;
+
+/// Decides when to ask Windows for the free space, because asking for every small file is slow.
+#[derive(Default)]
+struct Space {
+    /// Bytes that may have been written since it was last asked.
+    since: u64,
+}
+
+impl Space {
+    /// `free` is only called when it is time.
+    fn has_room(&mut self, size: u64, free: impl FnOnce() -> Option<u64>) -> bool {
+        self.since = self.since.saturating_add(size);
+        if self.since <= STEP {
+            return true;
+        }
+        self.since = 0;
+        // With the step, the reserve is still there when it is asked again.
+        free().is_none_or(|free| free >= size.saturating_add(RESERVE + STEP))
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct Extraction {
@@ -87,7 +109,7 @@ pub fn extract(
         control,
         done: Extraction::default(),
         folders: Vec::new(),
-        checked: 0,
+        space: Space::default(),
     };
     let format = format(archive)?;
     visit(
@@ -144,8 +166,7 @@ struct Work<'a> {
     control: &'a Control,
     done: Extraction,
     folders: Vec<(PathBuf, SystemTime)>,
-    /// Bytes written when the free space was last checked.
-    checked: u64,
+    space: Space,
 }
 
 impl Work<'_> {
@@ -178,13 +199,10 @@ impl Work<'_> {
             }
             return Ok(());
         }
-        let too_large = |item: &Item| {
-            win::free_space(self.root).is_some_and(|free| free < item.size.saturating_add(RESERVE))
-        };
-        if (item.size > RESERVE || self.done.bytes - self.checked > RESERVE) && too_large(item) {
+        let free = || win::free_space(self.root);
+        if !self.space.has_room(item.size, free) {
             return Err(Error::NoSpace);
         }
-        self.checked = self.done.bytes;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| match error.kind() {
                 std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotADirectory => clash(),
@@ -229,5 +247,33 @@ impl Work<'_> {
             let _ = file.set_times(FileTimes::new().set_modified(time));
         }
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_small_files_leave_the_reserve_free() {
+        const MB: u64 = 1024 * 1024;
+        for size in [1, 100_000, 10 * MB, 16 * MB, 40 * MB, 100 * MB] {
+            let mut free = 500 * MB;
+            let mut space = Space::default();
+            let mut asked = 0;
+            while space.has_room(size, || {
+                asked += 1;
+                Some(free)
+            }) {
+                free = free.checked_sub(size).expect("the drive is full");
+                if size == 1 && free < 499 * MB {
+                    break;
+                }
+            }
+            assert!(free >= RESERVE, "{size}: {free} bytes are left");
+            assert!(asked < 40, "{size}: asked {asked} times");
+        }
+        // Drives that do not tell their free space are used until they are full.
+        assert!(Space::default().has_room(u64::MAX, || None));
     }
 }
