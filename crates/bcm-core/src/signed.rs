@@ -32,7 +32,8 @@ fn check(status: NTSTATUS) -> Result<(), String> {
     status.ok().map_err(|error| error.message())
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// Two lowercase digits for every byte.
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

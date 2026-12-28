@@ -2,7 +2,7 @@
 
 //! The few Windows calls that change files. Links are never followed here.
 
-use std::ffi::{OsString, c_void};
+use std::ffi::{OsStr, OsString, c_void};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -564,6 +564,13 @@ pub fn finish(path: &Path, source: &Item, flush: bool) -> Result<()> {
     // SAFETY: opened above and closed once.
     let _ = unsafe { CloseHandle(handle) };
     result
+}
+
+/// The path of a stream, whose name is written as `streams` gives it.
+pub fn stream_path(path: &Path, stream: &OsStr) -> PathBuf {
+    let mut whole = path.as_os_str().to_owned();
+    whole.push(stream);
+    whole.into()
 }
 
 /// The names and sizes of the extra data streams, sorted. Empty for most files.

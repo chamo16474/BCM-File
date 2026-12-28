@@ -7,7 +7,7 @@ use std::io::Read as _;
 use std::path::PathBuf;
 
 use bcm_fs::security::{Permissions, permissions};
-use bcm_ops::win;
+use bcm_ops::win::{self, stream_path};
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 
@@ -32,12 +32,6 @@ fn short(stream: &OsString) -> String {
     let name = stream.to_string_lossy();
     let name = name.strip_prefix(':').unwrap_or(&name);
     name.strip_suffix(":$DATA").unwrap_or(name).to_owned()
-}
-
-fn stream_path(path: &std::path::Path, stream: &OsString) -> PathBuf {
-    let mut whole = path.as_os_str().to_owned();
-    whole.push(stream);
-    whole.into()
 }
 
 impl Browser {

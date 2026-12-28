@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
+pub use bcm_core::signed::hex;
 use sha2::Digest as _;
 
 use crate::Control;
@@ -27,10 +28,6 @@ impl Algorithm {
             Self::Blake3 => "BLAKE3",
         }
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Reads until the end. `None` if it was cancelled.

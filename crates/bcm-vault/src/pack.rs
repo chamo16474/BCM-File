@@ -9,7 +9,7 @@
 //! The last record has the kind 0 and the number of items before it (8).
 
 use std::collections::HashSet;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use bcm_fs::path::verbatim;
-use bcm_ops::win::{self, Identity, Item};
+use bcm_ops::win::{self, Identity, Item, stream_path};
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL,
@@ -48,12 +48,6 @@ pub(crate) fn long(path: &Path) -> Result<PathBuf> {
     let long = verbatim(path);
     let long = long.ok_or_else(|| Error::Refused(format!("{} is no full path", path.display())))?;
     Ok(PathBuf::from(OsString::from(&long)))
-}
-
-pub(crate) fn stream_path(path: &Path, stream: &OsStr) -> PathBuf {
-    let mut whole = path.as_os_str().to_owned();
-    whole.push(stream);
-    whole.into()
 }
 
 /// Lists the source with everything in it, folders before their contents. Refuses anything that

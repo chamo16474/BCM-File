@@ -8,7 +8,7 @@ use std::io::{Seek as _, Write as _};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use bcm_ops::win::{self, Item};
+use bcm_ops::win::{self, Item, stream_path};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::Storage::FileSystem::{
@@ -24,7 +24,7 @@ use windows::Win32::System::Ioctl::{
 };
 use windows::core::HSTRING;
 
-use crate::pack::{display, long, stream_path};
+use crate::pack::{display, long};
 use crate::{Control, Error, Result};
 
 const BLOCK: usize = 1 << 20;

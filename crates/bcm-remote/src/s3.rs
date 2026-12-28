@@ -5,6 +5,7 @@
 
 use std::time::SystemTime;
 
+use bcm_ops::hash::hex;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
@@ -35,10 +36,6 @@ struct Request<'a> {
     /// With names in lowercase.
     headers: Vec<(String, String)>,
     content: &'a str,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn mac(key: &[u8], text: &str) -> Vec<u8> {
