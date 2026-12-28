@@ -82,12 +82,6 @@ pub struct MenuItem {
     pub icon: Option<Picture>,
 }
 
-impl MenuItem {
-    pub fn is_separator(&self) -> bool {
-        self.id.is_none() && !self.submenu
-    }
-}
-
 /// One answer per item, then `Done`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Response {

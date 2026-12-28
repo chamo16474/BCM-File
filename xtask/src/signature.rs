@@ -7,7 +7,7 @@ use bcm_core::provenance::{AUTHOR, AUTHOR_INITIALS, AUTHOR_MARK, FINGERPRINT};
 
 const COPYRIGHT: &str = "Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.";
 const SIGNATURE: &str = "BCM Files | Buddhimal Chamod Madagedara | 20001102";
-const SOURCE_DIRS: [&str; 4] = ["crates", "xtask", "build-support", "prototypes"];
+const SOURCE_DIRS: [&str; 3] = ["crates", "xtask", "build-support"];
 
 pub fn run(release: bool) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))

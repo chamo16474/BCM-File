@@ -2,6 +2,8 @@
 
 **Status:** waiting for the open manual tests and the owner's approval.
 
+The prototypes were removed on 2026-12-28. Their code is in the Git history, last in commit 95d654d.
+
 "Window messages" means input sent straight to the prototype's window by a script, not a
 person using a keyboard or mouse.
 

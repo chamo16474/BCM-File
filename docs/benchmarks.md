@@ -6,7 +6,7 @@ Release builds only. Record the machine, because results depend on it.
 1920 px wide display at 144 Hz, Windows 11 build 26300, mains power.
 
 ## Phase 0, 2026-12-24, machine A
-Command: `proto-ui --bench`. It scrolls 7 rows per frame through a 100,000-row list and
+Command: `proto-ui --bench` (removed with `prototypes/` on 2026-12-28, last in commit 95d654d). It scrolls 7 rows per frame through a 100,000-row list and
 measures 1,000 frames after a warm-up.
 
 | Run | Start to second frame | Average | Median | p95 | p99 | Worst | Frames over 16.7 ms |

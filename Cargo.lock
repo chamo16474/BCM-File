@@ -551,7 +551,6 @@ dependencies = [
 name = "bcm-admin"
 version = "0.1.0"
 dependencies = [
- "bcm-core",
  "bcm-ops",
  "tempfile",
  "windows 0.62.2",
@@ -650,19 +649,6 @@ dependencies = [
  "thiserror 2.0.24",
  "wasmi",
  "wat",
-]
-
-[[package]]
-name = "bcm-prototypes"
-version = "0.1.0"
-dependencies = [
- "bcm-core",
- "gpui",
- "gpui-component",
- "gpui_platform",
- "tempfile",
- "windows 0.62.2",
- "winresource",
 ]
 
 [[package]]
