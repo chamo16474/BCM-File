@@ -1,0 +1,863 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Draws a pane with its list of files, and moves in it with the keyboard.
+
+use std::ops::Range;
+use std::path::Path;
+
+use bcm_core::command::Command;
+use bcm_core::marks::Mark;
+use bcm_core::settings::{Column, SortKey, ViewMode};
+use bcm_fs::entry::{CloudState, Entry};
+use bcm_fs::places::DriveKind;
+use gpui::{
+    AnyElement, App, Context, Div, ExternalPaths, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Role, Window, div, prelude::*, px, transparent_black, uniform_list,
+};
+use gpui_component::ActiveTheme;
+use gpui_component::scroll::ScrollableElement;
+use gpui_component::tooltip::Tooltip;
+
+use crate::browser::{Browser, Overlay};
+use crate::context::About;
+use crate::direction::{self, Directed as _, onward};
+use crate::drag::Dragged;
+use crate::format;
+use crate::group::{Row, Rows};
+use crate::home::is_home;
+use crate::language::tr;
+use crate::marks::{dot, signs};
+use crate::remote::is_remote;
+use crate::repository::letter_color;
+use crate::sizes::{self, row_height};
+use crate::symbols::symbol;
+use crate::tab::{LoadState, Pick};
+
+use super::{CLOUD, button, command_icon, icon};
+
+const CHECK: &str = "\u{e73e}";
+const KEPT: &str = "\u{e930}";
+
+const LIST_WIDTH: f32 = 280.;
+
+fn column_title(column: Column) -> &'static str {
+    match column {
+        Column::Modified => "Date modified",
+        Column::Type => "Type",
+        Column::Size => "Size",
+        Column::Created => "Date created",
+        Column::Status => "Status",
+    }
+}
+
+/// `stretch` is 1 for the usual size of the text.
+fn column_width(column: Column, stretch: f32) -> Pixels {
+    let width = match column {
+        Column::Modified | Column::Created => 140.,
+        Column::Type => 110.,
+        Column::Size => 90.,
+        Column::Status => 60.,
+    };
+    px((width * stretch).round())
+}
+
+/// The columns that fit beside the name. The least useful ones make way first, so the name
+/// always stays readable.
+fn fitting_columns(columns: &[Column], width: f32, stretch: f32) -> Vec<Column> {
+    const NAME_WIDTH: f32 = 200.;
+    const GAP: f32 = 8.;
+    let mut shown = columns.to_vec();
+    for column in [
+        Column::Created,
+        Column::Type,
+        Column::Status,
+        Column::Size,
+        Column::Modified,
+    ] {
+        let used: f32 = shown
+            .iter()
+            .map(|c| f32::from(column_width(*c, stretch)) + GAP)
+            .sum();
+        if used + NAME_WIDTH * stretch <= width {
+            break;
+        }
+        shown.retain(|c| *c != column);
+    }
+    shown
+}
+
+impl Browser {
+    pub fn pane_width(&self, pane: usize, window: &Window) -> f32 {
+        let sidebar = if self.settings.show_sidebar {
+            self.settings.sidebar_width as f32
+        } else {
+            0.
+        };
+        let preview = match self.settings.show_preview {
+            true => self.settings.preview_width as f32 + 8.,
+            false => 0.,
+        };
+        // Leaves room for the borders and the scrollbar.
+        (f32::from(window.viewport_size().width) - sidebar - preview)
+            / self.pane_place(pane).columns as f32
+            - 24.
+    }
+
+    fn list_width(&self) -> f32 {
+        (LIST_WIDTH * sizes::stretch(&self.settings)).round() + self.settings.list_icon as f32 - 20.
+    }
+
+    /// The number of items side by side in a pane.
+    pub fn row_length(&self, pane: usize, window: &Window) -> usize {
+        let shown = &self.panes[pane];
+        let item = match shown.tabs[shown.active].view.mode {
+            ViewMode::Details | ViewMode::Columns => return 1,
+            ViewMode::List => self.list_width(),
+            mode => sizes::cell(&self.settings, mode == ViewMode::Gallery).width,
+        };
+        (self.pane_width(pane, window) / item).max(1.) as usize
+    }
+
+    fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        const PAGE: usize = 15;
+        if is_home(&self.tab().path) {
+            self.on_home_key(event, window, cx);
+            return;
+        }
+        let modifiers = event.keystroke.modifiers;
+        let key = direction::key(&event.keystroke.key);
+        let turn = match key {
+            "left" => -1,
+            "right" => 1,
+            _ => 0,
+        };
+        if turn != 0 && self.overlay == Overlay::Preview && self.turn_page(turn, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if modifiers.alt || modifiers.platform {
+            return;
+        }
+        let pick = match (modifiers.control, modifiers.shift) {
+            (_, true) => Pick::Range,
+            (true, false) => Pick::Keep,
+            (false, false) => Pick::Only,
+        };
+        let length = self.row_length(self.active_pane, window);
+        let (current, count) = (self.tab().selected, self.tab().shown.order.len());
+        let mode = self.tab().view.mode;
+        // The gallery has one endless row.
+        let row = if mode == ViewMode::Gallery {
+            count
+        } else {
+            length
+        };
+        let rows = Rows::new(&self.tab().shown, row);
+        let at = current.unwrap_or(0);
+        // The first arrow key selects the first item instead of skipping it.
+        let forward = |step: usize| if current.is_some() { at + step } else { 0 };
+        let mut pick = pick;
+        let target = match key {
+            "down" | "up" => match current {
+                Some(at) => rows.neighbor(at, event.keystroke.key == "down"),
+                None => 0,
+            },
+            "left" if mode == ViewMode::Columns => {
+                self.run(Command::Up, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            "right" if mode == ViewMode::Columns => {
+                let entry = current.and_then(|at| self.tab().entry(at));
+                if let (Some(at), Some(true)) = (current, entry.map(Entry::is_dir)) {
+                    self.open_item(at, window, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            "right" if length > 1 || mode == ViewMode::Gallery => forward(1),
+            "left" if length > 1 || mode == ViewMode::Gallery => at.saturating_sub(1),
+            "pagedown" => forward(PAGE * length),
+            "pageup" => at.saturating_sub(PAGE * length),
+            "home" => 0,
+            "end" => count.saturating_sub(1),
+            "space" if modifiers.control => {
+                self.select(at, Pick::Toggle, cx);
+                cx.stop_propagation();
+                return;
+            }
+            _ if modifiers.control => return,
+            "space" => {
+                self.toggle_quick_preview(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            "enter" => {
+                if self.overlay == Overlay::Preview {
+                    self.dismiss(window, cx);
+                }
+                if let Some(selected) = current {
+                    self.open_item(selected, window, cx);
+                }
+                return;
+            }
+            "backspace" => {
+                self.run(Command::Up, window, cx);
+                return;
+            }
+            _ => {
+                let typed = event.keystroke.key_char.as_deref().unwrap_or_default();
+                match self.find_typed(typed) {
+                    // Shift only makes the letter a capital.
+                    Some(position) => {
+                        pick = Pick::Only;
+                        position
+                    }
+                    None => return,
+                }
+            }
+        };
+        self.select_and_show(target, pick, cx);
+        cx.stop_propagation();
+    }
+
+    /// The next item whose name starts with the typed character.
+    fn find_typed(&self, typed: &str) -> Option<usize> {
+        let typed = typed.to_lowercase();
+        if typed.trim().is_empty() {
+            return None;
+        }
+        let tab = self.tab();
+        let count = tab.shown.order.len();
+        let start = tab.selected.map_or(0, |selected| selected + 1);
+        (0..count).map(|step| (start + step) % count).find(|&i| {
+            tab.entry(i)
+                .is_some_and(|e| e.name.to_string_lossy().to_lowercase().starts_with(&typed))
+        })
+    }
+
+    pub(super) fn render_pane(
+        &self,
+        pane: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        let active = pane == self.active_pane;
+        let ring = cx.theme().ring;
+        let border = if active && self.panes.len() > 1 {
+            cx.theme().primary
+        } else {
+            cx.theme().border
+        };
+        let at_home = is_home(&tab.path);
+        let empty = tab.state == LoadState::Ready
+            && tab.shown.order.is_empty()
+            && tab.filter.is_empty()
+            && tab.archive.is_none();
+        let message = match &tab.state {
+            _ if at_home => None,
+            LoadState::Failed(error) => Some(error.clone()),
+            LoadState::Slow => Some("This location is not responding yet.".to_owned()),
+            LoadState::Loading if tab.entries.is_empty() => None,
+            _ if tab.shown.order.is_empty() && !tab.filter.is_empty() => {
+                Some("No item matches the filter.".to_owned())
+            }
+            LoadState::Ready if tab.shown.order.is_empty() => {
+                Some("This folder is empty.".to_owned())
+            }
+            _ => None,
+        };
+        let failed = matches!(tab.state, LoadState::Failed(_) | LoadState::Slow);
+        let mapped = self
+            .drives
+            .iter()
+            .any(|drive| drive.kind == DriveKind::Network && tab.path.starts_with(&drive.root));
+        let content = match message {
+            Some(message) => div()
+                .flex()
+                .flex_1()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(cx.theme().muted_foreground)
+                .when(empty, |content| content.child(symbol("folder", 72.)))
+                .child(tr(message))
+                .when(empty, |content| {
+                    let action = |(command, text): (Command, &'static str),
+                                  cx: &mut Context<Self>| {
+                        self.tool_button(("empty", command as usize), tr(text).to_string(), cx)
+                            .when(!self.is_enabled(command), |button| button.opacity(0.4))
+                            .children(command_icon(command).map(icon))
+                            .child(div().text_sm().child(tr(text)))
+                            .debug_selector(move || format!("empty-{}", command.id()))
+                            .px_3()
+                            .border_color(cx.theme().border)
+                            .text_color(cx.theme().foreground)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate_pane(pane, window, cx);
+                                this.run(command, window, cx);
+                            }))
+                    };
+                    let actions = [
+                        (Command::NewFolder, "New folder"),
+                        (Command::Paste, "Paste"),
+                    ];
+                    let actions = actions.map(|command| action(command, cx));
+                    content.child(div().row().gap_2().children(actions))
+                })
+                .when(failed, |content| {
+                    content.child(
+                        button(("retry", pane), "Try again", cx)
+                            .px_3()
+                            .py_1()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate_pane(pane, window, cx);
+                                this.run(Command::Refresh, window, cx);
+                            }))
+                            .child(tr("Try again")),
+                    )
+                })
+                .when(failed && mapped, |content| {
+                    content.child(
+                        button(("reconnect", pane), "Reconnect", cx)
+                            .px_3()
+                            .py_1()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate_pane(pane, window, cx);
+                                this.run(Command::ReconnectDrive, window, cx);
+                            }))
+                            .child(tr("Reconnect")),
+                    )
+                })
+                .into_any_element(),
+            None if at_home => self.render_home(pane, window, cx),
+            None => match tab.view.mode {
+                ViewMode::Gallery => self.render_gallery(pane, window, cx),
+                ViewMode::Columns if tab.archive.is_none() && !is_remote(&tab.path) => {
+                    self.render_columns(pane, window, cx)
+                }
+                _ => self.render_items(pane, window, cx),
+            },
+        };
+        let (inside, outside) = (tab.path.clone(), tab.path.clone());
+        div()
+            .id(("pane", pane))
+            .flex()
+            .flex_1()
+            .flex_col()
+            .min_w_0()
+            .h_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| this.activate_pane(pane, window, cx)),
+            )
+            .child(self.render_tabs(pane, cx))
+            .child(
+                div()
+                    .id(("list", pane))
+                    .role(Role::ListBox)
+                    .aria_label(format!("Files in {}", tab.title()))
+                    .track_focus(&self.panes[pane].focus)
+                    .on_key_down(cx.listener(Self::on_list_key))
+                    .flex()
+                    .flex_1()
+                    .flex_col()
+                    .min_h_0()
+                    .bg(self.sheet(cx))
+                    .border_1()
+                    .border_color(border)
+                    .focus_visible(move |style| style.border_color(ring))
+                    .rounded(px(6.))
+                    .drag_over::<Dragged>(move |style, _, _, _| style.border_color(ring))
+                    .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(ring))
+                    .on_drop(cx.listener(move |this, _: &Dragged, window, cx| {
+                        this.dropped_inside(&inside, window, cx);
+                    }))
+                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                        this.dropped_from_outside(paths.paths(), &outside, window, cx);
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.activate_pane(pane, window, cx);
+                            this.open_menu(About::Folder, None, event.position, window, cx);
+                        }),
+                    )
+                    .when(tab.view.mode == ViewMode::Details && !at_home, |list| {
+                        list.child(self.render_header(pane, window, cx))
+                    })
+                    .child(content),
+            )
+            .child(self.render_status(pane, cx))
+    }
+
+    fn render_header(
+        &self,
+        pane: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        let title = |id: usize, text: &'static str, key: Option<SortKey>| {
+            let text = tr(text);
+            let arrow = (key == Some(tab.view.sort)).then(|| {
+                icon(if tab.view.descending {
+                    "\u{e70d}"
+                } else {
+                    "\u{e70e}"
+                })
+                .text_size(px(9.))
+            });
+            div()
+                .id(("header", id))
+                .role(Role::ColumnHeader)
+                .aria_label(text.clone())
+                .row()
+                .items_center()
+                .gap_1()
+                .text_sm()
+                .child(text)
+                .children(arrow)
+                .when_some(key, |header, key| {
+                    header
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.activate_pane(pane, window, cx);
+                            this.sort_by(key, cx);
+                        }))
+                })
+        };
+        let shown = self.shown_columns(pane, window);
+        let stretch = sizes::stretch(&self.settings);
+        let columns = shown.into_iter().enumerate().map(|(index, column)| {
+            let key = match column {
+                Column::Modified => Some(SortKey::Modified),
+                Column::Type => Some(SortKey::Type),
+                Column::Size => Some(SortKey::Size),
+                Column::Created | Column::Status => None,
+            };
+            title(index + 1, column_title(column), key)
+                .flex_none()
+                .w(column_width(column, stretch))
+                .when(column == Column::Size, |title| {
+                    title.justify_end().pad_end(px(12.))
+                })
+        });
+        div()
+            .row()
+            .flex_none()
+            .h(px(32.))
+            .px_2()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .text_color(cx.theme().muted_foreground)
+            .child(title(0, "Name", Some(SortKey::Name)).flex_1())
+            .children(columns)
+    }
+
+    pub fn render_items(&self, pane: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        let length = self.row_length(pane, window);
+        let rows = Rows::new(&tab.shown, length);
+        tab.row_length.set(length);
+        let scroll = tab.scroll.clone();
+        div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(
+                uniform_list(
+                    ("files", tab.id as usize),
+                    rows.count,
+                    cx.processor(move |this, range: Range<usize>, window, cx| {
+                        let tab = &this.panes[pane].tabs[this.panes[pane].active];
+                        let rows = Rows::new(&tab.shown, length);
+                        let columns = this.shown_columns(pane, window);
+                        let drawn = range
+                            .filter(|&row| row < rows.count)
+                            .map(|row| match rows.row(row) {
+                                Row::Title(group) => this.render_group(pane, group, cx),
+                                Row::Items(items) => this.render_row(pane, items, &columns, cx),
+                            })
+                            .collect::<Vec<_>>();
+                        this.follow_thumbnails(cx);
+                        drawn
+                    }),
+                )
+                .track_scroll(&scroll)
+                .size_full(),
+            )
+            .vertical_scrollbar(&scroll)
+            .into_any_element()
+    }
+
+    /// The status is only known in folders that OneDrive or Dropbox keeps in sync.
+    fn shown_columns(&self, pane: usize, window: &Window) -> Vec<Column> {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        let mut columns = tab.view.columns.clone();
+        if !self.in_onedrive(&tab.path) {
+            columns.retain(|column| *column != Column::Status);
+        }
+        let stretch = sizes::stretch(&self.settings);
+        fitting_columns(&columns, self.pane_width(pane, window), stretch)
+    }
+
+    /// As high as the other rows, which the virtual list requires.
+    fn render_group(&self, pane: usize, group: usize, cx: &mut Context<Self>) -> Div {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        let groups = &tab.shown.groups;
+        let end = groups.get(group + 1);
+        let end = end.map_or(tab.shown.order.len(), |next| next.start);
+        let height = match tab.view.mode {
+            ViewMode::Grid | ViewMode::Gallery => px(sizes::cell(&self.settings, false).height),
+            ViewMode::Details | ViewMode::List | ViewMode::Columns => row_height(&self.settings),
+        };
+        let title = groups[group].title.clone();
+        let count = end - groups[group].start;
+        div()
+            .row()
+            .w_full()
+            .h(height)
+            .px_3()
+            .pb_1()
+            .gap_2()
+            .items_end()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(
+                div()
+                    .text_color(cx.theme().foreground)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(tr(title)),
+            )
+            .child(format!("{count}"))
+    }
+
+    pub fn render_row(
+        &self,
+        pane: usize,
+        items: Range<usize>,
+        columns: &[Column],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        let in_cloud = self.in_onedrive(&tab.path);
+        let row = div().row().w_full().px_1();
+        row.children(items.filter_map(|position| {
+            let entry = tab.entry(position)?;
+            Some(self.render_item(pane, position, entry, in_cloud, columns, cx))
+        }))
+    }
+
+    fn render_item(
+        &self,
+        pane: usize,
+        position: usize,
+        entry: &Entry,
+        in_cloud: bool,
+        columns: &[Column],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        let theme = cx.theme();
+        let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
+        let name = format::name(entry, self.settings.show_extensions);
+        let selected = tab.marked.contains(&position);
+        // The accent color can be anything, so gray text on it could be hard to read.
+        let quiet = if selected {
+            theme.foreground.opacity(0.85)
+        } else {
+            muted
+        };
+        // Shows where the keyboard is, if that is not obvious.
+        let current = tab.selected == Some(position);
+        let outlined = current && (!selected || tab.marked.len() > 1);
+        let ring = theme.ring;
+        let browser = cx.entity();
+        let item = div()
+            .id(position)
+            .debug_selector(|| format!("item-{}", entry.name.to_string_lossy()))
+            .role(Role::ListBoxOption)
+            .aria_label(name.clone())
+            .aria_selected(selected)
+            .aria_position_in_set(position + 1)
+            .aria_size_of_set(tab.shown.order.len())
+            .when(current, |item| item.aria_active_descendant())
+            .row()
+            .items_center()
+            .px_1()
+            .rounded(px(6.))
+            .text_size(sizes::file_text(&self.settings))
+            .border_1()
+            .border_color(if outlined { ring } else { transparent_black() })
+            .when(entry.is_hidden(), |item| item.opacity(0.6))
+            .when(selected, |item| item.bg(active))
+            .when(!selected, |item| item.hover(move |style| style.bg(hover)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.activate_pane(pane, window, cx);
+                    this.focus_list(window, cx);
+                    let pick = if event.modifiers.shift {
+                        Pick::Range
+                    } else if event.modifiers.control {
+                        Pick::Toggle
+                    } else if this.tab().marked.contains(&position) {
+                        // The other selected items stay until the button is released.
+                        Pick::Keep
+                    } else {
+                        Pick::Only
+                    };
+                    this.select(position, pick, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.activate_pane(pane, window, cx);
+                    let pick = match this.tab().marked.contains(&position) {
+                        true => Pick::Keep,
+                        false => Pick::Only,
+                    };
+                    this.select(position, pick, cx);
+                    this.open_menu(About::Items, None, event.position, window, cx);
+                }),
+            )
+            .on_drag(Dragged, move |_, _, _, cx| {
+                browser.update(cx, |this, cx| this.start_drag(cx))
+            })
+            .when(entry.is_dir(), |item| {
+                let (inside, outside) = (tab.path.join(&entry.name), tab.path.join(&entry.name));
+                item.drag_over::<Dragged>(move |style, _, _, _| style.bg(active))
+                    .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(active))
+                    .on_drop(cx.listener(move |this, _: &Dragged, window, cx| {
+                        cx.stop_propagation();
+                        this.dropped_inside(&inside, window, cx);
+                    }))
+                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                        cx.stop_propagation();
+                        this.dropped_from_outside(paths.paths(), &outside, window, cx);
+                    }))
+            })
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    let modifiers = event.modifiers();
+                    if event.click_count() == 2 {
+                        this.open_item(position, window, cx);
+                    } else if !modifiers.shift && !modifiers.control {
+                        this.select(position, Pick::Only, cx);
+                    }
+                }),
+            );
+        let mark = self.mark_of(&tab.path, entry);
+        let label = || {
+            let label = div().flex_1().min_w_0().truncate().child(name.clone());
+            let row = div()
+                .row()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .child(label);
+            let letter = self.git_letter(&tab.path, &entry.name.to_string_lossy());
+            row.children(mark.map(|mark| signs(mark, cx)))
+                .children(letter.map(|letter| {
+                    div()
+                        .flex_none()
+                        .w(px(14.))
+                        .text_size(sizes::column_text(&self.settings))
+                        .text_color(letter_color(letter, cx))
+                        .child(letter.to_string())
+                }))
+        };
+        let small = || {
+            let size = self.settings.list_icon as f32;
+            self.item_symbol(&tab.path, entry, size)
+        };
+        let stretch = sizes::stretch(&self.settings);
+        match tab.view.mode {
+            ViewMode::Grid | ViewMode::Gallery => {
+                let cell = sizes::cell(&self.settings, tab.view.mode == ViewMode::Gallery);
+                item.flex_col()
+                    .justify_center()
+                    .gap_1()
+                    .w(px(cell.width))
+                    .h(px(cell.height))
+                    .child(
+                        div()
+                            .row()
+                            .flex_none()
+                            .size(px(cell.picture))
+                            .items_center()
+                            .justify_center()
+                            .child(self.grid_picture(&tab.path, entry, cell.picture)),
+                    )
+                    .child(
+                        div()
+                            .row()
+                            .w_full()
+                            // Names begin at the same height, also if some need more lines.
+                            .h(px(cell.lines as f32 * cell.line_height))
+                            .line_height(px(cell.line_height))
+                            .items_start()
+                            .justify_center()
+                            .gap_1()
+                            .children(mark.and_then(|mark| mark.color).map(|color| dot(color, cx)))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_center()
+                                    .text_ellipsis()
+                                    .line_clamp(cell.lines)
+                                    .child(name),
+                            ),
+                    )
+            }
+            ViewMode::List => item
+                .gap_2()
+                .w(px(self.list_width()))
+                .h(row_height(&self.settings))
+                .child(small())
+                .child(label()),
+            ViewMode::Columns => item
+                .gap_2()
+                .w_full()
+                .h(row_height(&self.settings))
+                .child(small())
+                .child(label())
+                .children(
+                    entry
+                        .is_dir()
+                        .then(|| icon(onward()).text_size(px(9.)).text_color(muted)),
+                ),
+            ViewMode::Details => item
+                .gap_2()
+                .w_full()
+                .h(row_height(&self.settings))
+                .child(small())
+                .child(label())
+                .children(columns.iter().map(|&column| {
+                    let cell = div()
+                        .flex_none()
+                        .w(column_width(column, stretch))
+                        .truncate()
+                        .text_size(sizes::column_text(&self.settings))
+                        .text_color(quiet)
+                        .when(column == Column::Size, |cell| {
+                            cell.text_end().pad_end(px(12.))
+                        });
+                    match column {
+                        Column::Modified => cell.child(format::date(entry.modified)),
+                        Column::Created => cell.child(format::date(entry.created)),
+                        Column::Type => cell.child(tr(format::kind(entry))),
+                        Column::Size => match tab.folder_sizes.get(&entry.name) {
+                            Some(size) if entry.is_dir() => cell.child(format::bytes(*size)),
+                            _ => cell.child(format::size(entry)),
+                        },
+                        Column::Status if in_cloud => cell.child(cloud_status(position, entry, cx)),
+                        Column::Status => cell,
+                    }
+                })),
+        }
+        .into_any_element()
+    }
+
+    /// Tags and so on of one item. Folders without marks cost one look into a table.
+    fn mark_of(&self, folder: &Path, entry: &Entry) -> Option<&Mark> {
+        let marks = self.marks.in_folder(folder)?;
+        let name = entry.name.to_str()?.to_lowercase();
+        marks.get(&name).map(|(_, mark)| mark)
+    }
+
+    fn render_status(&self, pane: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        let count = tab.shown.order.len();
+        let mut text = match tab.state {
+            LoadState::Loading => tr("Loading...").to_string(),
+            LoadState::Slow | LoadState::Failed(_) => String::new(),
+            LoadState::Ready if is_home(&tab.path) => String::new(),
+            LoadState::Ready if count == 1 => tr("1 item").to_string(),
+            LoadState::Ready => tr(format!("{count} items")).to_string(),
+        };
+        if tab.flat {
+            text += &format!("  |  {}", tr("All subfolders"));
+        }
+        if tab.marked.len() > 1 {
+            let bytes = tab.marked_entries().map(|entry| entry.size).sum();
+            let folders = tab.marked_entries().any(Entry::is_dir);
+            text += "  |  ";
+            text += &tr(format!("{} selected", tab.marked.len()));
+            // Folder sizes are not known, so a sum would be wrong.
+            if !folders {
+                text += &format!("  {}", format::bytes(bytes));
+            }
+        } else if let Some(entry) = tab.marked_entries().next() {
+            text += &format!(
+                "  |  {}  {}",
+                entry.name.to_string_lossy(),
+                format::size(entry)
+            );
+        }
+        let message = self.message.clone().filter(|_| pane == self.active_pane);
+        div()
+            .row()
+            .flex_none()
+            .h(px(24.))
+            .px_2()
+            .gap_4()
+            .items_center()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(div().flex_none().child(text))
+            .children(self.render_branch(&tab.path, cx))
+            .children(message.map(|message| {
+                div()
+                    .id("message")
+                    .min_w_0()
+                    .truncate()
+                    .text_color(cx.theme().foreground)
+                    .child(tr(message))
+            }))
+    }
+}
+
+fn cloud_status(position: usize, entry: &Entry, cx: &App) -> impl IntoElement {
+    let (glyph, label) = match entry.cloud_state() {
+        CloudState::OnlineOnly => (CLOUD, "Available when online"),
+        CloudState::AlwaysKept => (KEPT, "Always kept on this device"),
+        CloudState::OnThisDevice => (CHECK, "Available on this device"),
+    };
+    div()
+        .id(("cloud", position))
+        .role(Role::Image)
+        .aria_label(label)
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .child(icon(glyph).text_color(cx.theme().primary))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_panes_drop_columns_to_keep_the_name() {
+        let all = [Column::Status, Column::Modified, Column::Type, Column::Size];
+        assert_eq!(fitting_columns(&all, 900., 1.), all);
+        assert_eq!(
+            fitting_columns(&all, 456., 1.),
+            [Column::Modified, Column::Size]
+        );
+        assert!(fitting_columns(&all, 220., 1.).is_empty());
+        // Larger text needs wider columns, so fewer of them fit.
+        assert!(fitting_columns(&all, 900., 1.8).len() < all.len());
+    }
+}

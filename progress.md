@@ -44,6 +44,14 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-28
 
+### A question for the recovery key, and a clean-up
+- **"Did you save the key?"** is asked before the page with a recovery key closes: with Escape, "Close", "Keep the originals"
+  or by closing the window. Everything but "I saved the key" shows the key again.
+- Removed: the prototypes of Phase 0 (last in commit 95d654d), an unused function and an unused dependency. `hex` and
+  `stream_path` exist once.
+- `ui.rs` and `browser.rs` had nearly 2,000 lines each. Parts of them are now in `ui/` and `browser/`. The code was only
+  moved.
+
 ### Review of the whole code: 14 errors corrected
 - **Could lose data:** a failed replacement of a locked file, an archive or a photo (Windows now keeps a backup until it
   has worked); "Replace" after another program had saved the file again (asks again now); the recovery key, whose page

@@ -1,0 +1,369 @@
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+
+//! Places, the folder tree, tabs, and opening folders and files.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use bcm_fs::arrange::{Arrangement, arrange};
+use bcm_fs::entry::Entry;
+use bcm_fs::listing::{Cancel, list};
+use bcm_fs::places;
+use bcm_shell_host::Request;
+use gpui::{Context, ScrollStrategy, Window};
+
+use crate::home::{drive_label, is_home};
+use crate::launch;
+use crate::remote;
+use crate::tab::{Pick, Tab};
+use crate::vault;
+
+use super::{Browser, POLL_LOADING, SLOW, TreeRow, lock};
+
+impl Browser {
+    pub(super) fn find_places(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async {
+                    (
+                        places::drives(),
+                        [places::onedrive_accounts(), places::dropbox_accounts()].concat(),
+                        places::known_folders(),
+                        places::linux_systems(),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                (this.drives, this.accounts, this.known, this.linux) = found;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Shows phones soon after they are connected.
+    pub(super) fn watch_devices(&self, cx: &mut Context<Self>) {
+        const PAUSE: Duration = Duration::from_secs(4);
+        if cfg!(test) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                let look = async { bcm_remote::phones() };
+                let phones = cx.background_executor().spawn(look).await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.phones != phones {
+                        this.phones = phones;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(PAUSE).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Whether the path is in a folder that OneDrive or Dropbox keeps in sync.
+    pub fn in_onedrive(&self, path: &Path) -> bool {
+        self.accounts.iter().any(|a| path.starts_with(&a.folder))
+    }
+
+    pub fn tree_rows(&self) -> Vec<TreeRow> {
+        let mut rows = Vec::new();
+        for account in &self.accounts {
+            self.add_tree_row(account.folder.clone(), account.name.clone(), 0, &mut rows);
+        }
+        for drive in &self.drives {
+            self.add_tree_row(drive.root.clone(), drive_label(drive), 0, &mut rows);
+        }
+        for phone in &self.phones {
+            let folder = bcm_remote::Server::phone(phone).path("");
+            self.add_tree_row(folder, phone.clone(), 0, &mut rows);
+        }
+        for system in &self.linux {
+            let label = format!("{} (Linux)", system.name);
+            self.add_tree_row(system.folder.clone(), label, 0, &mut rows);
+        }
+        rows
+    }
+
+    fn add_tree_row(&self, path: PathBuf, label: String, depth: usize, rows: &mut Vec<TreeRow>) {
+        let expanded = self.expanded.contains(&path);
+        let children = self.children.get(&path).filter(|_| expanded);
+        rows.push(TreeRow {
+            path: path.clone(),
+            label,
+            depth,
+            expanded,
+        });
+        for child in children.into_iter().flatten() {
+            self.add_tree_row(path.join(child), child.clone(), depth + 1, rows);
+        }
+    }
+
+    pub fn toggle_tree(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.expanded.remove(&path) {
+            return;
+        }
+        self.expanded.insert(path.clone());
+        let how = Arrangement {
+            show_hidden: self.settings.show_hidden,
+            ..Default::default()
+        };
+        let result = Arc::new(Mutex::new(None));
+        let job = {
+            let (path, result, remote) = (path.clone(), result.clone(), self.remote.clone());
+            move || {
+                let mut folders = Vec::new();
+                let add = |batch: Vec<Entry>| {
+                    folders.extend(batch.into_iter().filter(Entry::is_dir));
+                };
+                let outcome = match remote::is_remote(&path) {
+                    true => remote.read(&path).map(|(entries, _)| entries).map(add),
+                    false => {
+                        list(&path, &Cancel::default(), add).map_err(|error| error.to_string())
+                    }
+                };
+                let names = arrange(&folders, &how)
+                    .into_iter()
+                    // A name that is not valid Unicode cannot be shown as a tree label
+                    // without changing it. It is still reachable in the file list.
+                    .filter_map(|i| folders[i as usize].name.to_str().map(str::to_owned))
+                    .collect();
+                *lock(&result) = Some(outcome.map(|()| names));
+            }
+        };
+        if let Err(error) = self.workers.submit(&path, job) {
+            self.expanded.remove(&path);
+            self.message = Some(error.to_string().into());
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let started = Instant::now();
+            let names: Result<Vec<String>, String> = loop {
+                cx.background_executor().timer(POLL_LOADING).await;
+                if let Some(names) = lock(&result).take() {
+                    break names;
+                }
+                if started.elapsed() > SLOW {
+                    break Err("this location is not responding".to_owned());
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                match names {
+                    Ok(names) => drop(this.children.insert(path, names)),
+                    Err(error) => {
+                        this.expanded.remove(&path);
+                        this.message = Some(format!("{}: {error}", path.display()).into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn navigate(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = self.settings.clone();
+        self.tab_mut().go(path, &settings);
+        self.arrived(window, cx);
+    }
+
+    /// Runs after a tab changed its folder.
+    pub(super) fn arrived(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, path) = (self.tab().id, self.tab().path.clone());
+        self.tab().scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.editing_path = false;
+        self.close_filter(window, cx);
+        self.message = None;
+        if !is_home(&path) {
+            self.settings.visit(&path);
+        }
+        self.load(id, cx);
+        self.save(cx);
+    }
+
+    pub fn open_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.next_id += 1;
+        let tab = Tab::new(self.next_id, path, &self.settings);
+        let id = tab.id;
+        let pane = &mut self.panes[self.active_pane];
+        pane.active += 1;
+        pane.tabs.insert(pane.active, tab);
+        self.load(id, cx);
+        self.save(cx);
+    }
+
+    pub fn close_tab(
+        &mut self,
+        pane: usize,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panes[pane].tabs.len() == 1 {
+            if self.panes.len() == 1 {
+                if self.quit(window, cx) {
+                    window.remove_window();
+                }
+                return;
+            }
+            self.panes.remove(pane);
+            self.active_pane = 0;
+        } else {
+            let pane = &mut self.panes[pane];
+            pane.tabs.remove(tab);
+            if pane.active > tab || pane.active == pane.tabs.len() {
+                pane.active -= 1;
+            }
+        }
+        self.show_tab(window, cx);
+    }
+
+    pub fn select_tab(
+        &mut self,
+        pane: usize,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_pane = pane;
+        self.panes[pane].active = tab;
+        self.show_tab(window, cx);
+    }
+
+    /// Runs after another tab or pane became active.
+    pub fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing_path = false;
+        self.filtering = !self.tab().filter.is_empty();
+        let filter = self.tab().filter.clone();
+        self.filter_input
+            .update(cx, |input, cx| input.set_value(filter, window, cx));
+        // Tabs restored from the last session are read when they are first shown.
+        if self.tab().generation == 0 {
+            let id = self.tab().id;
+            self.load(id, cx);
+        }
+        self.focus_list(window, cx);
+        self.save(cx);
+        cx.notify();
+    }
+
+    pub fn activate_pane(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_pane != pane {
+            self.active_pane = pane;
+            self.show_tab(window, cx);
+        }
+    }
+
+    pub fn select(&mut self, position: usize, pick: Pick, cx: &mut Context<Self>) {
+        self.tab_mut().pick(position, pick);
+        cx.notify();
+    }
+
+    pub fn select_and_show(&mut self, position: usize, pick: Pick, cx: &mut Context<Self>) {
+        self.select(position, pick, cx);
+        let tab = self.tab();
+        if let Some(selected) = tab.selected {
+            tab.reveal(selected);
+        }
+    }
+
+    pub fn open_item(&mut self, position: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.tab();
+        let Some(entry) = tab.entry(position) else {
+            return;
+        };
+        let path = tab.path.join(&entry.name);
+        if entry.is_dir() {
+            self.navigate(path, window, cx);
+        } else {
+            self.open_file(path, window, cx);
+        }
+    }
+
+    fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if remote::is_remote(&path) {
+            self.open_remote(path, window, cx);
+        } else if self.tab().archive.is_some() && !self.acting_elsewhere {
+            self.open_from_archive(path, window, cx);
+        } else if vault::is_locked(&path) {
+            self.ask_unlock(path, None, window, cx);
+        } else if bcm_archive::Format::of(&path).is_some() {
+            self.navigate(path, window, cx);
+        } else {
+            self.start("Cannot open the file", cx, move || launch::open(&path));
+        }
+    }
+
+    /// Opens files, and folders in tabs. One folder opens in this tab.
+    pub(super) fn open_targets(
+        &mut self,
+        in_tabs: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const MOST: usize = 20;
+        let targets = self.targets();
+        if targets.len() > MOST {
+            self.message = Some(format!("Open at most {MOST} items at once.").into());
+            return;
+        }
+        // The menu can also be for a place in the sidebar, which is always a folder.
+        let files: HashSet<PathBuf> = self
+            .tab()
+            .marked_entries()
+            .filter(|entry| !entry.is_dir())
+            .map(|entry| self.tab().path.join(&entry.name))
+            .collect();
+        let single = targets.len() == 1 && !in_tabs;
+        for path in targets {
+            if self.acting_on_file || files.contains(&path) {
+                self.open_file(path, window, cx);
+            } else if single {
+                self.navigate(path, window, cx);
+            } else {
+                self.open_tab(path, cx);
+                self.show_tab(window, cx);
+            }
+        }
+    }
+
+    /// Asks Windows to show something about the targets, or this folder if there are none.
+    pub(super) fn ask_windows(
+        &mut self,
+        request: fn(Vec<PathBuf>) -> Request,
+        cx: &mut Context<Self>,
+    ) {
+        let mut targets = self.targets();
+        if targets.is_empty() {
+            targets.push(self.tab().path.clone());
+        }
+        self.ask_menu_host(request(targets), cx);
+    }
+
+    pub fn start(
+        &mut self,
+        problem: &'static str,
+        cx: &mut Context<Self>,
+        work: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { work() }).await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |this, cx| {
+                    this.message = Some(format!("{problem}: {error}").into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+}
