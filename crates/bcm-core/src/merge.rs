@@ -31,6 +31,9 @@ pub(crate) fn lock_beside(path: &Path) -> std::io::Result<File> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
+    // Added to the whole name. "x.lock" could be a file of the user, and would be removed.
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bcm-lock");
     let start = Instant::now();
     loop {
         let opened = OpenOptions::new()
@@ -40,7 +43,7 @@ pub(crate) fn lock_beside(path: &Path) -> std::io::Result<File> {
             .access_mode(WRITE_AND_DELETE)
             .share_mode(0)
             .custom_flags(DELETE_ON_CLOSE)
-            .open(path.with_extension("lock"));
+            .open(&name);
         match opened {
             // "Access denied" also means that it is just being removed.
             Err(error)
@@ -115,6 +118,16 @@ mod tests {
         assert_eq!(merge(&base, &ours, &theirs), expected);
         assert_eq!(merge(&base, &base, &theirs), theirs);
         assert_eq!(merge(&base, &ours, &base), ours);
+    }
+
+    #[test]
+    fn a_lock_file_of_somebody_else_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().join("settings.lock");
+        std::fs::write(&other, "not ours").unwrap();
+        drop(lock_beside(&folder.path().join("settings.toml")).unwrap());
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "not ours");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]
