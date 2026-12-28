@@ -6,9 +6,10 @@
 
 #![windows_subsystem = "windows"]
 
+mod journals;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bcm_ops::admin::{Order, Result};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -16,7 +17,7 @@ use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 fn main() -> ExitCode {
-    let result = match (Order::parse(std::env::args_os().skip(1)), journals()) {
+    let result = match (Order::parse(std::env::args_os().skip(1)), new_journals()) {
         (Some(order), Some(journals)) => {
             let result = order.run(&journals);
             // Stays if something is in it, which a crash would leave.
@@ -28,18 +29,18 @@ fn main() -> ExitCode {
     ExitCode::from(result as u8)
 }
 
-/// A new folder. Other programs of the user cannot prepare it or guess its name in time.
-fn journals() -> Option<PathBuf> {
-    let base = match is_elevated() {
-        true => PathBuf::from(std::env::var_os("SystemRoot")?).join("Temp"),
-        false => std::env::temp_dir(),
-    };
-    let time = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
-    let folder = base.join(format!("bcm-files-{:x}-{time:x}", std::process::id()));
-    std::fs::create_dir(&folder).ok()?;
+/// A new folder. Other programs of the user cannot prepare it or guess its name in time. What
+/// an earlier helper has left is dealt with first.
+fn new_journals() -> Option<PathBuf> {
+    if !is_elevated() {
+        let folder = journals::new_name(&std::env::temp_dir())?;
+        std::fs::create_dir(&folder).ok()?;
+        return Some(folder);
+    }
+    let base = PathBuf::from(std::env::var_os("SystemRoot")?).join("Temp");
+    journals::clean_up(&base, journals::PROTECTED);
+    let folder = journals::new_name(&base)?;
+    journals::create(&folder, journals::PROTECTED).ok()?;
     Some(folder)
 }
 

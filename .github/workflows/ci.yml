@@ -28,6 +28,8 @@ jobs:
         if: "!cancelled()"
       - run: bash .github/test.sh -p bcm-app -- --ignored
         if: "!cancelled()"
+      - run: bash .github/test.sh -p bcm-admin -- --ignored
+        if: "!cancelled()"
       - run: bash .github/test.sh --workspace --test eject -- --ignored
         if: "!cancelled()"
       - run: bash .github/test.sh --workspace --test menu -- --ignored
