@@ -146,7 +146,11 @@ pub fn recover(folder: &Path) -> io::Result<Recovered> {
         let Ok(mut file) = opened else {
             continue;
         };
-        file.read_to_end(&mut bytes)?;
+        // A problem with one journal must not stop the others.
+        if file.read_to_end(&mut bytes).is_err() {
+            result.failed.push(path);
+            continue;
+        }
         drop(file);
         if bytes.len() >= file_header::LEN && file_header::decode(&bytes) != Some(VERSION) {
             // Not ours, or from a newer version that knows how to handle it.
@@ -154,8 +158,8 @@ pub fn recover(folder: &Path) -> io::Result<Recovered> {
         }
         let failed_before = result.failed.len();
         undo_unfinished(id, &records(&bytes), &mut result);
-        if result.failed.len() == failed_before {
-            std::fs::remove_file(&path)?;
+        if result.failed.len() == failed_before && std::fs::remove_file(&path).is_err() {
+            result.failed.push(path);
         }
     }
     Ok(result)
@@ -313,6 +317,34 @@ mod tests {
             assert_eq!(read, all[..read.len()]);
             assert!(read.len() < all.len());
         }
+    }
+
+    #[test]
+    fn a_journal_that_cannot_be_removed_does_not_stop_the_others() {
+        let folder = tempfile::tempdir().unwrap();
+        let journals = folder.path().join("journal");
+        let mut parts = Vec::new();
+        for _ in 0..2 {
+            let mut journal = Journal::create(&journals).unwrap();
+            let part = journal.temporary(folder.path()).unwrap();
+            std::fs::write(&part, "x").unwrap();
+            parts.push(part);
+        }
+        let icacls = |arguments: &[&str]| {
+            let mut command = std::process::Command::new("icacls");
+            let done = command.arg(&journals).args(arguments).output().unwrap();
+            assert!(done.status.success());
+        };
+        // Nobody (S-1-1-0 is everyone) may delete the journals.
+        icacls(&["/deny", "*S-1-1-0:(OI)(CI)(DE,DC)"]);
+        let recovered = recover(&journals);
+        icacls(&["/remove:d", "*S-1-1-0", "/T"]);
+        let recovered = recovered.unwrap();
+        assert_eq!((recovered.removed, recovered.failed.len()), (2, 2));
+        assert!(parts.iter().all(|part| !part.exists()));
+        // Now it works, and there is nothing left to do.
+        assert_eq!(recover(&journals).unwrap(), Recovered::default());
+        assert_eq!(std::fs::read_dir(&journals).unwrap().count(), 0);
     }
 
     #[test]
