@@ -14,7 +14,7 @@ use windows::Win32::System::Com::{
     IStream, STGC_DEFAULT, STGM_READ,
 };
 use windows::Win32::System::Time::{SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
-use windows::Win32::System::Variant::{VT_DATE, VT_LPWSTR, VariantTimeToSystemTime};
+use windows::Win32::System::Variant::{VT_DATE, VT_ERROR, VT_LPWSTR, VariantTimeToSystemTime};
 use windows::core::{GUID, HRESULT, HSTRING, Interface, PWSTR};
 
 use crate::phone::{Device, Found, Phone, kind_of};
@@ -402,8 +402,26 @@ impl Device for Real {
             list.Add(&id).map_err(problem)?;
             let how = PORTABLE_DEVICE_DELETE_NO_RECURSION.0 as u32;
             let deleted = self.content.Delete(how, &list, &mut results);
-            deleted.map_err(problem)
+            deleted.map_err(problem)?;
         }
+        // The call itself succeeds even if the device has refused.
+        let Some(results) = results else {
+            return Ok(());
+        };
+        let mut count = 0;
+        // SAFETY: the number and the value live through the calls.
+        unsafe {
+            // The bindings call these "const", but Windows writes to them.
+            let place = (&raw mut count).cast_const();
+            results.GetCount(place).map_err(problem)?;
+            for index in 0..count {
+                let mut result = PROPVARIANT::default();
+                let place = (&raw mut result).cast_const();
+                results.GetAt(index, place).map_err(problem)?;
+                refusal(&result).map_err(problem)?;
+            }
+        }
+        Ok(())
     }
 
     fn rename(&self, id: &str, name: &str) -> Result<()> {
@@ -419,6 +437,18 @@ impl Device for Real {
                 Ok(code) => code.ok().map_err(problem),
                 Err(_) => Ok(()),
             }
+        }
+    }
+}
+
+/// What a device says about one of several objects.
+fn refusal(result: &PROPVARIANT) -> windows::core::Result<()> {
+    // SAFETY: the kind tells which value is there.
+    unsafe {
+        let inner = &*result.Anonymous.Anonymous;
+        match inner.vt {
+            VT_ERROR => HRESULT(inner.Anonymous.scode).ok(),
+            _ => Ok(()),
         }
     }
 }
@@ -458,6 +488,23 @@ mod tests {
             assert!(crate::server::is_usable(&name));
             taken.push((name, String::new()));
         }
+    }
+
+    #[test]
+    fn a_refused_delete_is_an_error() {
+        let answer = |code: HRESULT| {
+            let mut value = PROPVARIANT::default();
+            // SAFETY: a number needs no memory of its own.
+            unsafe {
+                let inner = &mut *value.Anonymous.Anonymous;
+                inner.vt = VT_ERROR;
+                inner.Anonymous.scode = code.0;
+            }
+            refusal(&value)
+        };
+        assert!(answer(HRESULT(0)).is_ok());
+        assert_eq!(answer(E_ACCESSDENIED).unwrap_err().code(), E_ACCESSDENIED);
+        assert!(refusal(&PROPVARIANT::default()).is_ok());
     }
 
     /// Asks the real Windows, which has no device, or some.
