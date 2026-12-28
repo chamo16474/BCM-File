@@ -6,6 +6,7 @@
 //! `*.txt` wildcards for the whole name. `re:^a.*z$` a regular expression.
 //! `ext:pdf,docx`, `kind:image`, `size:>10mb`, `size:1mb..5mb`, `modified:week`,
 //! `modified:2026-01-01..2026-02-01`, `path:projects`, `content:"some text"`.
+//! A minus sign excludes with every filter except `content`: `-ext:tmp`, `-path:archive`.
 
 use bcm_core::category::Category;
 use memchr::memmem::Finder;
@@ -21,6 +22,8 @@ pub enum QueryError {
     Date(String),
     #[error("{0} is not a kind of file. Try image, video, audio, document, code or archive")]
     Kind(String),
+    #[error("{0} cannot be excluded with a minus sign")]
+    Excluded(String),
     #[error("this pattern is not valid: {0}")]
     Pattern(#[from] regex::Error),
 }
@@ -38,6 +41,17 @@ pub(crate) struct Between<T> {
     pub high: T,
 }
 
+/// A filter with a minus sign. An item that fits is not found.
+#[derive(Clone, Debug)]
+pub(crate) enum Unwanted {
+    Extensions(Vec<String>),
+    Category(Category),
+    Size(Between<u64>),
+    Modified(Between<i64>),
+    /// A lowercase part of the folder path.
+    Folder(String),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Query {
     pub(crate) words: Vec<Word>,
@@ -49,6 +63,7 @@ pub struct Query {
     pub(crate) modified: Option<Between<i64>>,
     /// Lowercase parts of the folder path.
     pub(crate) folders: Vec<String>,
+    pub(crate) unwanted: Vec<Unwanted>,
     /// What the file has to contain.
     pub content: Option<Regex>,
 }
@@ -64,28 +79,55 @@ impl Query {
             };
             let filter = word.split_once(':').filter(|(_, value)| !value.is_empty());
             match filter {
-                Some(("ext" | "type", value)) => query.extensions.extend(
-                    value
+                Some(("ext" | "type", value)) => {
+                    let extensions = value
                         .split(',')
-                        .map(|e| e.trim_start_matches(['.', '*']).to_lowercase()),
-                ),
+                        .map(|e| e.trim_start_matches(['.', '*']).to_lowercase());
+                    match excluded {
+                        true => {
+                            let unwanted = Unwanted::Extensions(extensions.collect());
+                            query.unwanted.push(unwanted);
+                        }
+                        false => query.extensions.extend(extensions),
+                    }
+                }
                 Some(("kind", value)) => {
                     for name in value.split(',') {
                         let kind = Category::from_name(&name.to_lowercase());
                         let kind = kind.ok_or_else(|| QueryError::Kind(name.to_owned()))?;
-                        query.categories.push(kind);
+                        match excluded {
+                            true => query.unwanted.push(Unwanted::Category(kind)),
+                            false => query.categories.push(kind),
+                        }
                     }
                 }
                 Some(("size", value)) => {
                     let size = parse_size(value);
-                    query.size = Some(size.ok_or_else(|| QueryError::Size(value.to_owned()))?);
+                    let size = size.ok_or_else(|| QueryError::Size(value.to_owned()))?;
+                    match excluded {
+                        true => query.unwanted.push(Unwanted::Size(size)),
+                        false => query.size = Some(size),
+                    }
                 }
                 Some(("modified" | "date", value)) => {
                     let date = parse_dates(value, now, day_start);
-                    query.modified = Some(date.ok_or_else(|| QueryError::Date(value.to_owned()))?);
+                    let date = date.ok_or_else(|| QueryError::Date(value.to_owned()))?;
+                    match excluded {
+                        true => query.unwanted.push(Unwanted::Modified(date)),
+                        false => query.modified = Some(date),
+                    }
                 }
                 Some(("path" | "in", value)) => {
-                    query.folders.push(value.replace('/', "\\").to_lowercase());
+                    let folder = value.replace('/', "\\").to_lowercase();
+                    match excluded {
+                        true => query.unwanted.push(Unwanted::Folder(folder)),
+                        false => query.folders.push(folder),
+                    }
+                }
+                // Files that cannot be read would have to count as found, or as not found.
+                // Both would be a surprise.
+                Some((name @ ("content" | "content-re"), _)) if excluded => {
+                    return Err(QueryError::Excluded(format!("{name}:")));
                 }
                 Some(("content", value)) => {
                     query.content = Some(ignoring_case(&regex::escape(value))?);
@@ -141,6 +183,7 @@ impl Query {
             && self.size.is_none()
             && self.modified.is_none()
             && self.folders.is_empty()
+            && self.unwanted.is_empty()
             && self.content.is_none()
     }
 }
@@ -366,6 +409,9 @@ mod tests {
         assert!(Query::parse("re:(", 0, 0).is_err());
         assert_eq!(parse("ext:.PDF,docx").extensions, ["pdf", "docx"]);
         assert!(Query::parse("kind:nonsense", 0, 0).is_err());
+        assert!(Query::parse("-content:secret", 0, 0).is_err());
+        let excluding = parse("-ext:tmp");
+        assert!(excluding.extensions.is_empty() && !excluding.is_empty());
         let content = parse(r#"content:"a.b""#).content.unwrap();
         assert!(content.is_match(b"x A.B") && !content.is_match(b"axb"));
     }

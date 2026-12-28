@@ -14,7 +14,7 @@ use bcm_core::category::Category;
 use bcm_core::file_header;
 use bcm_fs::entry::Entry;
 
-use crate::query::Query;
+use crate::query::{Query, Unwanted};
 
 const VERSION: u32 = 1;
 const NO_PARENT: u32 = u32::MAX;
@@ -263,15 +263,27 @@ impl Index {
         {
             return None;
         }
-        if !query.categories.is_empty() {
-            let category = match extension() {
-                _ if folder => Category::Folder,
-                Some(extension) => Category::of(extension),
-                None => Category::Other,
-            };
-            if !query.categories.contains(&category) {
-                return None;
+        let category = || match extension() {
+            _ if folder => Category::Folder,
+            Some(extension) => Category::of(extension),
+            None => Category::Other,
+        };
+        if !query.categories.is_empty() && !query.categories.contains(&category()) {
+            return None;
+        }
+        let unwanted = query.unwanted.iter().any(|unwanted| match unwanted {
+            Unwanted::Extensions(others) => {
+                extension().is_some_and(|e| others.iter().any(|other| other == e))
             }
+            Unwanted::Category(other) => category() == *other,
+            // Folders have no size of their own.
+            Unwanted::Size(size) => !folder && item.size >= size.low && item.size <= size.high,
+            Unwanted::Modified(date) => item.modified >= date.low && item.modified <= date.high,
+            // Needs the whole path, so `in_folders` looks at it.
+            Unwanted::Folder(_) => false,
+        });
+        if unwanted {
+            return None;
         }
         for (pattern, excluded) in &query.patterns {
             if pattern.is_match(name) == *excluded {
@@ -294,12 +306,24 @@ impl Index {
         Some(score + if folder { 5 } else { 0 })
     }
 
-    fn in_folders(&self, item: &Item, folders: &[String]) -> bool {
-        folders.is_empty()
-            || self
-                .path(item.parent)
-                .map(|path| lower(path.as_os_str()) + r"\")
-                .is_some_and(|path| folders.iter().all(|folder| path.contains(folder)))
+    fn in_folders(&self, item: &Item, query: &Query) -> bool {
+        let mut unwanted = query
+            .unwanted
+            .iter()
+            .filter_map(|unwanted| match unwanted {
+                Unwanted::Folder(folder) => Some(folder),
+                _ => None,
+            })
+            .peekable();
+        if query.folders.is_empty() && unwanted.peek().is_none() {
+            return true;
+        }
+        self.path(item.parent)
+            .map(|path| lower(path.as_os_str()) + r"\")
+            .is_some_and(|path| {
+                query.folders.iter().all(|folder| path.contains(folder))
+                    && !unwanted.any(|folder| path.contains(folder))
+            })
     }
 
     /// Finds the best matches. Names that contain the words come first. If there are only a
@@ -370,7 +394,7 @@ impl Index {
             let Some(score) = self.score(item, query, fuzzy) else {
                 continue;
             };
-            if !self.in_folders(item, &query.folders) {
+            if !self.in_folders(item, query) {
                 continue;
             }
             total += 1;
@@ -595,6 +619,27 @@ mod tests {
         query.within(Path::new(r"C:\wor"));
         assert_eq!(index.search_exact(&query, 9).total, 0);
         assert_eq!(names(&index, "ext:jpg modified:<1601-01-02").len(), 1);
+    }
+
+    #[test]
+    fn a_minus_sign_excludes_with_every_filter() {
+        let index = sample();
+        for (text, expected) in [
+            ("report -ext:txt", &["reports", "Report 2026.docx"][..]),
+            ("report -ext:txt,docx", &["reports"]),
+            ("report -kind:folder -kind:document", &[]),
+            ("report -size:>1kb", &["reports", "old report.txt"]),
+            ("report -path:work", &["reports"]),
+            (
+                "report -path:nowhere -ext:docx",
+                &["reports", "old report.txt"],
+            ),
+            ("report -modified:<1601-01-02", &[]),
+        ] {
+            assert_eq!(names(&index, text), expected, "{text}");
+        }
+        // Without anything else, all the others are found.
+        assert_eq!(names(&index, "-path:work"), ["Work", "reports"]);
     }
 
     #[test]
