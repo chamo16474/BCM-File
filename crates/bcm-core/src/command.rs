@@ -49,17 +49,26 @@ commands! {
     GoToFolder, "go.folder", "Jump to any folder", ["ctrl-j"];
     EditPath, "go.edit-path", "Edit path", ["ctrl-l", "alt-d"];
     Filter, "view.filter", "Filter this folder", ["ctrl-f"];
+    ViewMenu, "view.menu", "View: icons, list, details, tiles and more", [];
+    ViewExtraLarge, "view.extra-large", "Extra large icons", [];
+    ViewLarge, "view.large", "Large icons", [];
+    ViewGrid, "view.grid", "Medium icons", ["ctrl-shift-2"];
+    ViewSmall, "view.small", "Small icons", ["ctrl-shift-4"];
     ViewDetails, "view.details", "Details view", ["ctrl-shift-6"];
     ViewList, "view.list", "List view", ["ctrl-shift-5"];
-    ViewGrid, "view.grid", "Grid view", ["ctrl-shift-2"];
+    ViewTiles, "view.tiles", "Tiles view", [];
+    ViewContent, "view.content", "Content view", [];
     ViewGallery, "view.gallery", "Gallery view", ["ctrl-shift-1"];
     ViewColumns, "view.columns", "Column view: parent and child folders side by side", ["ctrl-shift-7"];
     ToggleFlat, "view.flat", "Flat view: the files of all subfolders, on or off", ["ctrl-shift-8"];
     ToggleFolderSizes, "view.folder-sizes", "Show or hide the sizes of folders", [];
+    SortMenu, "sort.menu", "Sort: by name, date, type or size", [];
     SortByName, "sort.name", "Sort by name", [];
     SortByModified, "sort.modified", "Sort by date modified", [];
     SortByType, "sort.type", "Sort by type", [];
     SortBySize, "sort.size", "Sort by size", [];
+    SortAscending, "sort.ascending", "Sort in ascending order", [];
+    SortDescending, "sort.descending", "Sort in descending order", [];
     ToggleGroups, "view.groups", "Group or ungroup by the sort order", ["ctrl-g"];
     ColumnStatus, "column.status", "Show or hide the status column", [];
     ColumnModified, "column.modified", "Show or hide the date modified column", [];
@@ -156,7 +165,12 @@ impl Command {
             Self::Delete => "Delete",
             Self::ViewDetails => "Details",
             Self::ViewList => "List",
-            Self::ViewGrid => "Grid",
+            Self::ViewTiles => "Tiles",
+            Self::ViewContent => "Content",
+            Self::ViewMenu => "View",
+            Self::SortMenu => "Sort",
+            Self::SortAscending => "Ascending",
+            Self::SortDescending => "Descending",
             Self::ViewGallery => "Gallery",
             Self::ViewColumns => "Columns",
             Self::ToggleFlat => "Flat",

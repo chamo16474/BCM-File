@@ -29,7 +29,7 @@ use crate::language::tr;
 use crate::marks::{dot, signs};
 use crate::remote::is_remote;
 use crate::repository::letter_color;
-use crate::sizes::{self, row_height};
+use crate::sizes;
 use crate::symbols::symbol;
 use crate::tab::{LoadState, Pick};
 
@@ -37,8 +37,6 @@ use super::{CLOUD, button, command_icon, icon};
 
 const CHECK: &str = "\u{e73e}";
 const KEPT: &str = "\u{e930}";
-
-const LIST_WIDTH: f32 = 280.;
 
 fn column_title(column: Column) -> &'static str {
     match column {
@@ -103,19 +101,14 @@ impl Browser {
             - 24.
     }
 
-    fn list_width(&self) -> f32 {
-        (LIST_WIDTH * sizes::stretch(&self.settings)).round() + self.settings.list_icon as f32 - 20.
-    }
-
     /// The number of items side by side in a pane.
     pub fn row_length(&self, pane: usize, window: &Window) -> usize {
         let shown = &self.panes[pane];
-        let item = match shown.tabs[shown.active].view.mode {
-            ViewMode::Details | ViewMode::Columns => return 1,
-            ViewMode::List => self.list_width(),
-            mode => sizes::cell(&self.settings, mode == ViewMode::Gallery).width,
-        };
-        (self.pane_width(pane, window) / item).max(1.) as usize
+        let mode = shown.tabs[shown.active].view.mode;
+        match sizes::item_width(&self.settings, mode) {
+            Some(item) => (self.pane_width(pane, window) / item).max(1.) as usize,
+            None => 1,
+        }
     }
 
     fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -516,10 +509,7 @@ impl Browser {
         let groups = &tab.shown.groups;
         let end = groups.get(group + 1);
         let end = end.map_or(tab.shown.order.len(), |next| next.start);
-        let height = match tab.view.mode {
-            ViewMode::Grid | ViewMode::Gallery => px(sizes::cell(&self.settings, false).height),
-            ViewMode::Details | ViewMode::List | ViewMode::Columns => row_height(&self.settings),
-        };
+        let height = sizes::item_height(&self.settings, tab.view.mode);
         let title = groups[group].title.clone();
         let count = end - groups[group].start;
         div()
@@ -679,28 +669,42 @@ impl Browser {
                         .child(letter.to_string())
                 }))
         };
-        let small = || {
-            let size = self.settings.list_icon as f32;
-            self.item_symbol(&tab.path, entry, size)
+        let mode = tab.view.mode;
+        let size = sizes::picture(&self.settings, mode);
+        let small = || self.item_symbol(&tab.path, entry, size);
+        let picture = || {
+            div()
+                .row()
+                .flex_none()
+                .size(px(size))
+                .items_center()
+                .justify_center()
+                .child(self.grid_picture(&tab.path, entry, size))
         };
+        let detail = |text: gpui::SharedString| {
+            div()
+                .w_full()
+                .truncate()
+                .text_size(sizes::column_text(&self.settings))
+                .text_color(quiet)
+                .child(text)
+        };
+        let bytes = || match tab.folder_sizes.get(&entry.name) {
+            Some(size) if entry.is_dir() => format::bytes(*size),
+            _ => format::size(entry),
+        };
+        let height = sizes::item_height(&self.settings, mode);
+        let width = sizes::item_width(&self.settings, mode).unwrap_or_default();
         let stretch = sizes::stretch(&self.settings);
-        match tab.view.mode {
-            ViewMode::Grid | ViewMode::Gallery => {
-                let cell = sizes::cell(&self.settings, tab.view.mode == ViewMode::Gallery);
+        match mode {
+            ViewMode::Grid | ViewMode::Large | ViewMode::ExtraLarge | ViewMode::Gallery => {
+                let cell = sizes::cell(&self.settings, mode);
                 item.flex_col()
                     .justify_center()
                     .gap_1()
                     .w(px(cell.width))
                     .h(px(cell.height))
-                    .child(
-                        div()
-                            .row()
-                            .flex_none()
-                            .size(px(cell.picture))
-                            .items_center()
-                            .justify_center()
-                            .child(self.grid_picture(&tab.path, entry, cell.picture)),
-                    )
+                    .child(picture())
                     .child(
                         div()
                             .row()
@@ -722,16 +726,54 @@ impl Browser {
                             ),
                     )
             }
-            ViewMode::List => item
+            ViewMode::List | ViewMode::Small => item
                 .gap_2()
-                .w(px(self.list_width()))
-                .h(row_height(&self.settings))
+                .w(px(width))
+                .h(height)
                 .child(small())
                 .child(label()),
+            ViewMode::Tiles => item.gap_2().w(px(width)).h(height).child(picture()).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().row().w_full().child(label()))
+                    .child(detail(tr(format::kind(entry))))
+                    // Folders usually have none, and are centered without it.
+                    .children(
+                        Some(bytes())
+                            .filter(|text| !text.is_empty())
+                            .map(|text| detail(text.into())),
+                    ),
+            ),
+            ViewMode::Content => item
+                .gap_3()
+                .w_full()
+                .h(height)
+                .child(picture())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().row().w_full().child(label()))
+                        .child(detail(tr(format::kind(entry)))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(column_width(Column::Modified, stretch))
+                        .child(detail(format::date(entry.modified).into()))
+                        .child(detail(bytes().into())),
+                ),
             ViewMode::Columns => item
                 .gap_2()
                 .w_full()
-                .h(row_height(&self.settings))
+                .h(height)
                 .child(small())
                 .child(label())
                 .children(
@@ -742,7 +784,7 @@ impl Browser {
             ViewMode::Details => item
                 .gap_2()
                 .w_full()
-                .h(row_height(&self.settings))
+                .h(height)
                 .child(small())
                 .child(label())
                 .children(columns.iter().map(|&column| {
@@ -759,10 +801,7 @@ impl Browser {
                         Column::Modified => cell.child(format::date(entry.modified)),
                         Column::Created => cell.child(format::date(entry.created)),
                         Column::Type => cell.child(tr(format::kind(entry))),
-                        Column::Size => match tab.folder_sizes.get(&entry.name) {
-                            Some(size) if entry.is_dir() => cell.child(format::bytes(*size)),
-                            _ => cell.child(format::size(entry)),
-                        },
+                        Column::Size => cell.child(bytes()),
                         Column::Status if in_cloud => cell.child(cloud_status(position, entry, cx)),
                         Column::Status => cell,
                     }

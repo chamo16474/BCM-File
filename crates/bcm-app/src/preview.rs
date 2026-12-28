@@ -281,9 +281,9 @@ fn may_read(entry: &Entry) -> bool {
 
 impl Browser {
     /// The picture of a file in the grid, if it is ready.
-    pub fn thumbnail(&self, folder: &Path, entry: &Entry) -> Option<Arc<RenderImage>> {
+    pub fn thumbnail(&self, folder: &Path, entry: &Entry, size: f32) -> Option<Arc<RenderImage>> {
         // Sharp on a screen with twice the points, up to a size that is still quick to make.
-        let pixels = match self.settings.grid_picture {
+        let pixels = match size as u32 {
             ..=96 => picture::THUMBNAIL_SIZE,
             97..=160 => 320,
             _ => 512,
@@ -358,7 +358,7 @@ impl Browser {
     /// What the grid shows: the content with the icon of the program in its corner, or
     /// only an icon.
     pub fn grid_picture(&self, folder: &Path, entry: &Entry, size: f32) -> AnyElement {
-        let Some(image) = self.thumbnail(folder, entry) else {
+        let Some(image) = self.thumbnail(folder, entry, size) else {
             return self.item_symbol(folder, entry, (size * 0.75).round());
         };
         let sides = image.size(0);

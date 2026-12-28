@@ -775,7 +775,7 @@ impl Browser {
             Topic::Sizes,
             "\u{e80a}",
             "Pictures in the grid",
-            "Thumbnails and large icons.",
+            "Of medium icons. The larger ones follow.",
             self.measure(Measure::GridPicture, "Pictures in the grid", "px", cx)
         );
         row!(

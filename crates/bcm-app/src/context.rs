@@ -57,6 +57,8 @@ pub const USUAL: f32 = 12. * ROW;
 #[derive(Clone, Copy)]
 enum Part {
     One(Command),
+    /// With a shorter text, where the menu itself says what it is about.
+    Named(&'static str, Command),
     Sub(&'static str, &'static str, &'static [Command]),
     /// The programs for this type of file.
     OpenWith,
@@ -65,15 +67,20 @@ enum Part {
     /// The same without a submenu, and nothing else.
     NewHere,
 }
-use Part::{New, NewHere, One, OpenWith, Sub};
+use Part::{Named, New, NewHere, One, OpenWith, Sub};
 
 const VIEW: Part = Sub(
     "View",
     "\u{e8fd}",
     &[
-        Command::ViewDetails,
-        Command::ViewList,
+        Command::ViewExtraLarge,
+        Command::ViewLarge,
         Command::ViewGrid,
+        Command::ViewSmall,
+        Command::ViewList,
+        Command::ViewDetails,
+        Command::ViewTiles,
+        Command::ViewContent,
         Command::ViewGallery,
         Command::ViewColumns,
         Command::ToggleFlat,
@@ -90,6 +97,8 @@ const SORT: Part = Sub(
         Command::SortByModified,
         Command::SortByType,
         Command::SortBySize,
+        Command::SortAscending,
+        Command::SortDescending,
         Command::ToggleGroups,
     ],
 );
@@ -192,6 +201,41 @@ const FOLDER: &[&[Part]] = &[
     &[One(Command::Properties)],
 ];
 const NEW: &[&[Part]] = &[&[NewHere]];
+/// Below the button "View".
+const VIEWS: &[&[Part]] = &[
+    &[
+        One(Command::ViewExtraLarge),
+        One(Command::ViewLarge),
+        One(Command::ViewGrid),
+        One(Command::ViewSmall),
+        Named("List", Command::ViewList),
+        Named("Details", Command::ViewDetails),
+        Named("Tiles", Command::ViewTiles),
+        Named("Content", Command::ViewContent),
+        Named("Gallery", Command::ViewGallery),
+        Named("Columns", Command::ViewColumns),
+    ],
+    &[
+        Named("Preview pane", Command::TogglePreview),
+        Named("Hidden files", Command::ToggleHidden),
+        Named("Folder sizes", Command::ToggleFolderSizes),
+        Named("Files of all subfolders", Command::ToggleFlat),
+    ],
+];
+/// Below the button "Sort".
+const ORDERS: &[&[Part]] = &[
+    &[
+        Named("Name", Command::SortByName),
+        Named("Date modified", Command::SortByModified),
+        Named("Type", Command::SortByType),
+        Named("Size", Command::SortBySize),
+    ],
+    &[
+        Named("Ascending", Command::SortAscending),
+        Named("Descending", Command::SortDescending),
+    ],
+    &[Named("In groups", Command::ToggleGroups)],
+];
 const FOUND: &[&[Part]] = &[
     &[One(Command::Open), One(Command::ShowInFolder), OpenWith],
     &[One(Command::CopyPath)],
@@ -221,6 +265,9 @@ pub enum About {
     Place,
     /// What can be made in the shown folder.
     New,
+    /// How the shown folder looks.
+    View,
+    Sort,
     /// A file that was found by a search.
     FoundFile,
 }
@@ -462,6 +509,12 @@ fn build(top: &[Command], parts: &[Vec<Part>], fitting: &[Command], host: &Host)
                 One(command) => {
                     lines.extend(Some(*command).filter(fits).map(Node::command));
                 }
+                Named(text, command) => {
+                    lines.extend(fits(command).then(|| Node {
+                        text: (*text).to_owned(),
+                        ..Node::command(*command)
+                    }));
+                }
                 Sub(title, glyph, commands) => {
                     let commands: Vec<Node> = commands
                         .iter()
@@ -663,17 +716,28 @@ impl Browser {
         point(px(sidebar + left + 60.), px(top))
     }
 
-    /// The list of the button "New", below it. With a shortcut or without the button, the list
+    /// The list of a toolbar button, below it. With a shortcut or without the button, the list
     /// stands where the right-click menu would.
-    pub fn open_new_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let position = match self.new_place.get() {
+    pub fn open_button_menu(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let about = match command {
+            Command::ViewMenu => About::View,
+            Command::SortMenu => About::Sort,
+            _ => About::New,
+        };
+        let place = self.menu_places.borrow().get(&command).copied();
+        let position = match place {
             Some(place) if crate::direction::is_right_to_left() => {
                 point(place.right(), place.bottom() + px(4.))
             }
             Some(place) => point(place.left(), place.bottom() + px(4.)),
             None => self.menu_place(window),
         };
-        self.open_menu(About::New, None, position, window, cx);
+        self.open_menu(about, None, position, window, cx);
     }
 
     pub fn open_menu(
@@ -685,9 +749,9 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let packed = self.tab().archive.is_some() && matches!(about, About::Items | About::Folder);
-        let remote = match (about, place) {
-            (About::Items | About::Folder | About::New, _) => remote::is_remote(&self.tab().path),
-            (_, place) => place.is_some_and(remote::is_remote),
+        let remote = match about {
+            About::Place | About::FoundFile => place.is_some_and(remote::is_remote),
+            _ => remote::is_remote(&self.tab().path),
         };
         let none: &[Command] = &[];
         let (paths, top, groups) = match about {
@@ -697,6 +761,8 @@ impl Browser {
             About::Items => (self.tab().marked_paths(), ITEM_TOP, ITEM),
             About::Folder => (vec![self.tab().path.clone()], FOLDER_TOP, FOLDER),
             About::New => (vec![self.tab().path.clone()], none, NEW),
+            About::View => (vec![self.tab().path.clone()], none, VIEWS),
+            About::Sort => (vec![self.tab().path.clone()], none, ORDERS),
             About::Place => (place.map(Path::to_owned).into_iter().collect(), none, PLACE),
             About::FoundFile => {
                 let found = place.map(Path::to_owned).into_iter().collect();
@@ -708,8 +774,8 @@ impl Browser {
         }
         let folders = match about {
             About::Items => self.tab().marked_entries().all(|entry| entry.is_dir()),
-            About::Folder | About::Place | About::New => true,
             About::FoundFile => false,
+            _ => true,
         };
         let archives = packed || paths.iter().all(|path| Format::of(path).is_some());
         let two_panes = self.panes.len() > 1;
@@ -755,7 +821,7 @@ impl Browser {
         let fitting: Vec<Command> = Command::ALL.iter().copied().filter(fitting).collect();
         let id = self.new_id();
         let too_many = paths.len() > MOST_ITEMS;
-        let no_windows = packed || remote;
+        let no_windows = packed || remote || matches!(about, About::View | About::Sort);
         let only_new = about == About::New;
         let inside = only_new || about == About::Folder;
         // One program is started for all files, which Windows offers only for one type.
@@ -1166,6 +1232,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
+        let primary = theme.primary;
         let (hover, active, muted, border, background) = (
             theme.list_hover,
             theme.list_active,
@@ -1188,6 +1255,12 @@ impl Browser {
                 .object_fit(ObjectFit::ScaleDown)
                 .into_any_element(),
         };
+        let is_on = |node: &Node| match node.does {
+            Does::Command(command) => self.is_on(command),
+            _ => false,
+        };
+        // Beside the choice that counts now. The other lines keep the same distance.
+        let dots = nodes[top..].iter().any(is_on);
         let item = |at: usize, node: &Node| {
             let label = tr(node.text.clone());
             let chosen = is_chosen(at);
@@ -1268,10 +1341,19 @@ impl Browser {
                 _ => None,
             };
             let arrow = matches!(node.does, Does::Submenu(_));
+            let on = is_on(node);
             item(at, node)
                 .gap_2()
                 .h(px(ROW))
                 .px_2()
+                .aria_selected(on)
+                .when(dots, |row| {
+                    let dot = div().flex_none().size(px(5.)).rounded(px(3.));
+                    row.child(dot.when(on, |dot| {
+                        dot.debug_selector(|| format!("on-{}", node.text))
+                            .bg(primary)
+                    }))
+                })
                 .child(
                     div()
                         .row()

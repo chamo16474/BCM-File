@@ -44,6 +44,13 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-28
 
+### "Sort" and "View" in the toolbar, and five more views
+- One button "View" has all views, and one button "Sort" the order and its direction. A dot shows what counts now.
+  They take the place of the separate buttons once, also in toolbars of older versions. The old buttons can be added again.
+- New views: extra large, large and small icons, tiles, and content. "Grid" is called "Medium icons" now. Its size in the
+  settings also sets that of the larger ones. Gallery and columns are still there.
+- Seen in the real window with a dark theme: tiles, content, small and large icons, and both menus.
+
 ### A question for the recovery key, and a clean-up
 - **"Did you save the key?"** is asked before the page with a recovery key closes: with Escape, "Close", "Keep the originals"
   or by closing the window. Everything but "I saved the key" shows the key again.

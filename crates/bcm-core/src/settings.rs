@@ -138,7 +138,15 @@ pub enum ViewMode {
     #[default]
     Details,
     List,
+    /// Medium icons. The user chooses their size, and the larger ones follow it.
     Grid,
+    ExtraLarge,
+    Large,
+    Small,
+    /// A picture with the name, the type and the size beside it.
+    Tiles,
+    /// Wide rows with a picture and the details in two lines.
+    Content,
     /// One large picture above a strip of small ones.
     Gallery,
     /// The parent folders and the selected folder beside the list.
@@ -393,9 +401,8 @@ impl Default for Settings {
             None,
             Some(Command::Undo),
             None,
-            Some(Command::ViewDetails),
-            Some(Command::ViewList),
-            Some(Command::ViewGrid),
+            Some(Command::SortMenu),
+            Some(Command::ViewMenu),
             None,
             Some(Command::TogglePreview),
             Some(Command::ToggleDualPane),
@@ -463,7 +470,25 @@ const MAX_RECENT: usize = 20;
 const COMFORTABLE: (u32, u32) = (12, 13);
 const COMPACT: (u32, u32) = (4, 5);
 /// 1: "New" with its list took the place of "New folder".
-const TOOLBAR_VERSION: u32 = 1;
+/// 2: "Sort" and "View" with their lists took the place of one button for each view.
+const TOOLBAR_VERSION: u32 = 2;
+/// The toolbar of the first version, which nobody has changed if it still looks like this.
+const FIRST_TOOLBAR: [Command; 6] = [
+    Command::Back,
+    Command::Forward,
+    Command::Up,
+    Command::Refresh,
+    Command::ToggleDualPane,
+    Command::CommandPalette,
+];
+/// They are all in the list of "View".
+const VIEWS: [Command; 5] = [
+    Command::ViewDetails,
+    Command::ViewList,
+    Command::ViewGrid,
+    Command::ViewGallery,
+    Command::ViewColumns,
+];
 
 impl Settings {
     pub fn keys(&self, command: Command) -> Vec<String> {
@@ -497,7 +522,32 @@ impl Settings {
                 new.clone_into(tool);
             }
         }
+        if self.toolbar_version < 2 {
+            self.add_view_menus();
+        }
         self.toolbar_version = TOOLBAR_VERSION;
+    }
+
+    fn add_view_menus(&mut self) {
+        let menus = [Command::SortMenu, Command::ViewMenu].map(|menu| menu.id().to_owned());
+        if self.toolbar.is_empty() || menus.iter().any(|menu| self.toolbar.contains(menu)) {
+            return;
+        }
+        if self.toolbar == FIRST_TOOLBAR.map(Command::id) {
+            self.toolbar = Self::default().toolbar;
+            return;
+        }
+        let is_view = |id: &String| VIEWS.iter().any(|view| view.id() == id);
+        match self.toolbar.iter().position(is_view) {
+            Some(at) => {
+                self.toolbar.retain(|id| !is_view(id));
+                self.toolbar.splice(at..at, menus);
+            }
+            None => {
+                self.toolbar.push(SEPARATOR.to_owned());
+                self.toolbar.extend(menus);
+            }
+        }
     }
 
     /// Only what describes the look and the keys. No folder or file names.
@@ -667,11 +717,39 @@ mod tests {
         std::fs::write(&path, r#"toolbar = ["edit.cut", "new.folder"]"#).unwrap();
         let mut file = SettingsFile::new(path);
         let mut settings = file.load().unwrap();
-        assert_eq!(settings.toolbar, ["edit.cut", "new.item"]);
+        let menus = ["edit.cut", "new.item", SEPARATOR, "sort.menu", "view.menu"];
+        assert_eq!(settings.toolbar, menus);
         // The user wants the old button back.
         settings.toolbar = vec!["new.folder".into()];
         file.save(&settings).unwrap();
         assert_eq!(file.load().unwrap().toolbar, ["new.folder"]);
+    }
+
+    #[test]
+    fn one_button_replaces_those_of_the_views_once() {
+        let upgraded = |toolbar: &[&str], version| {
+            let mut settings = Settings {
+                toolbar: toolbar.iter().map(|id| (*id).to_owned()).collect(),
+                toolbar_version: version,
+                ..Default::default()
+            };
+            settings.upgrade();
+            settings.toolbar
+        };
+        let old = [
+            "edit.cut",
+            "view.details",
+            "view.list",
+            "view.grid",
+            "edit.undo",
+        ];
+        let new = ["edit.cut", "sort.menu", "view.menu", "edit.undo"];
+        assert_eq!(upgraded(&old, 1), new);
+        assert_eq!(upgraded(&old, 2), old, "the user wants them back");
+        assert_eq!(upgraded(&["sort.menu"], 1), ["sort.menu"]);
+        assert!(upgraded(&[], 1).is_empty());
+        let first = FIRST_TOOLBAR.map(Command::id);
+        assert_eq!(upgraded(&first, 0), Settings::default().toolbar);
     }
 
     #[test]

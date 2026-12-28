@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use bcm_core::category::Category;
 use bcm_core::command::Command;
-use bcm_core::settings::{CustomButton, SEPARATOR, ToolSize, ViewMode};
+use bcm_core::settings::{CustomButton, SEPARATOR, SortKey, ToolSize, ViewMode};
 use gpui::{AnyElement, App, Context, Div, Stateful, Window, canvas, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 
@@ -65,6 +65,14 @@ fn fitting(categories: &[Category]) -> Vec<Command> {
     commands
 }
 
+/// Whether the button of this command has a list below it.
+pub fn opens_menu(command: Command) -> bool {
+    matches!(
+        command,
+        Command::NewItem | Command::SortMenu | Command::ViewMenu
+    )
+}
+
 impl Browser {
     /// Whether the command can do something now. Others are drawn faintly.
     pub fn is_enabled(&self, command: Command) -> bool {
@@ -93,7 +101,7 @@ impl Browser {
     }
 
     /// Whether the command is a switch that is on.
-    fn is_on(&self, command: Command) -> bool {
+    pub fn is_on(&self, command: Command) -> bool {
         let view = &self.tab().view;
         if command == Command::GoHome || is_home(&self.tab().path) && !works_at_home(command) {
             return command == Command::GoHome && is_home(&self.tab().path);
@@ -102,6 +110,17 @@ impl Browser {
             Command::ViewDetails => view.mode == ViewMode::Details,
             Command::ViewList => view.mode == ViewMode::List,
             Command::ViewGrid => view.mode == ViewMode::Grid,
+            Command::ViewExtraLarge => view.mode == ViewMode::ExtraLarge,
+            Command::ViewLarge => view.mode == ViewMode::Large,
+            Command::ViewSmall => view.mode == ViewMode::Small,
+            Command::ViewTiles => view.mode == ViewMode::Tiles,
+            Command::ViewContent => view.mode == ViewMode::Content,
+            Command::SortByName => view.sort == SortKey::Name,
+            Command::SortByModified => view.sort == SortKey::Modified,
+            Command::SortByType => view.sort == SortKey::Type,
+            Command::SortBySize => view.sort == SortKey::Size,
+            Command::SortAscending => !view.descending,
+            Command::SortDescending => view.descending,
             Command::ViewGallery => view.mode == ViewMode::Gallery,
             Command::ViewColumns => view.mode == ViewMode::Columns,
             Command::ToggleFlat => self.tab().flat,
@@ -125,8 +144,8 @@ impl Browser {
             Some(keys) => format!("{} ({})", tr(command.title()), format::keys(keys)),
             None => tr(command.title()).to_string(),
         };
-        if command == Command::NewItem {
-            return self.new_button(label, cx);
+        if opens_menu(command) {
+            return self.menu_button(command, label, cx);
         }
         let (enabled, on) = (self.is_enabled(command), self.is_on(command));
         let glyph = command_icon(command);
@@ -140,10 +159,14 @@ impl Browser {
             })
     }
 
-    /// Opens the list of everything that can be made.
-    fn new_button(&self, label: String, cx: &mut Context<Self>) -> Stateful<Div> {
-        let command = Command::NewItem;
-        let place = self.new_place.clone();
+    /// Opens the list of the command below itself.
+    fn menu_button(
+        &self,
+        command: Command,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let places = self.menu_places.clone();
         self.tool_button(command.id(), label, cx)
             .relative()
             .when(!self.is_enabled(command), |button| button.opacity(0.4))
@@ -153,7 +176,9 @@ impl Browser {
             .child(icon(DOWN).text_size(px(9.)))
             .child(
                 canvas(
-                    move |bounds, _, _| place.set(Some(bounds)),
+                    move |bounds, _, _| {
+                        places.borrow_mut().insert(command, bounds);
+                    },
                     |_, (), _, _| {},
                 )
                 .absolute()
@@ -235,8 +260,8 @@ impl Browser {
                 .bg(cx.theme().border)
                 .into_any_element()
         };
-        // Drawing the button sets it again.
-        self.new_place.set(None);
+        // Drawing the buttons sets them again.
+        self.menu_places.borrow_mut().clear();
         let mut tools = Vec::new();
         for id in &self.settings.toolbar {
             match tool(id, &self.settings.buttons) {

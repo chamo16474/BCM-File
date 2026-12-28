@@ -137,6 +137,13 @@ impl Browser {
             Command::ViewDetails => self.change_view(cx, |view| view.mode = ViewMode::Details),
             Command::ViewList => self.change_view(cx, |view| view.mode = ViewMode::List),
             Command::ViewGrid => self.change_view(cx, |view| view.mode = ViewMode::Grid),
+            Command::ViewExtraLarge => {
+                self.change_view(cx, |view| view.mode = ViewMode::ExtraLarge);
+            }
+            Command::ViewLarge => self.change_view(cx, |view| view.mode = ViewMode::Large),
+            Command::ViewSmall => self.change_view(cx, |view| view.mode = ViewMode::Small),
+            Command::ViewTiles => self.change_view(cx, |view| view.mode = ViewMode::Tiles),
+            Command::ViewContent => self.change_view(cx, |view| view.mode = ViewMode::Content),
             Command::ViewGallery => self.change_view(cx, |view| view.mode = ViewMode::Gallery),
             Command::ViewColumns => self.change_view(cx, |view| view.mode = ViewMode::Columns),
             Command::ToggleFlat => self.toggle_flat(cx),
@@ -145,6 +152,8 @@ impl Browser {
             Command::SortByModified => self.sort_by(SortKey::Modified, cx),
             Command::SortByType => self.sort_by(SortKey::Type, cx),
             Command::SortBySize => self.sort_by(SortKey::Size, cx),
+            Command::SortAscending => self.change_view(cx, |view| view.descending = false),
+            Command::SortDescending => self.change_view(cx, |view| view.descending = true),
             Command::ColumnStatus => self.toggle_column(Column::Status, cx),
             Command::ColumnModified => self.toggle_column(Column::Modified, cx),
             Command::ColumnType => self.toggle_column(Column::Type, cx),
@@ -199,7 +208,9 @@ impl Browser {
                     None => self.message = Some("Select something first.".into()),
                 }
             }
-            Command::NewItem => self.open_new_menu(window, cx),
+            Command::NewItem | Command::ViewMenu | Command::SortMenu => {
+                self.open_button_menu(command, window, cx);
+            }
             Command::NewFolder => {
                 let folder = self.tab().path.clone();
                 self.ask_name(Naming::Folder(folder), window, cx);

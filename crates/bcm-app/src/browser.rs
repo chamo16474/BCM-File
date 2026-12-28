@@ -8,13 +8,14 @@ mod loading;
 mod look;
 mod navigation;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use bcm_core::command::Command;
 use bcm_core::marks::Marks;
 use bcm_core::settings::{Backdrop, Column, PaneSession, Session, Settings, SettingsFile, SortKey};
 use bcm_fs::places::{CloudAccount, Drive, Known};
@@ -153,7 +154,7 @@ pub struct Browser {
     /// What "New" of Windows had the last time.
     pub new_items: Vec<bcm_shell_host::MenuItem>,
     /// Where the button "New" was drawn, for its list.
-    pub new_place: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub menu_places: Rc<RefCell<HashMap<Command, Bounds<Pixels>>>>,
     /// What the running command applies to, instead of the selection.
     pub acting_on: Option<Vec<PathBuf>>,
     /// `acting_on` is not in the shown folder: a place in the sidebar, or a found file.
@@ -321,7 +322,7 @@ impl Browser {
             menu_focus: cx.focus_handle(),
             menu_extra: context::USUAL,
             new_items: Vec::new(),
-            new_place: Rc::default(),
+            menu_places: Rc::default(),
             acting_on: None,
             acting_elsewhere: false,
             acting_on_file: false,

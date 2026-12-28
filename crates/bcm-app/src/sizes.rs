@@ -2,7 +2,7 @@
 
 //! Works out the height of rows and the size of cells from the sizes that the user chose.
 
-use bcm_core::settings::Settings;
+use bcm_core::settings::{Settings, ViewMode};
 use gpui::{Pixels, px};
 
 /// The column widths are made for this size of the text.
@@ -11,6 +11,8 @@ const USUAL_TEXT: f32 = 15.;
 const INNER: f32 = 6.;
 /// The strip of the gallery stays small, because the large picture is above it.
 const STRIP_PICTURE: f32 = 88.;
+/// Larger pictures are not made.
+const LARGEST_PICTURE: f32 = 512.;
 
 fn line(text: f32) -> f32 {
     (text * 1.35).round()
@@ -54,10 +56,55 @@ pub struct Cell {
     pub line_height: f32,
 }
 
-pub fn cell(settings: &Settings, gallery: bool) -> Cell {
-    let (picture, lines) = match gallery {
-        true => ((settings.grid_picture as f32).min(STRIP_PICTURE), 1),
-        false => (settings.grid_picture as f32, settings.name_lines as usize),
+/// How large an icon or a thumbnail is.
+pub fn picture(settings: &Settings, mode: ViewMode) -> f32 {
+    let medium = settings.grid_picture as f32;
+    match mode {
+        ViewMode::ExtraLarge => (medium * 8. / 3.).round().min(LARGEST_PICTURE),
+        ViewMode::Large => (medium * 5. / 3.).round(),
+        ViewMode::Grid => medium,
+        ViewMode::Gallery => medium.min(STRIP_PICTURE),
+        ViewMode::Tiles => 48.,
+        ViewMode::Content => 40.,
+        ViewMode::Small => 16.,
+        ViewMode::Details | ViewMode::List | ViewMode::Columns => settings.list_icon as f32,
+    }
+}
+
+/// The width of one item, or `None` if it is as wide as the list.
+pub fn item_width(settings: &Settings, mode: ViewMode) -> Option<f32> {
+    let picture = picture(settings, mode);
+    let beside = |text: f32| Some((text * stretch(settings)).round() + picture);
+    match mode {
+        ViewMode::Details | ViewMode::Columns | ViewMode::Content => None,
+        ViewMode::List => beside(260.),
+        ViewMode::Small => beside(180.),
+        ViewMode::Tiles => beside(212.),
+        _ => Some(cell(settings, mode).width),
+    }
+}
+
+/// All items of a list are equally high, which the virtual list requires.
+pub fn item_height(settings: &Settings, mode: ViewMode) -> Pixels {
+    let name = line(settings.file_text as f32);
+    let detail = line(f32::from(column_text(settings)));
+    let spacing = settings.row_spacing as f32 / 2.;
+    let around = |text: f32| text.max(picture(settings, mode)) + spacing;
+    match mode {
+        ViewMode::Details | ViewMode::List | ViewMode::Columns => row_height(settings),
+        ViewMode::Small => px(around(name)),
+        ViewMode::Tiles => px(around(name + 2. * detail) + 2. * INNER),
+        ViewMode::Content => px(around(name + detail) + 2. * INNER),
+        _ => px(cell(settings, mode).height),
+    }
+}
+
+/// One item with its name below the picture.
+pub fn cell(settings: &Settings, mode: ViewMode) -> Cell {
+    let picture = picture(settings, mode);
+    let lines = match mode {
+        ViewMode::Gallery => 1,
+        _ => settings.name_lines as usize,
     };
     let line_height = line(settings.file_text as f32);
     let spacing = settings.grid_spacing as f32;
@@ -101,11 +148,27 @@ mod tests {
                 measure.set(&mut settings, value);
                 let row = f32::from(row_height(&settings));
                 assert!(row >= settings.file_text as f32 * 1.2 && row >= settings.list_icon as f32);
-                for gallery in [false, true] {
-                    let cell = cell(&settings, gallery);
+                let modes = [
+                    ViewMode::Gallery,
+                    ViewMode::Grid,
+                    ViewMode::Large,
+                    ViewMode::ExtraLarge,
+                ];
+                for mode in modes {
+                    let cell = cell(&settings, mode);
                     let names = cell.lines as f32 * cell.line_height;
                     assert!(cell.height >= cell.picture + names, "{measure:?} {value}");
                     assert!(cell.width >= cell.picture, "{measure:?} {value}");
+                }
+                let sizes = modes.map(|mode| picture(&settings, mode));
+                assert!(sizes.is_sorted(), "{measure:?} {value}: {sizes:?}");
+                for mode in [ViewMode::Small, ViewMode::Tiles, ViewMode::Content] {
+                    let height = f32::from(item_height(&settings, mode));
+                    assert!(height >= picture(&settings, mode), "{measure:?} {value}");
+                    assert!(
+                        height >= settings.file_text as f32 * 1.2,
+                        "{measure:?} {value}"
+                    );
                 }
             }
         }

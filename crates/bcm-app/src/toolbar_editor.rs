@@ -15,7 +15,7 @@ use gpui_component::switch::Switch;
 use crate::browser::Browser;
 use crate::direction::Directed as _;
 use crate::language::tr;
-use crate::toolbar::{Tool, tool};
+use crate::toolbar::{Tool, opens_menu, tool};
 use crate::ui::{DOWN, button, command_icon, icon};
 
 pub const TITLE: &str = "Buttons";
@@ -182,11 +182,11 @@ impl Browser {
             Tool::Custom(_, custom) => Some(custom.name.clone()),
             Tool::Command(command) => {
                 let named = self.settings.toolbar_labels || glyph.is_none();
-                let named = named || command == Command::NewItem;
+                let named = named || opens_menu(command);
                 named.then(|| command.short_title().to_owned())
             }
         };
-        let is_new = entry == Tool::Command(Command::NewItem);
+        let has_menu = matches!(entry, Tool::Command(command) if opens_menu(command));
         let dragged = DraggedTool(at);
         let label = (glyph, tr(title.clone()));
         let base = button(("tool", at), title, cx)
@@ -220,7 +220,7 @@ impl Browser {
                 .text_size(px(text))
                 .children(glyph.map(icon))
                 .children(name.map(|name| div().text_sm().child(tr(name))))
-                .when(is_new, |b| b.child(icon(DOWN).text_size(px(9.))))
+                .when(has_menu, |b| b.child(icon(DOWN).text_size(px(9.))))
                 .into_any_element(),
         })
     }

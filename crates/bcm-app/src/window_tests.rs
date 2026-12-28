@@ -384,7 +384,7 @@ fn programs_stand_for_files_and_in_the_corner_of_thumbnails(cx: &mut TestAppCont
     window.wait("the thumbnail", |browser| {
         let entry = browser.tab().entry(position(browser, "a.png").unwrap());
         let folder = &browser.tab().path;
-        browser.thumbnail(folder, entry.unwrap()).is_some()
+        browser.thumbnail(folder, entry.unwrap(), 96.).is_some()
     });
     window.update(|window, _| window.refresh());
     window.run_until_parked();
@@ -462,7 +462,7 @@ fn previews_and_thumbnails_appear(cx: &mut TestAppContext) {
         browser.tab().entry(at).unwrap().clone()
     });
     window.wait("the thumbnail", |browser| {
-        browser.thumbnail(&folder, &entry).is_some()
+        browser.thumbnail(&folder, &entry, 96.).is_some()
     });
     window.run_until_parked();
     assert!(window.debug_bounds("thumbnail-a.png").is_some());
@@ -642,7 +642,7 @@ fn the_toolbar_follows_the_settings_and_the_selection(cx: &mut TestAppContext) {
 fn the_new_button_lists_what_can_be_made(cx: &mut TestAppContext) {
     let mut window = open(cx, &["a.txt"]);
     let button = window
-        .read(|browser| browser.new_place.get())
+        .read(|browser| browser.menu_places.borrow().get(&Command::NewItem).copied())
         .expect("the button is drawn");
     window.simulate_click(button.center(), Modifiers::none());
     window.run_until_parked();
@@ -661,6 +661,67 @@ fn the_new_button_lists_what_can_be_made(cx: &mut TestAppContext) {
     // At home there is no folder in which something could be made.
     window.run(Command::GoHome);
     window.run(Command::NewItem);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+}
+
+#[gpui::test]
+fn one_button_has_all_views_and_one_the_order(cx: &mut TestAppContext) {
+    use bcm_core::settings::{SortKey, ViewMode};
+    let mut window = open(cx, &["a.txt", "b.txt", "c.txt"]);
+    let click = |window: &mut Fixture, menu: Command, line: &str| {
+        let button = window
+            .read(|browser| browser.menu_places.borrow().get(&menu).copied())
+            .expect("the button is drawn");
+        window.simulate_click(button.center(), Modifiers::none());
+        window.run_until_parked();
+        assert_eq!(window.read(|browser| browser.overlay), Overlay::Menu);
+        window.click(&format!("menu-{line}"));
+        assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+    };
+    let views = [
+        ("Extra large icons", ViewMode::ExtraLarge),
+        ("Large icons", ViewMode::Large),
+        ("Medium icons", ViewMode::Grid),
+        ("Small icons", ViewMode::Small),
+        ("List", ViewMode::List),
+        ("Details", ViewMode::Details),
+        ("Tiles", ViewMode::Tiles),
+        ("Content", ViewMode::Content),
+        ("Gallery", ViewMode::Gallery),
+        ("Columns", ViewMode::Columns),
+    ];
+    let mut heights = Vec::new();
+    for (line, mode) in views {
+        click(&mut window, Command::ViewMenu, line);
+        assert_eq!(window.read(|browser| browser.tab().view.mode), mode);
+        let (a, b) = (window.bounds("a.txt"), window.bounds("b.txt"));
+        assert!(a.right() <= b.left() || a.bottom() <= b.top(), "{line}");
+        heights.push(a.size.height);
+        // The dot is beside this view, and only there.
+        window.run(Command::ViewMenu);
+        for (other, _) in views {
+            let dot = window.debug_bounds(format!("on-{other}").leak());
+            assert_eq!(dot.is_some(), other == line, "{line}: {other}");
+        }
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+    }
+    assert!(heights[0] > heights[1] && heights[1] > heights[2] && heights[2] > heights[3]);
+
+    let first =
+        |window: &mut Fixture| window.read(|browser| browser.tab().entry(0).unwrap().name.clone());
+    click(&mut window, Command::SortMenu, "Descending");
+    assert_eq!(first(&mut window), "c.txt");
+    click(&mut window, Command::SortMenu, "Ascending");
+    assert_eq!(first(&mut window), "a.txt");
+    click(&mut window, Command::SortMenu, "Size");
+    assert_eq!(
+        window.read(|browser| browser.tab().view.sort),
+        SortKey::Size
+    );
+    // Home has its own look.
+    window.run(Command::GoHome);
+    window.run(Command::ViewMenu);
     assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
 }
 
