@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::{Cancel, ListError, list};
 use bcm_fs::places;
+use bcm_fs::shares;
 use bcm_fs::walk::files_below;
 use bcm_fs::watch::Watcher;
 use gpui::{AsyncApp, Context, WeakEntity};
@@ -70,7 +71,10 @@ impl Browser {
             let (path, flat) = (tab.path.clone(), tab.flat);
             // Reading all subfolders again and again would be too much for a server.
             // Listing a remote folder again would keep the connection busy for nothing.
-            places::is_network(&path, &self.drives) && !flat && !remote::is_remote(&path)
+            places::is_network(&path, &self.drives)
+                && !flat
+                && !remote::is_remote(&path)
+                && !shares::is_server(&path)
         };
         let Some(tab) = self.tab_by_id(id) else {
             return;
@@ -85,6 +89,18 @@ impl Browser {
             let flat = tab.flat;
             move || {
                 if cancel.is_cancelled() {
+                    return;
+                }
+                if shares::is_server(&path) {
+                    let result = shares::shares(&path);
+                    let mut progress = lock(&progress);
+                    progress.done = Some(match result {
+                        Ok(entries) => {
+                            progress.entries = entries;
+                            Ok(())
+                        }
+                        Err(error) => Err(error.to_string()),
+                    });
                     return;
                 }
                 if remote::is_remote(&path) {

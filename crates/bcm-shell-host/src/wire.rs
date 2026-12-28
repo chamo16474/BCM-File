@@ -67,6 +67,8 @@ pub enum NetworkAction {
     Map,
     Reconnect,
     Disconnect,
+    /// Asks for a user name and a password for a server, such as `\\server`.
+    SignIn,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,6 +157,7 @@ impl Request {
                     NetworkAction::Map => return "map-drive".to_owned(),
                     NetworkAction::Reconnect => "reconnect",
                     NetworkAction::Disconnect => "disconnect",
+                    NetworkAction::SignIn => "sign-in",
                 };
                 (word.to_owned(), vec![drive])
             }
@@ -218,6 +221,9 @@ impl Request {
             }
             "disconnect" if paths.len() == 1 => {
                 Some(Self::Network(NetworkAction::Disconnect, paths.pop()?))
+            }
+            "sign-in" if paths.len() == 1 => {
+                Some(Self::Network(NetworkAction::SignIn, paths.pop()?))
             }
             "paste" if paths.len() == 1 => paths.pop().map(Self::Paste),
             "open-with" if paths.len() == 1 => paths.pop().map(Self::OpenWith),
@@ -417,6 +423,7 @@ mod tests {
             Request::Network(NetworkAction::Map, PathBuf::new()),
             Request::Network(NetworkAction::Reconnect, "Z:".into()),
             Request::Network(NetworkAction::Disconnect, "Z:".into()),
+            Request::Network(NetworkAction::SignIn, r"\\server".into()),
         ] {
             assert_eq!(Request::decode(&request.encode()), Some(request));
         }

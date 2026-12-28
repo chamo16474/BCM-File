@@ -12,6 +12,7 @@ use bcm_core::settings::{FolderView, Settings, SortKey};
 use bcm_fs::arrange::{Arrangement, Key};
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::Cancel;
+use bcm_fs::shares;
 use bcm_fs::watch::Watcher;
 use bcm_ops::Control;
 use gpui::{ScrollStrategy, UniformListScrollHandle};
@@ -141,10 +142,11 @@ impl Tab {
     }
 
     pub fn go_up(&mut self, settings: &Settings) -> bool {
-        let Some(parent) = self.path.parent().map(Path::to_owned) else {
+        let Some(parent) = shares::parent(&self.path) else {
             return false;
         };
-        let child = self.path.file_name().map(|name| name.to_owned());
+        let child = self.path.file_name().or(shares::share_name(&self.path));
+        let child = child.map(|name| name.to_owned());
         self.go(parent, settings);
         self.reselect = child;
         true

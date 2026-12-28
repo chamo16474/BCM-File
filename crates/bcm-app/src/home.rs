@@ -201,7 +201,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = SharedString::from(name);
-        let below = match path.parent().filter(|_| !is_remote(path)) {
+        let below = match bcm_fs::shares::parent(path).filter(|_| !is_remote(path)) {
             Some(parent) => parent.display().to_string(),
             None => String::new(),
         };

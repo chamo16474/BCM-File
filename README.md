@@ -29,6 +29,7 @@ programs are not signed yet, so Windows shows a warning.
 - Archives open like folders. Servers do, too: SFTP, FTP, FTPS, WebDAV and S3, through "Connect to a server..."
   or an address such as `sftp://user@server/folder`. Phones appear in the sidebar.
   Copy and paste work with all of them.
+- `\\server` in the path field lists the folders that a computer in the network shares.
 - Lock files and folders with a password, look inside without unpacking, and shred for good.
 - Plugins in a sandbox suggest names or write reports.
 - Tools: batch rename, checksums, duplicates, disk space, comparing files and folders, pictures.

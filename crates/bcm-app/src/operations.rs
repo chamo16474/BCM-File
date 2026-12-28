@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bcm_fs::places::{self, DriveKind};
+use bcm_fs::shares::is_server;
 use bcm_ops::admin::Order;
 use bcm_ops::cloud::{Keep, mark};
 use bcm_ops::engine::Details;
@@ -25,6 +26,7 @@ use crate::clipboard::{self, Files};
 use crate::context;
 use crate::format;
 use crate::history::Action;
+use crate::network::is_whole_share;
 use crate::remote;
 use crate::tab::name_of;
 
@@ -117,6 +119,11 @@ impl Browser {
     ) -> Option<Arc<Job>> {
         if crate::home::is_home(&destination) {
             self.message = Some("Drop the files on a folder or a drive.".into());
+            cx.notify();
+            return None;
+        }
+        if is_server(&destination) || sources.iter().any(|path| is_whole_share(path)) {
+            self.message = Some("Open one of the shared folders first.".into());
             cx.notify();
             return None;
         }

@@ -9,6 +9,7 @@ pub mod listing;
 pub mod path;
 pub mod places;
 pub mod security;
+pub mod shares;
 pub mod walk;
 pub mod watch;
 pub mod worker;

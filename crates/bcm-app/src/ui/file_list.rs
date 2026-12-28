@@ -10,6 +10,7 @@ use bcm_core::marks::Mark;
 use bcm_core::settings::{Column, SortKey, ViewMode};
 use bcm_fs::entry::{CloudState, Entry};
 use bcm_fs::places::DriveKind;
+use bcm_fs::shares::{is_server, server_of};
 use gpui::{
     AnyElement, App, Context, Div, ExternalPaths, KeyDownEvent, MouseButton, MouseDownEvent,
     Pixels, Role, Window, div, prelude::*, px, transparent_black, uniform_list,
@@ -247,7 +248,8 @@ impl Browser {
         let empty = tab.state == LoadState::Ready
             && tab.shown.order.is_empty()
             && tab.filter.is_empty()
-            && tab.archive.is_none();
+            && tab.archive.is_none()
+            && !is_server(&tab.path);
         let message = match &tab.state {
             _ if at_home => None,
             LoadState::Failed(error) => Some(error.clone()),
@@ -255,6 +257,9 @@ impl Browser {
             LoadState::Loading if tab.entries.is_empty() => None,
             _ if tab.shown.order.is_empty() && !tab.filter.is_empty() => {
                 Some("No item matches the filter.".to_owned())
+            }
+            LoadState::Ready if tab.shown.order.is_empty() && is_server(&tab.path) => {
+                Some("This computer shows no shared folders.".to_owned())
             }
             LoadState::Ready if tab.shown.order.is_empty() => {
                 Some("This folder is empty.".to_owned())
@@ -266,6 +271,7 @@ impl Browser {
             .drives
             .iter()
             .any(|drive| drive.kind == DriveKind::Network && tab.path.starts_with(&drive.root));
+        let on_server = server_of(&tab.path).is_some();
         let content = match message {
             Some(message) => div()
                 .flex()
@@ -301,38 +307,32 @@ impl Browser {
                     content.child(div().row().gap_2().children(actions))
                 })
                 .when(failed, |content| {
-                    content.child(
-                        button(("retry", pane), "Try again", cx)
+                    let ways = [
+                        (true, "Try again", Command::Refresh),
+                        (mapped, "Reconnect", Command::ReconnectDrive),
+                        (on_server, "Sign in...", Command::SignIn),
+                    ];
+                    let ways = ways.into_iter().filter(|(fits, ..)| *fits);
+                    content.children(ways.map(|(_, text, command)| {
+                        button((command.id(), pane), text, cx)
                             .px_3()
                             .py_1()
                             .border_1()
                             .border_color(cx.theme().border)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.activate_pane(pane, window, cx);
-                                this.run(Command::Refresh, window, cx);
+                                this.run(command, window, cx);
                             }))
-                            .child(tr("Try again")),
-                    )
-                })
-                .when(failed && mapped, |content| {
-                    content.child(
-                        button(("reconnect", pane), "Reconnect", cx)
-                            .px_3()
-                            .py_1()
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.activate_pane(pane, window, cx);
-                                this.run(Command::ReconnectDrive, window, cx);
-                            }))
-                            .child(tr("Reconnect")),
-                    )
+                            .child(tr(text))
+                    }))
                 })
                 .into_any_element(),
             None if at_home => self.render_home(pane, window, cx),
             None => match tab.view.mode {
                 ViewMode::Gallery => self.render_gallery(pane, window, cx),
-                ViewMode::Columns if tab.archive.is_none() && !is_remote(&tab.path) => {
+                ViewMode::Columns
+                    if tab.archive.is_none() && !is_remote(&tab.path) && !is_server(&tab.path) =>
+                {
                     self.render_columns(pane, window, cx)
                 }
                 _ => self.render_items(pane, window, cx),

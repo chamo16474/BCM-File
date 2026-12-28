@@ -13,6 +13,7 @@ use bcm_archive::Format;
 use bcm_core::category::Category;
 use bcm_core::command::Command;
 use bcm_fs::places::DriveKind;
+use bcm_fs::shares::is_server;
 use bcm_ops::split::first_part;
 use bcm_shell_host::{MenuItem, Picture, Request, Response, ShellClient};
 use gpui::{
@@ -28,6 +29,7 @@ use crate::history;
 use crate::home::is_home;
 use crate::language::tr;
 use crate::media::Media;
+use crate::network;
 use crate::operations::Naming;
 use crate::picture::render_image;
 use crate::remote;
@@ -235,6 +237,19 @@ const ORDERS: &[&[Part]] = &[
         Named("Descending", Command::SortDescending),
     ],
     &[Named("In groups", Command::ToggleGroups)],
+];
+/// The shares of a server, and the server itself.
+const SHARES: &[&[Part]] = &[
+    &[One(Command::Open), One(Command::OpenInNewTab)],
+    &[One(Command::CopyPath)],
+];
+const SERVER: &[&[Part]] = &[
+    &[VIEW, SORT],
+    &[
+        One(Command::SignIn),
+        One(Command::ToggleFavorite),
+        One(Command::CopyPath),
+    ],
 ];
 const FOUND: &[&[Part]] = &[
     &[One(Command::Open), One(Command::ShowInFolder), OpenWith],
@@ -753,10 +768,13 @@ impl Browser {
             About::Place | About::FoundFile => place.is_some_and(remote::is_remote),
             _ => remote::is_remote(&self.tab().path),
         };
+        let listed = is_server(&self.tab().path) && !matches!(about, About::Place);
         let none: &[Command] = &[];
         let (paths, top, groups) = match about {
             About::Items if packed => (self.tab().marked_paths(), none, PACKED),
             About::Folder if packed => (vec![self.tab().path.clone()], none, &PACKED[1..]),
+            About::Items if listed => (self.tab().marked_paths(), none, SHARES),
+            About::Folder if listed => (vec![self.tab().path.clone()], none, SERVER),
             About::Items if remote => (self.tab().marked_paths(), none, REMOTE),
             About::Items => (self.tab().marked_paths(), ITEM_TOP, ITEM),
             About::Folder => (vec![self.tab().path.clone()], FOLDER_TOP, FOLDER),
@@ -777,10 +795,12 @@ impl Browser {
             About::FoundFile => false,
             _ => true,
         };
+        let server = listed && about != About::FoundFile || paths.iter().any(|p| is_server(p));
         let archives = packed || paths.iter().all(|path| Format::of(path).is_some());
         let two_panes = self.panes.len() > 1;
         let fits = |command: &Command| match command {
             command if remote && !remote::works(*command) => false,
+            command if server && !network::works(*command) => false,
             Command::CopyToOtherPane => two_panes,
             Command::ExtractHere => archives,
             Command::ExtractToOtherPane => archives && two_panes,
@@ -821,7 +841,7 @@ impl Browser {
         let fitting: Vec<Command> = Command::ALL.iter().copied().filter(fitting).collect();
         let id = self.new_id();
         let too_many = paths.len() > MOST_ITEMS;
-        let no_windows = packed || remote || matches!(about, About::View | About::Sort);
+        let no_windows = packed || remote || server || matches!(about, About::View | About::Sort);
         let only_new = about == About::New;
         let inside = only_new || about == About::Folder;
         // One program is started for all files, which Windows offers only for one type.

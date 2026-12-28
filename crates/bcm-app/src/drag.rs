@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bcm_fs::shares::is_server;
 use bcm_ops::Kind;
 use gpui::{App, Context, DragMoveEvent, Render, SharedString, Window, div, prelude::*, px};
 use gpui_component::ActiveTheme;
@@ -91,8 +92,10 @@ impl Browser {
         if event.bounds.contains(&event.event.position) || self.dragged.is_empty() {
             return;
         }
-        if self.tab().archive.is_some() || remote::is_remote(&self.tab().path) {
-            // Other programs cannot read what is inside an archive or on a server.
+        let folder = &self.tab().path;
+        if self.tab().archive.is_some() || remote::is_remote(folder) || is_server(folder) {
+            // Other programs cannot read what is inside an archive or on a server. And none
+            // should move everything out of a share.
             return;
         }
         cx.stop_active_drag(window);

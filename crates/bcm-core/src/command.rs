@@ -140,6 +140,7 @@ commands! {
     FreeUpSpace, "cloud.free", "Free up space", [];
     ConnectServer, "network.connect", "Connect to a server...", [];
     MapDrive, "network.map", "Map a network drive...", [];
+    SignIn, "network.sign-in", "Sign in to this server...", [];
     ReconnectDrive, "network.reconnect", "Reconnect this network drive", [];
     DisconnectDrive, "network.disconnect", "Disconnect this network drive", [];
     EjectDrive, "drive.eject", "Eject this drive", [];

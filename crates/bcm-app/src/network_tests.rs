@@ -144,6 +144,34 @@ fn a_share_is_browsed_searched_and_warns_before_deleting(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+#[ignore = "shares a folder, which needs an administrator, so it runs only in CI"]
+fn a_server_lists_its_shares(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["one.txt"]);
+    let from = window.root.join("from");
+    let share = Share::new("bcmtest3", from.clone());
+    go(&mut window, r"\\localhost".into());
+    window.wait("the share", |browser| {
+        position(browser, "bcmtest3").is_some()
+    });
+    // Hidden shares, such as C$, are not listed.
+    let hidden = |browser: &crate::browser::Browser| position(browser, "C$").is_some();
+    assert!(!window.read(hidden));
+    window.select("bcmtest3");
+    window.run(Command::Delete);
+    assert!(from.join("one.txt").exists());
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+    window.run(Command::Open);
+    let path = share.path();
+    window.wait("the file in the share", move |browser| {
+        browser.tab().path == path && position(browser, "one.txt").is_some()
+    });
+    window.run(Command::Up);
+    window.wait("the server", |browser| {
+        browser.tab().path == *r"\\localhost" && position(browser, "bcmtest3").is_some()
+    });
+}
+
+#[gpui::test]
 #[ignore = "maps a network drive, so it runs only in CI"]
 fn a_mapped_drive_goes_offline_comes_back_and_is_disconnected(cx: &mut TestAppContext) {
     let mut window = open(cx, &["one.txt"]);

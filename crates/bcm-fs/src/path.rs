@@ -64,11 +64,11 @@ pub fn verbatim(path: &Path) -> Option<HSTRING> {
     Some(HSTRING::from(out))
 }
 
-/// The drive or share a path is on, used to choose its worker.
+/// The drive, share or server a path is on, used to choose its worker.
 pub fn root(path: &Path) -> Option<OsString> {
     match path.components().next()? {
         Component::Prefix(prefix) => Some(prefix.as_os_str().to_ascii_uppercase()),
-        _ => None,
+        _ => crate::shares::server_of(path).map(|server| server.as_os_str().to_ascii_uppercase()),
     }
 }
 

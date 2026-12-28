@@ -19,6 +19,7 @@ use bcm_core::command::Command;
 use bcm_core::marks::Marks;
 use bcm_core::settings::{Backdrop, Column, PaneSession, Session, Settings, SettingsFile, SortKey};
 use bcm_fs::places::{CloudAccount, Drive, Known};
+use bcm_fs::shares;
 use bcm_fs::worker::Workers;
 use bcm_ops::journal::Recovered;
 use bcm_ops::{Operation, Queue};
@@ -532,10 +533,12 @@ impl Browser {
                 }
                 return;
             }
-            let path = PathBuf::from(text.trim().trim_matches('"'));
-            if bcm_fs::path::verbatim(&path).is_none() {
+            let text = text.trim().trim_matches('"');
+            let server = shares::server(text);
+            let path = server.clone().unwrap_or_else(|| PathBuf::from(text));
+            if server.is_none() && bcm_fs::path::verbatim(&path).is_none() {
                 self.message =
-                    Some(r"Type a full path, such as C:\Folder or \\server\share".into());
+                    Some(r"Type a full path, such as C:\Folder, \\server or \\server\share".into());
                 cx.notify();
                 return;
             }

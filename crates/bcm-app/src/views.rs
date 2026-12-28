@@ -12,6 +12,7 @@ use bcm_core::settings::{SortKey, ViewMode};
 use bcm_fs::arrange::{Arrangement, arrange};
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::Cancel;
+use bcm_fs::shares::is_server;
 use bcm_fs::{places, walk};
 use bcm_ops::sizes::total;
 use gpui::{
@@ -173,7 +174,8 @@ impl Browser {
         let mut wanted: Vec<(PathBuf, (u64, bool), Option<OsString>)> = Vec::new();
         for pane in &self.panes {
             let tab = &pane.tabs[pane.active];
-            if tab.view.mode != ViewMode::Columns || tab.archive.is_some() || is_remote(&tab.path) {
+            let special = tab.archive.is_some() || is_remote(&tab.path) || is_server(&tab.path);
+            if tab.view.mode != ViewMode::Columns || special {
                 continue;
             }
             let version = (tab.generation, hidden);

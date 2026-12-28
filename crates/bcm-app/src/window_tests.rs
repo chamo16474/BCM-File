@@ -25,6 +25,7 @@ use crate::context::Does;
 use crate::operations::Reply;
 use crate::pages::Page;
 use crate::picture::Content;
+use crate::tab::LoadState;
 use crate::ui::Run;
 
 /// Only ends a test that hangs. A laptop on battery is several times slower, and speed is measured
@@ -775,7 +776,7 @@ fn an_empty_folder_offers_what_to_do(cx: &mut TestAppContext) {
     let mut window = open(cx, &["a.txt"]);
     window.run(Command::SwitchPane);
     window.wait("the empty folder", |browser| {
-        browser.tab().state == crate::tab::LoadState::Ready
+        browser.tab().state == LoadState::Ready
     });
     // The toolbar shows only the symbol, so this is the wide button.
     let to = window.root.join("to");
@@ -1726,6 +1727,69 @@ fn four_panes_and_workspaces(cx: &mut TestAppContext) {
     let layout = window.read(|browser| browser.settings.pane_layout);
     assert_eq!(layout, bcm_core::settings::PaneLayout::Grid);
     assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+}
+
+#[gpui::test]
+fn every_pane_has_a_close_button(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "sub/b.txt"]);
+    window.run(Command::ToggleDualPane);
+    assert!(window.debug_bounds("close-pane-0").is_none());
+    window.run(Command::AddPane);
+    window.run(Command::NewTab);
+    window.run(Command::NewTab);
+    window.run(Command::AddPane);
+    let state = |window: &mut Fixture| {
+        window.read(|b| {
+            let tabs = b.panes.iter().map(|p| p.tabs.len()).collect::<Vec<_>>();
+            (tabs, b.active_pane)
+        })
+    };
+    assert_eq!(state(&mut window), (vec![1, 3, 1], 2));
+    // All tabs of another pane go at once, and the active pane stays the active one.
+    window.click("close-pane-1");
+    assert_eq!(state(&mut window), (vec![1, 1], 1));
+    // The active pane, which is the last one.
+    window.click("close-pane-1");
+    assert_eq!(state(&mut window), (vec![1], 0));
+    assert!(window.debug_bounds("close-pane-0").is_none());
+}
+
+#[gpui::test]
+fn a_server_can_be_typed_and_its_shares_are_protected(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    window.run(Command::EditPath);
+    window.simulate_input(r"\\localhost");
+    window.simulate_keystrokes("enter");
+    // What this computer shares, or whether it shares anything, does not matter here.
+    window.wait("the server", |browser| {
+        let tab = browser.tab();
+        tab.path == Path::new(r"\\localhost") && tab.state != LoadState::Loading
+    });
+    for command in [
+        Command::Delete,
+        Command::NewFolder,
+        Command::Paste,
+        Command::Cut,
+        Command::Rename,
+        Command::SearchHere,
+    ] {
+        let browser = window.browser.clone();
+        window.update(|_, cx| browser.update(cx, |browser, _| browser.message = None));
+        window.run(command);
+        let message = window.read(|browser| browser.message.clone());
+        let message = message.unwrap_or_default();
+        assert_eq!(
+            message, "Open one of the shared folders first.",
+            "{command:?}"
+        );
+        assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+    }
+    window.run(Command::Up);
+    window.wait("Home", |browser| crate::home::is_home(&browser.tab().path));
+    window.run(Command::Back);
+    window.wait("the server again", |browser| {
+        browser.tab().path == Path::new(r"\\localhost")
+    });
 }
 
 #[gpui::test]

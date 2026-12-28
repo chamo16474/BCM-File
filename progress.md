@@ -44,6 +44,16 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-28
 
+### A close button for every pane, and `\\server` in the path field
+- With two or more panes, each has an X at its top right. It closes the pane with all its tabs.
+- `\\AD` or `\\192.168.1.5` in the path field (`Ctrl+L`) lists the shared folders of that computer, as Explorer does. Hidden
+  shares, such as `C$`, are not listed, but open when their whole path is typed. "Up" goes from a share to its server.
+- If a server or a share does not open, "Sign in..." lets Windows ask for the user name and the password. The program never
+  sees them.
+- A share as a whole cannot be deleted, renamed, moved or copied. A server that does not answer holds up only itself.
+- Tested here with `\\localhost`, which shares nothing. A test with a real share runs in CI, because sharing a folder
+  needs an administrator. **Please test:** your own servers, and "Sign in...", which needs a person.
+
 ### "Sort" and "View" in the toolbar, and five more views
 - One button "View" has all views, and one button "Sort" the order and its direction. A dot shows what counts now.
   They take the place of the separate buttons once, also in toolbars of older versions. The old buttons can be added again.

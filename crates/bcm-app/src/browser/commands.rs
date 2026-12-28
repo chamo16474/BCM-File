@@ -30,7 +30,10 @@ impl Browser {
             cx.notify();
             return;
         }
-        if self.refuse_remote(command) || self.refuse_at_home(command) {
+        if self.refuse_remote(command)
+            || self.refuse_at_home(command)
+            || self.refuse_at_server(command)
+        {
             cx.notify();
             return;
         }
@@ -93,7 +96,7 @@ impl Browser {
                 self.show_tab(window, cx);
             }
             Command::AddPane => self.new_pane(window, cx),
-            Command::ClosePane => self.close_pane(window, cx),
+            Command::ClosePane => self.close_pane(self.active_pane, window, cx),
             Command::PaneLayout => self.next_layout(cx),
             Command::SaveWorkspace => self.ask_workspace(window, cx),
             Command::ShowWorkspaces => self.open_page(Page::Workspaces, window, cx),
@@ -303,6 +306,7 @@ impl Browser {
                 let request = Request::Network(NetworkAction::Map, PathBuf::new());
                 self.ask_host(self.network_shell.clone(), request, cx, |_, _| {});
             }
+            Command::SignIn => self.sign_in(cx),
             Command::ReconnectDrive => self.change_drive(NetworkAction::Reconnect, cx),
             Command::EjectDrive => self.eject_drive(cx),
             Command::DisconnectDrive => self.change_drive(NetworkAction::Disconnect, cx),

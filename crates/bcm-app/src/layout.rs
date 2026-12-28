@@ -75,13 +75,16 @@ impl Browser {
         self.show_tab(window, cx);
     }
 
-    pub fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes a pane with all its tabs.
+    pub fn close_pane(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.panes.len() == 1 {
             self.message = Some("This is the only pane.".into());
             return;
         }
-        self.panes.remove(self.active_pane);
-        self.active_pane = self.active_pane.min(self.panes.len() - 1);
+        self.panes.remove(pane);
+        if self.active_pane > pane || self.active_pane == self.panes.len() {
+            self.active_pane -= 1;
+        }
         self.show_tab(window, cx);
     }
 

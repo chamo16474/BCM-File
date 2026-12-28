@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use bcm_core::category::Category;
 use bcm_core::command::Command;
 use bcm_core::settings::{CustomButton, SEPARATOR, SortKey, ToolSize, ViewMode};
+use bcm_fs::shares::is_server;
 use gpui::{AnyElement, App, Context, Div, Stateful, Window, canvas, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 
@@ -16,6 +17,7 @@ use crate::format;
 use crate::home::{is_home, works_at_home};
 use crate::language::tr;
 use crate::launch;
+use crate::network;
 use crate::ui::{DOWN, button, command_icon, icon};
 
 /// Always visible, so that nobody can lose the way back to the settings.
@@ -78,6 +80,9 @@ impl Browser {
     pub fn is_enabled(&self, command: Command) -> bool {
         let tab = self.tab();
         if is_home(&tab.path) && !works_at_home(command) {
+            return false;
+        }
+        if is_server(&tab.path) && !network::works(command) {
             return false;
         }
         match command {

@@ -12,6 +12,7 @@ use bcm_core::category::Category;
 use bcm_core::command::Command;
 use bcm_core::settings::{Place as ToolPlace, Settings};
 use bcm_fs::entry::Entry;
+use bcm_fs::shares;
 use gpui::{
     Action, AnyElement, App, Context, Div, KeyBinding, MouseButton, MouseMoveEvent,
     NavigationDirection, Role, SharedString, Stateful, Window, actions, div, prelude::*, px,
@@ -190,6 +191,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::VerifyCopies => "\u{e73e}",
         Command::DisconnectDrive => "\u{e8cd}",
         Command::ReconnectDrive => "\u{e8ce}",
+        Command::SignIn => "\u{e77b}",
         Command::UseAsDefault => "\u{e8fb}",
         Command::ExportProfile => "\u{ede1}",
         Command::ImportProfile => "\u{e8b5}",
@@ -236,10 +238,15 @@ pub fn button(
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
 }
 
-/// Home, and every folder from the drive or share down to `path`, with its name.
+/// Home, and every folder from the drive or server down to `path`, with its name.
 fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
-    let crumb = |folder: &Path| (name_of(folder), folder.to_owned());
-    let mut crumbs: Vec<_> = path.ancestors().map(crumb).collect();
+    let crumb = |folder: &Path| {
+        // The server stands before it already.
+        let share = shares::share_name(folder).map(|name| name.to_string_lossy().into_owned());
+        (share.unwrap_or_else(|| name_of(folder)), folder.to_owned())
+    };
+    let way = std::iter::successors(Some(path.to_owned()), |folder| shares::parent(folder));
+    let mut crumbs: Vec<_> = way.map(|folder| crumb(&folder)).collect();
     if !is_home(path) {
         crumbs.push(crumb(&home()));
     }
@@ -358,12 +365,13 @@ impl Browser {
                             .child(icon(CLOSE).text_size(px(9.))),
                     )
             });
-        div()
+        let tabs = div()
             .id(("tabs", pane))
             .role(Role::TabList)
             .aria_label("Open folders")
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .px_1()
             .overflow_x_scroll()
             .children(tabs)
@@ -375,7 +383,20 @@ impl Browser {
                         this.run(Command::NewTab, window, cx);
                     }))
                     .child(icon(ADD).text_size(px(12.))),
-            )
+            );
+        // The last pane is closed with the window.
+        let close = (self.panes.len() > 1).then(|| {
+            button(("close-pane", pane), Command::ClosePane.title(), cx)
+                .debug_selector(move || format!("close-pane-{pane}"))
+                .flex_none()
+                .size(px(32.))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.close_pane(pane, window, cx);
+                }))
+                .child(icon(CLOSE).text_size(px(12.)))
+        });
+        div().row().flex_none().w_full().child(tabs).children(close)
     }
 }
 
@@ -592,7 +613,8 @@ mod tests {
         };
         assert_eq!(names(r"C:\"), ["Home", "C:"]);
         assert_eq!(names(r"C:\a\b c"), ["Home", "C:", "a", "b c"]);
-        assert_eq!(names(r"\\server\share\x"), ["Home", r"\\server\share", "x"]);
+        assert_eq!(names(r"\\server\share\x"), ["Home", "server", "share", "x"]);
+        assert_eq!(names(r"\\server"), ["Home", "server"]);
         assert_eq!(names(&home().to_string_lossy()), ["Home"]);
         // A server that runs Windows.
         let windows = names(r"\\sftp:\me@host,23\C:\Users");

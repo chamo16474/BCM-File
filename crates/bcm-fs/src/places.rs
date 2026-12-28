@@ -168,9 +168,10 @@ pub fn is_network(path: &Path, drives: &[Drive]) -> bool {
         Some(Component::Prefix(p))
             if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
     );
-    unc || drives
-        .iter()
-        .any(|drive| drive.kind == DriveKind::Network && path.starts_with(&drive.root))
+    unc || crate::shares::is_server(path)
+        || drives
+            .iter()
+            .any(|drive| drive.kind == DriveKind::Network && path.starts_with(&drive.root))
 }
 
 /// The name that "Google Drive for desktop" gives to its drive.
