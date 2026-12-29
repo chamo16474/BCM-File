@@ -11,6 +11,8 @@ mod browser;
 mod clipboard;
 mod context;
 mod crash;
+#[cfg(test)]
+mod daily_tests;
 mod defaults;
 mod details;
 mod dialogs;
@@ -18,6 +20,7 @@ mod direction;
 mod drag;
 mod form;
 mod format;
+mod frame;
 mod group;
 mod history;
 mod home;

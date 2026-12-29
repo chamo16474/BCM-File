@@ -12,7 +12,7 @@ use bcm_fs::entry::Entry;
 use bcm_fs::listing::{Cancel, list};
 use bcm_fs::places;
 use bcm_shell_host::Request;
-use gpui::{Context, MouseDownEvent, ScrollStrategy, Window};
+use gpui::{Context, MouseButton, MouseDownEvent, ScrollStrategy, Window};
 
 use crate::home::{drive_label, is_home};
 use crate::launch;
@@ -309,6 +309,9 @@ impl Browser {
         if !event.modifiers.control && !event.modifiers.shift {
             self.tab_mut().pick_none();
             cx.notify();
+        }
+        if event.button == MouseButton::Left {
+            self.begin_frame(pane, event.position, event.modifiers, cx);
         }
     }
 

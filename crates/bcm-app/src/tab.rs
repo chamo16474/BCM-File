@@ -20,6 +20,7 @@ use gpui::{Pixels, ScrollStrategy, Size};
 use gpui_component::VirtualListScrollHandle;
 
 use crate::archives::Place;
+use crate::frame::Frame;
 use crate::group::{Order, Rows, Shown};
 use crate::home::is_home;
 use crate::language::tr;
@@ -71,6 +72,8 @@ pub struct Tab {
     pub marked: BTreeSet<usize>,
     /// Where a range of selected items begins.
     anchor: usize,
+    /// Drawn with the mouse to select what is in it.
+    pub frame: Option<Frame>,
     pub filter: String,
     pub view: FolderView,
     pub state: LoadState,
@@ -112,6 +115,7 @@ impl Tab {
             selected: None,
             marked: BTreeSet::new(),
             anchor: 0,
+            frame: None,
             filter: String::new(),
             state: LoadState::Loading,
             generation: 0,
@@ -196,6 +200,7 @@ impl Tab {
         self.heights.take();
         self.selected = None;
         self.marked.clear();
+        self.frame = None;
         self.reselect = None;
         self.to_reveal.set(false);
         self.filter.clear();
@@ -229,6 +234,12 @@ impl Tab {
         if matches!(pick, Pick::Only | Pick::Toggle) {
             self.anchor = position;
         }
+    }
+
+    /// Moves the keyboard to an item, where also the next range begins.
+    pub fn set_current(&mut self, position: Option<usize>) {
+        self.selected = position;
+        self.anchor = position.unwrap_or(0);
     }
 
     /// Selects nothing, so that the folder itself is meant.
@@ -337,9 +348,20 @@ impl Tab {
                 (self.selected_name(), marked.collect())
             }
         };
+        let framed: Option<HashSet<OsString>> = self.frame.as_ref().map(|frame| {
+            let names = frame.before.iter().filter_map(|&at| self.entry(at));
+            names.map(|entry| entry.name.clone()).collect()
+        });
         self.entries = entries;
         self.shown = shown;
         self.heights.take();
+        if let Some(names) = framed {
+            let known = |at: &usize| self.entry(*at).is_some_and(|e| names.contains(&e.name));
+            let before = (0..self.shown.order.len()).filter(known).collect();
+            if let Some(frame) = &mut self.frame {
+                frame.before = before;
+            }
+        }
         self.selected = None;
         self.marked.clear();
         if current.is_none() && marked.is_empty() {

@@ -933,7 +933,7 @@ impl Fixture<'_> {
         self.update(|window, cx| browser.update(cx, |this, cx| this.send_form(window, cx)));
     }
 
-    fn go(&mut self, path: PathBuf) {
+    pub fn go(&mut self, path: PathBuf) {
         let browser = self.browser.clone();
         self.update(|window, cx| {
             browser.update(cx, |browser, cx| browser.navigate(path, window, cx));
@@ -945,7 +945,7 @@ impl Fixture<'_> {
         self.read(|browser| browser.message.clone().unwrap_or_default().to_string())
     }
 
-    fn names(&mut self) -> Vec<String> {
+    pub fn names(&mut self) -> Vec<String> {
         self.read(|browser| {
             let tab = browser.tab();
             (0..tab.shown.order.len())
@@ -1092,7 +1092,7 @@ impl Fixture<'_> {
         self.run_until_parked();
     }
 
-    fn select_too(&mut self, name: &str) {
+    pub fn select_too(&mut self, name: &str) {
         let place = self.bounds(name).center();
         self.simulate_click(place, Modifiers::control());
         self.run_until_parked();
@@ -1765,7 +1765,7 @@ fn the_gallery_moves_through_pictures(cx: &mut TestAppContext) {
 
 impl Fixture<'_> {
     /// Where something is, as soon as it is drawn.
-    fn place(&mut self, selector: &str) -> Bounds<Pixels> {
+    pub fn place(&mut self, selector: &str) -> Bounds<Pixels> {
         let known: &'static str = selector.to_owned().leak();
         let started = Instant::now();
         loop {
@@ -1780,14 +1780,14 @@ impl Fixture<'_> {
         }
     }
 
-    fn press(&mut self, place: gpui::Point<Pixels>, button: MouseButton, keys: Modifiers) {
+    pub fn press(&mut self, place: gpui::Point<Pixels>, button: MouseButton, keys: Modifiers) {
         self.simulate_mouse_down(place, button, keys);
         self.simulate_mouse_up(place, button, keys);
         self.run_until_parked();
     }
 
     /// The current item and all selected ones, by their positions.
-    fn selection(&mut self) -> (Option<usize>, Vec<usize>) {
+    pub fn selection(&mut self) -> (Option<usize>, Vec<usize>) {
         self.read(|browser| {
             let tab = browser.tab();
             (tab.selected, tab.marked.iter().copied().collect())

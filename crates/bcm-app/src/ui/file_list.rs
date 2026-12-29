@@ -504,6 +504,7 @@ impl Browser {
                 .track_scroll(&scroll)
                 .size_full(),
             )
+            .children(self.render_frame(pane, cx))
             .vertical_scrollbar(&scroll)
             .into_any_element()
     }
@@ -665,8 +666,11 @@ impl Browser {
                     this.open_menu(About::Items, None, event.position, window, cx);
                 }),
             )
-            .on_drag(Dragged, move |_, _, _, cx| {
-                browser.update(cx, |this, cx| this.start_drag(cx))
+            // The mouse draws a frame, or drags the files, but never both.
+            .when(tab.frame.is_none(), |item| {
+                item.on_drag(Dragged, move |_, _, _, cx| {
+                    browser.update(cx, |this, cx| this.start_drag(cx))
+                })
             })
             .when(entry.is_dir(), |item| {
                 let (inside, outside) = (tab.path.join(&entry.name), tab.path.join(&entry.name));
@@ -738,6 +742,20 @@ impl Browser {
             Some(size) if entry.is_dir() => format::bytes(*size),
             _ => format::size(entry),
         };
+        // As in File Explorer, a frame can begin beside the name of an item that is not selected.
+        // Otherwise a long list would have no place for it.
+        let begin = cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            this.begin_frame(pane, event.position, event.modifiers, cx);
+        });
+        let begin = std::rc::Rc::new(begin);
+        let beside = || {
+            let begin = begin.clone();
+            div().when(!selected, |cells| {
+                cells.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    begin(event, window, cx);
+                })
+            })
+        };
         let stretch = sizes::stretch(&self.settings);
         match mode {
             ViewMode::Grid | ViewMode::Large | ViewMode::ExtraLarge | ViewMode::Gallery => {
@@ -799,7 +817,7 @@ impl Browser {
                         .child(detail(tr(format::kind(entry)))),
                 )
                 .child(
-                    div()
+                    beside()
                         .flex()
                         .flex_col()
                         .flex_none()
@@ -819,7 +837,7 @@ impl Browser {
                     .child(small())
                     .child(label())
                     .children(columns.iter().map(|&column| {
-                        let cell = div()
+                        let cell = beside()
                             .flex_none()
                             .w(column_width(column, stretch))
                             .truncate()

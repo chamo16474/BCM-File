@@ -238,6 +238,12 @@ pub struct Browser {
     _subscriptions: Vec<Subscription>,
 }
 
+/// For when the rest of the browser is in use too.
+pub fn tab_in(panes: &mut [Pane], id: u64) -> Option<&mut Tab> {
+    let mut tabs = panes.iter_mut().flat_map(|pane| &mut pane.tabs);
+    tabs.find(|tab| tab.id == id)
+}
+
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every value here stays valid if a thread panics while holding the lock.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -509,10 +515,7 @@ impl Browser {
     }
 
     pub fn tab_by_id(&mut self, id: u64) -> Option<&mut Tab> {
-        self.panes
-            .iter_mut()
-            .flat_map(|pane| &mut pane.tabs)
-            .find(|tab| tab.id == id)
+        tab_in(&mut self.panes, id)
     }
 
     pub fn focus_list(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -654,6 +657,9 @@ impl Browser {
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.overlay, Overlay::Question(_)) {
             // Only an answer lets the operation continue.
+            return;
+        }
+        if self.overlay == Overlay::None && self.cancel_frame(cx) {
             return;
         }
         if self.overlay == Overlay::Page && self.shows_key() {
