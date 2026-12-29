@@ -36,6 +36,7 @@ mod media;
 mod motion;
 #[cfg(test)]
 mod motion_tests;
+mod naming;
 mod network;
 #[cfg(test)]
 mod network_tests;

@@ -115,6 +115,10 @@ impl Browser {
 
     fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         const PAGE: usize = 15;
+        if self.is_typing(window, cx) {
+            // The text field of a name is inside the list.
+            return;
+        }
         if is_home(&self.tab().path) {
             self.on_home_key(event, window, cx);
             return;
@@ -614,6 +618,9 @@ impl Browser {
         let outlined = current && (!selected || tab.marked.len() > 1);
         let ring = theme.ring;
         let browser = cx.entity();
+        let naming = self.named_in_list(&tab.path) == Some(&*entry.name)
+            // The same folder can be open twice.
+            && pane == self.active_pane;
         let item = div()
             .id(position)
             .debug_selector(|| format!("item-{}", entry.name.to_string_lossy()))
@@ -688,16 +695,39 @@ impl Browser {
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     let modifiers = event.modifiers();
+                    this.slow_click += 1;
                     if event.click_count() == 2 {
                         this.open_item(position, window, cx);
                     } else if !modifiers.shift && !modifiers.control {
                         this.select(position, Pick::Only, cx);
+                        if this.pressed_name.take() == Some(position) {
+                            this.clicked_name_again(position, window, cx);
+                        }
                     }
                 }),
             );
         let mark = self.mark_of(&tab.path, entry);
+        // Pressed before the item itself, so the selection is still the one of before.
+        let press = cx.listener(move |this, event: &MouseDownEvent, window, _| {
+            let tab = this.tab();
+            let only = tab.marked.len() == 1 && tab.selected == Some(position);
+            let plain = !event.modifiers.shift && !event.modifiers.control;
+            let ours = pane == this.active_pane && this.panes[pane].focus.is_focused(window);
+            let again = only && plain && ours && event.click_count == 1;
+            this.pressed_name = again.then_some(position);
+        });
+        let press = std::rc::Rc::new(press);
+        let clickable = |text: Div| {
+            let press = press.clone();
+            text.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                press(event, window, cx);
+            })
+        };
         let label = || {
-            let label = div().flex_1().min_w_0().truncate().child(name.clone());
+            if naming {
+                return self.render_name_field(cx);
+            }
+            let label = clickable(div().flex_1().min_w_0().truncate().child(name.clone()));
             let row = div()
                 .row()
                 .flex_1()
@@ -715,6 +745,7 @@ impl Browser {
                         .text_color(letter_color(letter, cx))
                         .child(letter.to_string())
                 }))
+                .into_any_element()
         };
         let mode = tab.view.mode;
         let size = sizes::picture(&self.settings, mode);
@@ -778,14 +809,16 @@ impl Browser {
                             .justify_center()
                             .gap_1()
                             .children(mark.and_then(|mark| mark.color).map(|color| dot(color, cx)))
-                            .child(
-                                div()
+                            .child(match naming {
+                                true => self.render_name_field(cx),
+                                false => clickable(div())
                                     .min_w_0()
                                     .text_center()
                                     .text_ellipsis()
                                     .line_clamp(cell.lines)
-                                    .child(name),
-                            ),
+                                    .child(name.clone())
+                                    .into_any_element(),
+                            }),
                     )
             }
             ViewMode::List | ViewMode::Small => item.gap_2().child(small()).child(label()),

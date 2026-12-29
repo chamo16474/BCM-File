@@ -6,7 +6,8 @@
 use bcm_core::command::Command;
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px};
 
-use crate::window_tests::{Fixture, open};
+use crate::browser::Overlay;
+use crate::window_tests::{Fixture, open, position};
 
 const LEFT: MouseButton = MouseButton::Left;
 const NONE: Modifiers = Modifiers {
@@ -153,4 +154,149 @@ fn a_frame_survives_a_refresh(cx: &mut TestAppContext) {
     window.run_until_parked();
     assert_eq!(window.selection().1, [2]);
     window.release(near);
+}
+
+/// The text of the field in the list, if there is one.
+fn field(window: &mut Fixture) -> Option<String> {
+    let browser = window.browser.clone();
+    window.update(|_, cx| {
+        let browser = browser.read(cx);
+        let text = browser.name_input.read(cx).value().to_string();
+        browser.naming.is_some().then_some(text)
+    })
+}
+
+#[gpui::test]
+fn names_are_changed_in_the_list(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "b.txt", "c.txt", "d.txt"]);
+    let from = window.root.join("from");
+    for view in [Command::ViewDetails, Command::ViewGrid, Command::ViewTiles] {
+        window.run(view);
+        window.select("b.txt");
+        window.simulate_keystrokes("f2");
+        assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+        // The field is where the name was.
+        let place = window.place("name-field");
+        assert!(window.bounds("b.txt").contains(&place.center()), "{view:?}");
+        window.simulate_input("new");
+        assert_eq!(field(&mut window).as_deref(), Some("new.txt"));
+        // Letters, arrows and deleting are for the text, not for the list.
+        window.simulate_keystrokes("home delete end backspace");
+        assert_eq!(field(&mut window).as_deref(), Some("ew.tx"));
+        assert_eq!(window.selection(), (Some(1), vec![1]));
+        window.simulate_keystrokes("escape");
+        assert_eq!(field(&mut window), None);
+        assert!(from.join("b.txt").exists() && window.debug_bounds("name-field").is_none());
+    }
+
+    window.run(Command::ViewDetails);
+    window.simulate_keystrokes("f2");
+    window.simulate_input("z");
+    window.simulate_keystrokes("enter");
+    window.wait_for_file(&from.join("z.txt"), true);
+    window.wait("the renamed item", |browser| {
+        browser.tab().selected_name() == Some("z.txt".into())
+    });
+    // The keyboard is back in the list.
+    window.simulate_keystrokes("home");
+    assert_eq!(window.selection(), (Some(0), vec![0]));
+    window.run(Command::Undo);
+    window.wait_for_file(&from.join("b.txt"), true);
+
+    // A name that is taken is told, and nothing is replaced.
+    window.wait("the old name", |browser| {
+        position(browser, "b.txt") == Some(1)
+    });
+    window.select("b.txt");
+    window.simulate_keystrokes("f2");
+    window.simulate_input("c");
+    window.simulate_keystrokes("enter");
+    window.wait("the refusal", |browser| browser.name_problem.is_some());
+    window.place("name-problem");
+    assert_eq!(field(&mut window).as_deref(), Some("c.txt"));
+    assert_eq!(
+        std::fs::read_to_string(from.join("c.txt")).unwrap(),
+        "text of c.txt"
+    );
+    // Neither can this be a name.
+    window.simulate_input("?");
+    assert!(window.read(|browser| browser.name_problem.is_none()));
+    window.simulate_keystrokes("enter");
+    assert!(window.read(|browser| browser.name_problem.is_some()));
+    window.simulate_keystrokes("escape");
+    assert!(from.join("b.txt").exists());
+    // The dialog for new items says it too.
+    window.run(Command::NewFolder);
+    window.simulate_input("a|b");
+    window.simulate_keystrokes("enter");
+    assert!(window.read(|browser| browser.name_problem.is_some()));
+}
+
+#[gpui::test]
+fn a_name_is_kept_by_going_elsewhere(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "b.txt", "c.txt"]);
+    let from = window.root.join("from");
+    window.run(Command::ViewDetails);
+    window.select("a.txt");
+    window.simulate_keystrokes("f2");
+    window.simulate_input("aa");
+    // Another program is used for a moment.
+    window.deactivate_window();
+    window.run_until_parked();
+    assert_eq!(field(&mut window).as_deref(), Some("aa.txt"));
+    // The click that brings the window back is also the one that goes elsewhere.
+    let other = window.bounds("c.txt").center();
+    window.press(other, LEFT, NONE);
+    window.wait_for_file(&from.join("aa.txt"), true);
+    assert_eq!(field(&mut window), None);
+    window.wait("the new name in the list", |browser| {
+        position(browser, "aa.txt").is_some()
+    });
+    // What was clicked stays selected.
+    let selected = window.read(|browser| browser.tab().selected_name());
+    assert_eq!(selected, Some("c.txt".into()));
+
+    // Tab goes on with the next one.
+    window.select("aa.txt");
+    window.simulate_keystrokes("f2");
+    window.simulate_input("1");
+    window.simulate_keystrokes("tab");
+    assert_eq!(field(&mut window).as_deref(), Some("b.txt"));
+    window.wait_for_file(&from.join("1.txt"), true);
+    window.simulate_input("2");
+    window.simulate_keystrokes("tab");
+    window.wait_for_file(&from.join("2.txt"), true);
+    window.simulate_input("3");
+    // After the last one is nothing.
+    window.simulate_keystrokes("tab");
+    window.wait_for_file(&from.join("3.txt"), true);
+    assert_eq!(field(&mut window), None);
+}
+
+#[gpui::test]
+fn a_second_slow_click_changes_the_name(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt", "b.txt"]);
+    window.update(|window, _| window.activate_window());
+    window.run(Command::ViewDetails);
+    let row = window.bounds("a.txt");
+    let name = point(row.left() + px(50.), row.center().y);
+    let wait = |window: &mut Fixture| {
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(6));
+        window.run_until_parked();
+    };
+    window.press(name, LEFT, NONE);
+    wait(&mut window);
+    // The first click only selects.
+    assert_eq!(field(&mut window), None);
+    window.press(name, LEFT, NONE);
+    // Something else happens before the time of a double click is over.
+    window.simulate_keystrokes("down");
+    wait(&mut window);
+    assert_eq!(field(&mut window), None);
+    window.press(name, LEFT, NONE);
+    window.press(name, LEFT, NONE);
+    wait(&mut window);
+    assert_eq!(field(&mut window).as_deref(), Some("a.txt"));
 }

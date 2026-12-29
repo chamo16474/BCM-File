@@ -470,6 +470,7 @@ fn changes_files(command: Command) -> bool {
 
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_name_field(window, cx);
         self.follow_selection(window, cx);
         self.follow_levels(cx);
         self.motion.follow_overlay(self.overlay, cx);
@@ -547,14 +548,16 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
                 // An open dialog keeps the focus.
-                if this.overlay == Overlay::None {
+                if this.name_next(1, window, cx) {
+                } else if this.overlay == Overlay::None {
                     window.focus_next(cx);
                 } else {
                     this.focus_in_dialog(1, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &FocusPrevious, window, cx| {
-                if this.overlay == Overlay::None {
+                if this.name_next(-1, window, cx) {
+                } else if this.overlay == Overlay::None {
                     window.focus_prev(cx);
                 } else {
                     this.focus_in_dialog(-1, window, cx);

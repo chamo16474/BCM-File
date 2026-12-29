@@ -38,7 +38,8 @@ use crate::history::{self, History, Shell};
 use crate::home::home;
 use crate::language::tr;
 use crate::motion::Motion;
-use crate::operations::{Confirmation, Copied, Naming, Rate};
+use crate::naming::{NameField, Naming};
+use crate::operations::{Confirmation, Copied, Rate};
 use crate::pages::Page;
 use crate::preview::{Preview, Thumbnails};
 use crate::remote::Remote;
@@ -195,7 +196,15 @@ pub struct Browser {
     /// Jobs that move cut files, with the number of the clipboard content.
     pub cuts: HashMap<u64, u32>,
     pub naming: Option<Naming>,
+    /// Counts only while `naming` is set.
+    pub name_field: NameField,
+    /// The number of the last click that can become a renaming.
+    pub slow_click: u64,
+    /// The name of the only selected item was pressed.
+    pub pressed_name: Option<usize>,
     pub name_problem: Option<String>,
+    /// The problem is about this name.
+    pub tried_name: SharedString,
     pub name_input: Entity<InputState>,
     /// Waits for a confirmation.
     pub pending: Option<Operation>,
@@ -373,7 +382,11 @@ impl Browser {
             rates: HashMap::new(),
             cuts: HashMap::new(),
             naming: None,
+            name_field: NameField::default(),
+            slow_click: 0,
+            pressed_name: None,
             name_problem: None,
+            tried_name: SharedString::default(),
             name_input,
             pending: None,
             for_all: false,
@@ -659,7 +672,8 @@ impl Browser {
             // Only an answer lets the operation continue.
             return;
         }
-        if self.overlay == Overlay::None && self.cancel_frame(cx) {
+        if self.overlay == Overlay::None && (self.stop_naming(window, cx) || self.cancel_frame(cx))
+        {
             return;
         }
         if self.overlay == Overlay::Page && self.shows_key() {

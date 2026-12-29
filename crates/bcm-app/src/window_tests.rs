@@ -30,7 +30,11 @@ use crate::ui::Run;
 
 /// Only ends a test that hangs. A laptop on battery is several times slower, and speed is measured
 /// elsewhere.
-const PATIENCE: Duration = Duration::from_secs(120);
+/// While something is developed, `BCM_PATIENCE` can make it shorter.
+static PATIENCE: std::sync::LazyLock<Duration> = std::sync::LazyLock::new(|| {
+    let seconds = std::env::var("BCM_PATIENCE").ok();
+    Duration::from_secs(seconds.and_then(|text| text.parse().ok()).unwrap_or(120))
+});
 
 pub struct Fixture<'a> {
     _guard: TempDir,
@@ -138,7 +142,7 @@ impl Fixture<'_> {
             }
             let message = self.read(|browser| browser.message.clone());
             assert!(
-                started.elapsed() < PATIENCE,
+                started.elapsed() < *PATIENCE,
                 "{what} did not happen. Message: {message:?}"
             );
             std::thread::sleep(Duration::from_millis(2));
@@ -174,7 +178,7 @@ impl Fixture<'_> {
             if let Some(bounds) = self.cx.debug_bounds(selector) {
                 return bounds;
             }
-            let late = started.elapsed() > PATIENCE;
+            let late = started.elapsed() > *PATIENCE;
             assert!(!late, "{name} is not on the screen");
             self.cx.executor().advance_clock(Duration::from_millis(20));
             self.cx.run_until_parked();
@@ -325,7 +329,9 @@ fn the_menu_opens_at_once_and_adds_the_items_of_windows(cx: &mut TestAppContext)
         window.simulate_keystrokes("down");
     }
     window.simulate_keystrokes("enter");
-    assert_eq!(window.read(|browser| browser.overlay), Overlay::Name);
+    window.wait("the name field in the list", |browser| {
+        browser.naming.is_some()
+    });
     // The ending is not selected, so it stays.
     window.simulate_input("c");
     window.simulate_keystrokes("enter");
@@ -1510,13 +1516,13 @@ fn marks_are_set_shown_and_follow_renamed_items(cx: &mut TestAppContext) {
 
     window.select("plan.txt");
     window.run(Command::Rename);
-    window.wait("the name dialog", |browser| {
-        browser.overlay == Overlay::Name
+    window.wait("the name field in the list", |browser| {
+        browser.naming.is_some()
     });
     window.simulate_input("done");
     window.simulate_keystrokes("enter");
     window.wait_for_file(&from.join("done.txt"), true);
-    window.wait("the moved mark", |browser| browser.overlay == Overlay::None);
+    window.wait("the moved mark", |browser| browser.naming.is_none());
     assert_eq!(mark(&mut window, "done.txt").stars, 4);
     assert!(mark(&mut window, "plan.txt").is_empty());
 
@@ -1706,7 +1712,7 @@ fn the_column_view_shows_the_way_and_what_is_next(cx: &mut TestAppContext) {
     };
     let started = Instant::now();
     while on_screen(&mut window, "x.txt").is_none() || on_screen(&mut window, "from").is_none() {
-        assert!(started.elapsed() < PATIENCE, "no columns");
+        assert!(started.elapsed() < *PATIENCE, "no columns");
         window.executor().advance_clock(Duration::from_millis(40));
         window.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
@@ -1730,7 +1736,7 @@ fn the_column_view_shows_the_way_and_what_is_next(cx: &mut TestAppContext) {
         if let Some(bounds) = on_screen(&mut window, "x.txt") {
             break bounds;
         }
-        assert!(started.elapsed() < PATIENCE, "no file");
+        assert!(started.elapsed() < *PATIENCE, "no file");
         std::thread::sleep(Duration::from_millis(5));
     };
     window.simulate_click(file.center(), Modifiers::none());
@@ -1774,7 +1780,7 @@ impl Fixture<'_> {
             if let Some(bounds) = self.debug_bounds(known) {
                 return bounds;
             }
-            let late = started.elapsed() > PATIENCE;
+            let late = started.elapsed() > *PATIENCE;
             assert!(!late, "{selector} is not on the screen");
             std::thread::sleep(Duration::from_millis(2));
         }

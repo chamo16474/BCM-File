@@ -75,6 +75,7 @@ fn kind_of_drop(sources: &[PathBuf], target: &Path, control: bool, shift: bool) 
 impl Browser {
     pub fn start_drag(&mut self, cx: &mut App) -> gpui::Entity<Ghost> {
         self.dragged = self.tab().marked_paths();
+        self.pressed_name = None;
         let text = format!(
             "{}. Hold Ctrl to copy, Shift to move",
             items_text(self.dragged.len())

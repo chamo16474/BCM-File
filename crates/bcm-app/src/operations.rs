@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! Copying, moving, deleting, creating and renaming from the window. The work itself runs in
+//! Copying, moving and deleting from the window. The work itself runs in
 //! `bcm_ops`; this follows it and shows questions.
 
 use std::ffi::OsString;
@@ -10,14 +10,12 @@ use std::time::{Duration, Instant};
 
 use bcm_fs::places::{self, DriveKind};
 use bcm_fs::shares::is_server;
-use bcm_ops::admin::Order;
 use bcm_ops::cloud::{Keep, mark};
 use bcm_ops::engine::Details;
-use bcm_ops::items::{self, ItemError};
+use bcm_ops::items;
 use bcm_ops::{Change, Choice, Control, Job, Kind, Operation, Phase, Report};
 use bcm_shell_host::{HostError, NetworkAction, Request};
-use gpui::{ClipboardItem, Context, Entity, Window};
-use gpui_component::input::{InputEvent, InputState};
+use gpui::{ClipboardItem, Context, Window};
 
 use crate::archives::Place;
 use crate::browser::{Browser, Overlay, POLL_LOADING, lock};
@@ -42,16 +40,6 @@ pub struct Copied {
     place: Option<Place>,
     /// Of the clipboard at that time. A later copy in any program counts more.
     number: u32,
-}
-
-/// What the name dialog is for.
-#[derive(Clone, Debug)]
-pub enum Naming {
-    /// Create a folder in this one.
-    Folder(PathBuf),
-    File(PathBuf),
-    /// Rename this item.
-    Item(PathBuf),
 }
 
 /// What a button in a dialog does.
@@ -534,152 +522,6 @@ impl Browser {
                 });
             },
         );
-    }
-
-    // ---- Names ----
-
-    pub fn ask_name(&mut self, naming: Naming, window: &mut Window, cx: &mut Context<Self>) {
-        let text = match &naming {
-            Naming::Folder(_) => "New folder".to_owned(),
-            Naming::File(_) => "New file.txt".to_owned(),
-            Naming::Item(path) => {
-                let name = path.file_name().unwrap_or_default();
-                let Some(name) = name.to_str() else {
-                    // Editing would replace the characters that cannot be shown.
-                    self.message = Some("This name cannot be edited as text.".into());
-                    return;
-                };
-                name.to_owned()
-            }
-        };
-        // The ending of a file is rarely changed, so typing leaves it as it is.
-        let folder = match &naming {
-            Naming::Folder(_) => true,
-            Naming::File(_) => false,
-            Naming::Item(path) => {
-                let name = path.file_name();
-                let mut entries = self.tab().marked_entries();
-                entries.any(|entry| Some(entry.name.as_os_str()) == name && entry.is_dir())
-            }
-        };
-        let stem = match Path::new(&text).file_stem().and_then(|stem| stem.to_str()) {
-            Some(stem) if !folder => stem.len(),
-            _ => text.len(),
-        };
-        self.naming = Some(naming);
-        self.name_problem = None;
-        self.overlay = Overlay::Name;
-        self.name_input.update(cx, |input, cx| {
-            input.set_value(text, window, cx);
-            input.focus(window, cx);
-            input.set_selected_range(0..stem, cx);
-        });
-        cx.notify();
-    }
-
-    pub fn on_name_input(
-        &mut self,
-        input: &Entity<InputState>,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            InputEvent::Change => {
-                self.name_problem = None;
-                cx.notify();
-            }
-            InputEvent::PressEnter { .. } => {
-                let name = OsString::from(input.read(cx).value().to_string());
-                self.apply_name(name, window, cx);
-            }
-            _ => {}
-        }
-    }
-
-    fn apply_name(&mut self, name: OsString, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(naming) = self.naming.clone() else {
-            return;
-        };
-        cx.notify();
-        if let Err(error) = items::check_name(&name) {
-            self.name_problem = Some(error.to_string());
-            return;
-        }
-        if matches!(&naming, Naming::Item(path) if path.file_name() == Some(&name)) {
-            self.dismiss(window, cx);
-            return;
-        }
-        let place = match &naming {
-            Naming::Folder(path) | Naming::File(path) | Naming::Item(path) => path.clone(),
-        };
-        if remote::is_remote(&place) {
-            self.name_remote(naming, name, window, cx);
-            return;
-        }
-        let work = move || match naming {
-            Naming::Folder(parent) => {
-                items::create_folder(&parent, &name).map(Change::CreatedFolder)
-            }
-            Naming::File(parent) => items::create_file(&parent, &name).map(Change::Created),
-            Naming::Item(from) => items::rename(&from, &name).map(|to| Change::Moved { from, to }),
-        };
-        self.ask_disk(&place, work, window, cx, Self::named);
-    }
-
-    fn named(
-        &mut self,
-        result: Result<Change, ItemError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let change = match result {
-            Ok(change) => change,
-            Err(ItemError::Denied(_)) if self.overlay == Overlay::Name => {
-                let name = OsString::from(self.name_input.read(cx).value().to_string());
-                let order = match self.naming.clone() {
-                    Some(Naming::Folder(parent)) => Order::NewFolder(parent, name),
-                    Some(Naming::Item(path)) => Order::Rename(path, name),
-                    Some(Naming::File(_)) | None => {
-                        self.name_problem = Some("Windows does not allow it here.".to_owned());
-                        return;
-                    }
-                };
-                self.dismiss(window, cx);
-                self.offer_admin_for(order, window, cx);
-                return;
-            }
-            // The dialog stays open, so that the name can be corrected.
-            Err(error) if self.overlay == Overlay::Name => {
-                self.name_problem = Some(error.to_string());
-                return;
-            }
-            Err(error) => {
-                self.message = Some(error.to_string().into());
-                return;
-            }
-        };
-        if self.overlay == Overlay::Name {
-            self.dismiss(window, cx);
-        }
-        let path = match &change {
-            Change::Moved { to, .. } => to.clone(),
-            change => change.paths()[0].to_owned(),
-        };
-        self.remember(
-            Action {
-                changes: vec![change],
-                ..Default::default()
-            },
-            cx,
-        );
-        let Some(folder) = path.parent().map(Path::to_owned) else {
-            return;
-        };
-        if self.tab().path == folder {
-            self.tab_mut().reselect = path.file_name().map(OsString::from);
-        }
-        self.refresh(&[folder], cx);
     }
 
     /// Runs `work` on the thread of the drive that `path` is on, then `then` in the window.

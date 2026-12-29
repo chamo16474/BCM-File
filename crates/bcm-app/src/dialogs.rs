@@ -14,7 +14,8 @@ use crate::browser::Browser;
 use crate::direction::Directed as _;
 use crate::format;
 use crate::language::tr;
-use crate::operations::{Naming, Reply, job_title, limit_text};
+use crate::naming::Naming;
+use crate::operations::{Reply, job_title, limit_text};
 use crate::tasks::Task;
 use crate::ui::button;
 

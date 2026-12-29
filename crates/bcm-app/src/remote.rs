@@ -20,7 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow
 use crate::archives::{self, files_text};
 use crate::browser::{Browser, Overlay, lock, works_in_archives};
 use crate::form::{Ask, Tone};
-use crate::operations::{Naming, items_text};
+use crate::naming::Naming;
+use crate::operations::items_text;
 use crate::tab::name_of;
 use crate::{history, launch};
 
@@ -577,22 +578,22 @@ impl Browser {
             done.map_err(|error| capital(&error))
         };
         let place = folder.clone();
-        self.ask_disk(&place, work, window, cx, move |this, result, window, cx| {
-            match result {
+        self.ask_disk(
+            &place,
+            work,
+            window,
+            cx,
+            move |this, result, window, cx| match result {
                 Ok(()) => {
-                    if this.overlay == Overlay::Name {
-                        this.dismiss(window, cx);
-                    }
+                    this.name_accepted(window, cx);
                     if this.tab().path == folder {
                         this.tab_mut().reselect = Some(name);
                     }
                     this.refresh(&[folder], cx);
                 }
-                // The dialog stays open, so that the name can be corrected.
-                Err(error) if this.overlay == Overlay::Name => this.name_problem = Some(error),
-                Err(error) => this.message = Some(error.into()),
-            }
-        });
+                Err(error) => this.name_refused(error),
+            },
+        );
     }
 
     /// Opens a copy that is not kept.

@@ -14,7 +14,7 @@ use gpui::{Context, ScrollStrategy, Window};
 use crate::home::{home, is_home};
 use crate::language::tr;
 use crate::launch;
-use crate::operations::Naming;
+use crate::naming::Naming;
 use crate::pages::Page;
 use crate::remote;
 
