@@ -16,7 +16,7 @@ use bcm_core::settings::{Place as ToolPlace, Settings};
 use bcm_fs::entry::Entry;
 use bcm_fs::shares;
 use gpui::{
-    Action, AnyElement, App, Context, Div, KeyBinding, MouseButton, MouseMoveEvent,
+    Action, AnyElement, App, Context, Div, ExternalPaths, KeyBinding, MouseButton, MouseMoveEvent,
     NavigationDirection, Role, SharedString, Stateful, Window, actions, canvas, div, prelude::*,
     px, transparent_black,
 };
@@ -26,12 +26,14 @@ use gpui_component::{ActiveTheme, TitleBar};
 
 use crate::browser::{Browser, Overlay};
 use crate::direction::{Directed as _, from_start};
-use crate::drag::{DraggedTab, Ghost};
+use crate::drag::{Dragged, DraggedTab, Ghost};
 use crate::home::{home, is_home};
 use crate::language::tr;
 use crate::motion::{Felt, Glow};
+use crate::spring::Target;
 use crate::symbols::symbol;
 use crate::tab::name_of;
+use crate::trash::is_bin;
 
 /// Runs a command from the registry.
 #[derive(Clone, PartialEq, Action)]
@@ -119,6 +121,8 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::ViewContent => "\u{f168}",
         Command::SortAscending => "\u{e74a}",
         Command::SortDescending => "\u{e74b}",
+        Command::ViewLarger => "\u{e8a3}",
+        Command::ViewSmaller => "\u{e71f}",
         Command::ViewGallery => "\u{e91b}",
         Command::ViewColumns => "\u{ea40}",
         Command::ToggleFlat => "\u{e8a4}",
@@ -177,6 +181,9 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::FindDuplicates => "\u{f413}",
         Command::MeasureSpace => "\u{eb05}",
         Command::CompareFolders | Command::CompareFiles => "\u{e9d9}",
+        Command::OrganizeFolder => "\u{e8cb}",
+        Command::ShowBin | Command::EmptyBin => "\u{e74d}",
+        Command::RestoreFromBin => "\u{e7a7}",
         Command::ConvertImages => "\u{e91b}",
         Command::RenameWithPlugin | Command::ReportWithPlugin => "\u{ea86}",
         Command::Checksums => "\u{e928}",
@@ -305,6 +312,7 @@ impl Browser {
                         // Reached through "Up" and "Edit path", to keep the Tab order short.
                         .tab_stop(false)
                         .px_1()
+                        .child(self.spring_over(Target::Folder(None, path.clone()), cx))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.navigate(path.clone(), window, cx);
@@ -361,7 +369,11 @@ impl Browser {
                 let active = index == active_tab;
                 let theme = cx.theme();
                 let (hover, background, ring) = (theme.list_hover, self.sheet(cx), theme.ring);
-                let picture = if is_home(&tab.path) { "home" } else { "folder" };
+                let picture = match &tab.path {
+                    path if is_home(path) => "home",
+                    path if is_bin(path) => "recycle-bin",
+                    _ => "folder",
+                };
                 let full_path: SharedString = tab.path.to_string_lossy().into_owned().into();
                 let opened = self.motion.opened(tab.id, window, cx);
                 let switched = self.motion.switched(tab.id, window, cx);
@@ -432,7 +444,8 @@ impl Browser {
                         )
                         .absolute()
                         .inset_0(),
-                    );
+                    )
+                    .child(self.spring_over(Target::Tab(tab.id), cx));
                 [gap_before(index), Some(title.into_any_element())]
             });
         let tabs = div()
@@ -600,6 +613,10 @@ impl Render for Browser {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|this, _, window, cx| this.run(Command::Forward, window, cx)),
             )
+            .on_drag_move(cx.listener(Self::follow_files::<Dragged>))
+            .on_drag_move(cx.listener(Self::follow_tab))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drop_tab_outside))
+            .on_drag_move(cx.listener(Self::follow_files::<ExternalPaths>))
             .on_drag_move(cx.listener(Self::on_drag_move))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {

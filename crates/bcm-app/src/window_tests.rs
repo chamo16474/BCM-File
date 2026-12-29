@@ -20,6 +20,7 @@ use gpui::{
 use gpui_component::Root;
 use tempfile::TempDir;
 
+use crate::apart::Opening;
 use crate::browser::{Browser, Overlay, Start};
 use crate::context::Does;
 use crate::operations::Reply;
@@ -31,7 +32,7 @@ use crate::ui::Run;
 /// Only ends a test that hangs. A laptop on battery is several times slower, and speed is measured
 /// elsewhere.
 /// While something is developed, `BCM_PATIENCE` can make it shorter.
-static PATIENCE: std::sync::LazyLock<Duration> = std::sync::LazyLock::new(|| {
+pub static PATIENCE: std::sync::LazyLock<Duration> = std::sync::LazyLock::new(|| {
     let seconds = std::env::var("BCM_PATIENCE").ok();
     Duration::from_secs(seconds.and_then(|text| text.parse().ok()).unwrap_or(120))
 });
@@ -95,7 +96,14 @@ pub fn open_with<'a>(
     // By default, all drives are searched.
     settings.search_folders = vec![root.clone()];
     let file = SettingsFile::new(root.join("settings.toml"));
-    let journals = root.join("Journal");
+    let opening = Opening {
+        settings: settings.clone(),
+        file,
+        start: Start::default(),
+        problem: None,
+        journals: root.join("Journal"),
+        beside: false,
+    };
     cx.executor().allow_parking();
     cx.update(|cx| {
         crate::init_components(cx);
@@ -104,8 +112,7 @@ pub fn open_with<'a>(
     let mut browser = None;
     let slot = &mut browser;
     let (_, cx) = cx.add_window_view(move |window, cx| {
-        let view =
-            cx.new(|cx| Browser::new(settings, file, Start::default(), None, journals, window, cx));
+        let view = cx.new(|cx| Browser::new(opening, window, cx));
         *slot = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -926,7 +933,7 @@ fn profiles_are_exported_and_imported_after_a_question(cx: &mut TestAppContext) 
 
 impl Fixture<'_> {
     /// Types into the first field of an open form and sends it.
-    fn fill(&mut self, texts: &[&str]) {
+    pub fn fill(&mut self, texts: &[&str]) {
         assert_eq!(self.read(|browser| browser.overlay), Overlay::Form);
         let browser = self.browser.clone();
         for (index, text) in texts.iter().enumerate() {
@@ -1067,6 +1074,37 @@ fn protected_archives_ask_for_the_password(cx: &mut TestAppContext) {
     });
 }
 
+/// The archive is read by the shell host, as in the real program.
+#[gpui::test]
+fn a_protected_rar_file_opens_after_a_wrong_password(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap();
+    let mut places = exe
+        .ancestors()
+        .map(|folder| folder.join("bcm-shell-host.exe"));
+    bcm_archive::host::set_program(places.find(|path| path.is_file()).unwrap());
+    let mut window = open(cx, &["a.txt"]);
+    let data = include_bytes!("../../bcm-shell-host/tests/data/rar5_names_password.rar");
+    let archive = window.root.join("from/safe.rar");
+    fs::write(&archive, data).unwrap();
+    window.go(archive);
+    window.wait("the question", |browser| browser.overlay == Overlay::Form);
+    window.fill(&["wrong"]);
+    window.wait("another question", |browser| {
+        browser.overlay == Overlay::Form
+    });
+    window.fill(&["password"]);
+    window.wait("the contents", |browser| {
+        position(browser, "hello.txt").is_some()
+    });
+    window.select("hello.txt");
+    window.run(Command::CopyToOtherPane);
+    let out = window.root.join("to/hello.txt");
+    window.wait_for_file(&out, true);
+    window.wait_for_tasks();
+    let text = fs::read_to_string(out).unwrap();
+    assert_eq!(text, "Hello, RAR 5.0 fixture world.\n");
+}
+
 #[gpui::test]
 fn many_items_are_renamed_at_once_and_undone(cx: &mut TestAppContext) {
     let mut window = open(cx, &["IMG_1.txt", "IMG_2.txt", "other.md"]);
@@ -1090,7 +1128,7 @@ fn many_items_are_renamed_at_once_and_undone(cx: &mut TestAppContext) {
 
 impl Fixture<'_> {
     /// Clicks something that is drawn, by its selector.
-    fn click(&mut self, selector: &str) {
+    pub fn click(&mut self, selector: &str) {
         self.run_until_parked();
         let known: &'static str = selector.to_owned().leak();
         let bounds = self.debug_bounds(known);

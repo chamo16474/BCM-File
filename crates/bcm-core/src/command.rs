@@ -36,6 +36,7 @@ commands! {
     PreviousTab, "tab.previous", "Previous tab", ["ctrl-shift-tab"];
     MoveTabBack, "tab.back", "Move the tab one place back", ["ctrl-shift-pageup"];
     MoveTabOn, "tab.on", "Move the tab one place forward", ["ctrl-shift-pagedown"];
+    MoveTabToWindow, "tab.window", "Move the tab to a new window", ["ctrl-shift-w"];
     ToggleDualPane, "view.dual-pane", "Toggle dual pane", ["f3"];
     AddPane, "pane.add", "Add another pane, up to four", ["shift-f3"];
     ClosePane, "pane.close", "Close this pane", ["ctrl-f3"];
@@ -44,6 +45,7 @@ commands! {
     SaveWorkspace, "workspace.save", "Save the open panes and tabs as a workspace...", [];
     ShowWorkspaces, "workspace.show", "Open a workspace...", ["ctrl-shift-o"];
     GoHome, "go.home", "Home: your folders and the drives of this PC", ["alt-home"];
+    ShowBin, "go.recycle-bin", "Recycle Bin: restore or delete for good", [];
     Back, "go.back", "Back", ["alt-left"];
     Forward, "go.forward", "Forward", ["alt-right"];
     Up, "go.up", "Up one folder", ["alt-up"];
@@ -60,6 +62,8 @@ commands! {
     ViewList, "view.list", "List view", ["ctrl-shift-5"];
     ViewTiles, "view.tiles", "Tiles view", [];
     ViewContent, "view.content", "Content view", [];
+    ViewLarger, "view.larger", "Larger items", ["ctrl-=", "ctrl-+"];
+    ViewSmaller, "view.smaller", "Smaller items", ["ctrl--"];
     ViewGallery, "view.gallery", "Gallery view", ["ctrl-shift-1"];
     ViewColumns, "view.columns", "Column view: parent and child folders side by side", ["ctrl-shift-7"];
     ToggleFlat, "view.flat", "Flat view: the files of all subfolders, on or off", ["ctrl-shift-8"];
@@ -69,6 +73,10 @@ commands! {
     SortByModified, "sort.modified", "Sort by date modified", [];
     SortByType, "sort.type", "Sort by type", [];
     SortBySize, "sort.size", "Sort by size", [];
+    ThenByName, "sort.then-name", "Then by name", [];
+    ThenByModified, "sort.then-modified", "Then by date modified", [];
+    ThenByType, "sort.then-type", "Then by type", [];
+    ThenBySize, "sort.then-size", "Then by size", [];
     SortAscending, "sort.ascending", "Sort in ascending order", [];
     SortDescending, "sort.descending", "Sort in descending order", [];
     ToggleGroups, "view.groups", "Group or ungroup by the sort order", ["ctrl-g"];
@@ -106,6 +114,8 @@ commands! {
     Redo, "edit.redo", "Redo", ["ctrl-y"];
     Delete, "edit.delete", "Delete to the Recycle Bin", ["delete"];
     DeletePermanently, "edit.delete-permanently", "Delete permanently", ["shift-delete"];
+    RestoreFromBin, "bin.restore", "Restore the selected items of the Recycle Bin", [];
+    EmptyBin, "bin.empty", "Empty the Recycle Bin...", [];
     SelectAll, "edit.select-all", "Select all", ["ctrl-a"];
     InvertSelection, "edit.invert-selection", "Invert selection", [];
     NewItem, "new.item", "New: a folder, text file and more", [];
@@ -122,6 +132,7 @@ commands! {
     JoinParts, "tools.join", "Join the parts of a file", [];
     FindDuplicates, "tools.duplicates", "Find duplicate files...", [];
     MeasureSpace, "tools.space", "Show what uses the space here", [];
+    OrganizeFolder, "tools.organize", "Tidy up this folder with rules...", [];
     CompareFolders, "tools.compare-folders", "Compare and synchronize folders...", [];
     CompareFiles, "tools.compare-files", "Compare two files", [];
     ConvertImages, "tools.images", "Convert, resize or rotate pictures...", [];
@@ -166,6 +177,9 @@ impl Command {
             Self::NewItem => "New",
             Self::NewFolder => "Folder",
             Self::GoHome => "Home",
+            Self::ShowBin => "Recycle Bin",
+            Self::RestoreFromBin => "Restore",
+            Self::EmptyBin => "Empty the bin",
             Self::Delete => "Delete",
             Self::ViewDetails => "Details",
             Self::ViewList => "List",
@@ -206,6 +220,7 @@ impl Command {
             Self::Shred => "Shred",
             Self::FindDuplicates => "Duplicates",
             Self::MeasureSpace => "Space",
+            Self::OrganizeFolder => "Tidy up",
             Self::CompareFolders => "Compare",
             Self::ConvertImages => "Convert",
             Self::Checksums => "Checksums",

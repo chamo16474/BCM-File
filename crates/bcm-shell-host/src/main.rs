@@ -12,9 +12,11 @@ mod facts;
 mod menu;
 mod network;
 mod paste;
+mod rar;
 mod recycle;
 mod share;
 mod thumbnail;
+mod trash;
 mod unpack;
 
 use std::io::{BufRead, Write};
@@ -41,13 +43,12 @@ fn main() -> windows::core::Result<()> {
         let answered = ask::run(&server.to_string_lossy(), &question.to_string_lossy());
         std::process::exit(i32::from(!answered));
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == bcm_archive::host::ARGUMENT)
-    {
+    let first = std::env::args_os().nth(1).unwrap_or_default();
+    let has_password = first == bcm_archive::host::WITH_PASSWORD;
+    if first == bcm_archive::host::ARGUMENT || has_password {
         let path = std::env::args_os().nth(2).unwrap_or_default();
         // If the app is gone, there is nobody to tell.
-        let _ = unpack::run(std::path::Path::new(&path));
+        let _ = unpack::run(std::path::Path::new(&path), has_password);
         return Ok(());
     }
     // SAFETY: first COM call on this thread. It stays initialized until the process ends.
@@ -128,8 +129,24 @@ fn handle(request: Request) {
             }
         }
         Request::Restore(pairs) => {
-            for some in pairs.chunks(BATCH) {
+            for some in pairs.chunks(BATCH).take_while(|_| !is_stopped()) {
                 recycle::restore(some).iter().for_each(send);
+            }
+        }
+        Request::Bin => {
+            if let Err(error) = trash::while_busy(|| trash::list(|answer| send(&answer))) {
+                send(&Response::Failed(error.message()));
+            }
+        }
+        Request::RemoveFromBin(paths) => {
+            for some in paths.chunks(BATCH).take_while(|_| !is_stopped()) {
+                let answers = trash::while_busy(|| trash::remove(some));
+                answers.iter().for_each(send);
+            }
+        }
+        Request::EmptyBin => {
+            if let Err(error) = trash::while_busy(trash::empty) {
+                send(&Response::Failed(error.message()));
             }
         }
         Request::Menu(paths) => send_menu(menu::items(false, &paths)),

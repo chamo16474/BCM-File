@@ -4,6 +4,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod admin;
+mod apart;
+#[cfg(test)]
+mod apart_tests;
 mod appearance;
 mod archives;
 mod assets;
@@ -47,6 +50,9 @@ mod office;
 #[cfg(test)]
 mod online_tests;
 mod operations;
+mod organize;
+#[cfg(test)]
+mod organize_tests;
 mod pages;
 mod picture;
 mod placement;
@@ -59,6 +65,9 @@ mod search;
 mod settings_page;
 mod signal;
 mod sizes;
+mod spring;
+#[cfg(test)]
+mod spring_tests;
 mod symbols;
 mod tab;
 mod taskbar;
@@ -68,6 +77,9 @@ mod toolbar_editor;
 mod tools;
 #[cfg(test)]
 mod transfer_tests;
+mod trash;
+#[cfg(test)]
+mod trash_tests;
 mod typed;
 mod ui;
 mod updates;
@@ -76,16 +88,20 @@ mod views;
 mod wallpaper;
 #[cfg(test)]
 mod window_tests;
+mod zoom;
+#[cfg(test)]
+mod zoom_tests;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use bcm_core::provenance::AUTHOR;
 use bcm_core::settings::{Settings, SettingsFile};
-use gpui::{App, TitlebarOptions, WindowOptions, prelude::*, px, size, transparent_black};
-use gpui_component::{Root, Theme, ThemeRegistry};
+use gpui::{App, TaskExt as _};
+use gpui_component::{Theme, ThemeRegistry};
 
-use crate::browser::{Browser, Start};
+use crate::apart::Opening;
+use crate::browser::Start;
 
 const USAGE: &str = "\
 Usage: bcm-files [options] [folder ...]
@@ -227,29 +243,19 @@ fn main() -> ExitCode {
         .run(move |cx: &mut App| {
             init_components(cx);
             ui::bind_keys(&settings, cx);
-            let (bounds, display_id) = placement::restore(settings.session.window.as_ref(), cx);
-            let options = WindowOptions {
-                window_bounds: Some(bounds),
-                display_id,
-                window_min_size: Some(size(px(480.), px(320.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("BCM Files".into()),
-                    // The window draws its own title bar, so that it is one piece of glass.
-                    appears_transparent: true,
-                    ..Default::default()
-                }),
-                ..Default::default()
+            let place = placement::restore(settings.session.window.as_ref(), cx);
+            if let Some(calls) = calls {
+                apart::follow_calls(calls, cx);
+            }
+            let opening = Opening {
+                settings,
+                file,
+                start,
+                problem,
+                journals,
+                beside: false,
             };
-            cx.open_window(options, move |window, cx| {
-                let view =
-                    cx.new(|cx| Browser::new(settings, file, start, problem, journals, window, cx));
-                if let Some(calls) = calls {
-                    view.update(cx, |browser, cx| browser.follow_calls(calls, window, cx));
-                }
-                // Root paints an opaque background, which would hide what shines through.
-                cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
-            })
-            .detach_and_log_err(cx);
+            apart::open_window(opening, place, cx).detach_and_log_err(cx);
         });
     ExitCode::SUCCESS
 }

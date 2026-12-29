@@ -16,6 +16,7 @@ pub mod items;
 pub mod journal;
 pub mod plan;
 pub mod queue;
+pub mod rules;
 pub mod sizes;
 pub mod split;
 mod undo;

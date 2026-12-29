@@ -11,12 +11,13 @@ use bcm_ops::cloud::Keep;
 use bcm_shell_host::{NetworkAction, Request};
 use gpui::{Context, ScrollStrategy, Window};
 
-use crate::home::{home, is_home};
+use crate::home::{home, is_home, is_page};
 use crate::language::tr;
 use crate::launch;
 use crate::naming::Naming;
 use crate::pages::Page;
 use crate::remote;
+use crate::trash::{bin, is_bin};
 
 use super::{Browser, Overlay};
 
@@ -37,6 +38,11 @@ impl Browser {
             cx.notify();
             return;
         }
+        let in_bin = is_bin(&self.tab().path) && !self.acting_elsewhere;
+        if in_bin && self.run_in_bin(command, window, cx) {
+            cx.notify();
+            return;
+        }
         let settings = self.settings.clone();
         match command {
             Command::CommandPalette => {
@@ -50,7 +56,7 @@ impl Browser {
             }
             Command::Search => self.open_search(None, window, cx),
             Command::SearchHere => {
-                let folder = Some(self.tab().path.clone()).filter(|folder| !is_home(folder));
+                let folder = Some(self.tab().path.clone()).filter(|folder| !is_page(folder));
                 self.open_search(folder, window, cx);
             }
             Command::OpenSettings => self.open_settings(window, cx),
@@ -78,6 +84,10 @@ impl Browser {
                     false => at.saturating_sub(1),
                 };
                 self.move_tab(id, pane, to, window, cx);
+            }
+            Command::MoveTabToWindow => {
+                let id = self.tab().id;
+                self.take_apart(id, None, window, cx);
             }
             Command::CloseTab => {
                 let tab = self.panes[self.active_pane].active;
@@ -123,6 +133,11 @@ impl Browser {
                 self.focus_list(window, cx);
             }
             Command::GoHome | Command::Back | Command::Forward | Command::Up => {}
+            Command::ShowBin | Command::RestoreFromBin => {
+                self.navigate(bin(), window, cx);
+                self.focus_list(window, cx);
+            }
+            Command::EmptyBin => self.ask_to_empty_bin(window, cx),
             Command::Refresh => {
                 let id = self.tab().id;
                 self.forget_program_icons();
@@ -132,7 +147,7 @@ impl Browser {
             Command::GoToFolder => self.open_jump(window, cx),
             Command::EditPath => {
                 self.editing_path = true;
-                let text = match is_home(&self.tab().path) {
+                let text = match is_page(&self.tab().path) {
                     true => String::new(),
                     false => remote::text_of(&self.tab().path),
                 };
@@ -159,12 +174,18 @@ impl Browser {
             Command::ViewContent => self.change_view(cx, |view| view.mode = ViewMode::Content),
             Command::ViewGallery => self.change_view(cx, |view| view.mode = ViewMode::Gallery),
             Command::ViewColumns => self.change_view(cx, |view| view.mode = ViewMode::Columns),
+            Command::ViewLarger => self.zoom(true, None, cx),
+            Command::ViewSmaller => self.zoom(false, None, cx),
             Command::ToggleFlat => self.toggle_flat(cx),
             Command::ToggleFolderSizes => self.toggle_folder_sizes(cx),
             Command::SortByName => self.sort_by(SortKey::Name, cx),
             Command::SortByModified => self.sort_by(SortKey::Modified, cx),
             Command::SortByType => self.sort_by(SortKey::Type, cx),
             Command::SortBySize => self.sort_by(SortKey::Size, cx),
+            Command::ThenByName => self.sort_also_by(SortKey::Name, cx),
+            Command::ThenByModified => self.sort_also_by(SortKey::Modified, cx),
+            Command::ThenByType => self.sort_also_by(SortKey::Type, cx),
+            Command::ThenBySize => self.sort_also_by(SortKey::Size, cx),
             Command::SortAscending => self.change_view(cx, |view| view.descending = false),
             Command::SortDescending => self.change_view(cx, |view| view.descending = true),
             Command::ColumnStatus => self.toggle_column(Column::Status, cx),
@@ -263,6 +284,7 @@ impl Browser {
             Command::JoinParts => self.join_parts(window, cx),
             Command::FindDuplicates => self.ask_duplicates(window, cx),
             Command::MeasureSpace => self.measure_space(window, cx),
+            Command::OrganizeFolder => self.open_organize(window, cx),
             Command::CompareFolders => self.ask_compare_folders(window, cx),
             Command::CompareFiles => self.compare_files(window, cx),
             Command::RenameWithPlugin => self.ask_plugins(window, cx),
@@ -380,6 +402,7 @@ pub fn works_in_archives(command: Command) -> bool {
             | Command::JoinParts
             | Command::FindDuplicates
             | Command::MeasureSpace
+            | Command::OrganizeFolder
             | Command::CompareFolders
             | Command::CompareFiles
             | Command::ConvertImages

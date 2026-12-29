@@ -12,7 +12,7 @@ use bcm_core::settings::Settings;
 use bcm_fs::entry::Entry;
 
 use crate::group::{Order, Shown};
-use crate::home::is_home;
+use crate::home::is_page;
 use crate::tab::{LoadState, Tab};
 
 const MOST_FOLDERS: usize = 30;
@@ -33,7 +33,7 @@ pub struct Visited(VecDeque<Folder>);
 
 /// Archives can need a password, and the flat view can be very long.
 fn is_usual(tab: &Tab) -> bool {
-    !tab.flat && tab.archive.is_none() && !is_home(&tab.path)
+    !tab.flat && tab.archive.is_none() && !is_page(&tab.path)
 }
 
 impl Visited {

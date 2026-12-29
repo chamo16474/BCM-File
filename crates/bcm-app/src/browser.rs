@@ -30,11 +30,13 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
+use crate::apart::Opening;
 use crate::appearance::{Conditions, Palette};
 use crate::archives::{self, Archives};
 use crate::columns::MovedBorder;
 use crate::conflicts::Choosing;
 use crate::context::{self, ContextMenu};
+use crate::drag::Source;
 use crate::form::Form;
 use crate::history::{self, History, Shell};
 use crate::home::home;
@@ -48,12 +50,15 @@ use crate::remote::Remote;
 use crate::repository::Repository;
 use crate::search::{self, Finder};
 use crate::settings_page::SettingsPage;
+use crate::spring::Spring;
 use crate::tab::{Pick, Tab};
 use crate::taskbar::Taskbar;
 use crate::tasks::Task;
+use crate::trash::{self, Trash};
 use crate::typed::Typed;
 use crate::views::Level;
 use crate::wallpaper::Wallpaper;
+use crate::zoom::Wheel;
 
 use visited::Visited;
 
@@ -132,6 +137,8 @@ pub struct Start {
 pub struct Browser {
     pub settings: Settings,
     file: Arc<Mutex<SettingsFile>>,
+    pub settings_path: PathBuf,
+    pub journals: PathBuf,
     /// The newest settings. A save always writes these, so saves cannot go backwards.
     latest: Arc<Mutex<Settings>>,
     pub workers: Arc<Workers>,
@@ -158,6 +165,8 @@ pub struct Browser {
     pub editing_path: bool,
     pub filtering: bool,
     pub resizing_sidebar: bool,
+    /// Turned with Ctrl, for larger and smaller items.
+    pub wheel: Wheel,
     pub moved_border: Option<MovedBorder>,
     pub message: Option<SharedString>,
     pub path_input: Entity<InputState>,
@@ -190,6 +199,10 @@ pub struct Browser {
     pub acting_on_file: bool,
     /// What is being dragged inside the window.
     pub dragged: Vec<PathBuf>,
+    pub dragged_from: Option<Source>,
+    pub spring: Spring,
+    /// A tab that is dragged and has left the window.
+    pub tab_outside: Option<u64>,
     pub history: History,
     /// The items to be deleted cannot go to the Recycle Bin.
     pub no_bin: bool,
@@ -248,6 +261,9 @@ pub struct Browser {
     pub waiting_pages: Vec<Page>,
     pub results_scroll: UniformListScrollHandle,
     pub archives: Archives,
+    pub trash: Trash,
+    /// Jobs that are only a part of an action. Who has started them remembers all of it.
+    pub grouped: HashSet<u64>,
     pub remote: Remote,
     /// Copied items that cannot be on the clipboard.
     pub copied: Option<Copied>,
@@ -297,15 +313,15 @@ impl Browser {
         ]
     }
 
-    pub fn new(
-        settings: Settings,
-        file: SettingsFile,
-        start: Start,
-        problem: Option<String>,
-        journals: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Opening {
+            settings,
+            file,
+            start,
+            problem,
+            journals,
+            beside,
+        } = opening;
         crate::language::set(settings.language);
         crate::direction::set(settings.right_to_left, cx);
         let mut input = |placeholder: &'static str| {
@@ -342,6 +358,7 @@ impl Browser {
         let mut this = Self {
             latest: Arc::new(Mutex::new(settings.clone())),
             settings,
+            settings_path: file.path().to_owned(),
             file: Arc::new(Mutex::new(file)),
             workers: Arc::new(Workers::new(SLOW)),
             panes: Vec::new(),
@@ -364,6 +381,7 @@ impl Browser {
             editing_path: false,
             filtering: false,
             resizing_sidebar: false,
+            wheel: Wheel::default(),
             moved_border: None,
             message: problem.map(Into::into),
             path_input,
@@ -388,6 +406,8 @@ impl Browser {
             acting_elsewhere: false,
             acting_on_file: false,
             dragged: Vec::new(),
+            dragged_from: None,
+            spring: Spring::default(),
             history: History::default(),
             no_bin: false,
             following: false,
@@ -427,26 +447,40 @@ impl Browser {
             waiting_pages: Vec::new(),
             results_scroll: UniformListScrollHandle::new(),
             archives: Archives::default(),
+            grouped: HashSet::new(),
+            // Its own process, so that a full bin does not hold up deleting.
+            trash: Trash::new(Arc::new(trash::Windows(Arc::new(Mutex::new(
+                history::shell_client(),
+            ))))),
             remote: Remote::default(),
             copied: None,
             window: window.window_handle(),
             data_folder: journals.parent().map(Path::to_owned).unwrap_or_default(),
             known: Vec::new(),
+            tab_outside: None,
+            journals: journals.clone(),
             _subscriptions: subscriptions,
         };
         let search = start.search.clone();
-        this.restore_session(start, cx);
+        match beside {
+            true => this.add_pane(vec![home()], 0, cx),
+            false => this.restore_session(start, cx),
+        }
         this.apply_theme(window, cx);
         this.find_places(cx);
         this.watch_devices(cx);
         this.load_marks(cx);
         this.follow_windows(window, cx);
         this.focus_list(window, cx);
-        this.clean_up_after_crash(journals, window, cx);
+        if !beside {
+            this.clean_up_after_crash(journals, window, cx);
+        }
         this.start_index(cx);
         this.warm_menu(cx);
-        this.look_for_crashes(window, cx);
-        if this.settings.check_updates {
+        if !beside {
+            this.look_for_crashes(window, cx);
+        }
+        if !beside && this.settings.check_updates {
             this.check_for_updates(false, window, cx);
         }
         if let Some(text) = search {
@@ -686,6 +720,13 @@ impl Browser {
 
     /// Closes whatever is open on top: overlay, path editor, then filter.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Whatever is dragged stays where it was.
+        if cx.stop_active_drag(window) {
+            self.dragged.clear();
+            self.spring.release();
+            cx.notify();
+            return;
+        }
         if matches!(self.overlay, Overlay::Question(_) | Overlay::Conflicts) {
             // Only an answer lets the operation continue.
             return;
@@ -705,6 +746,9 @@ impl Browser {
             self.form = None;
             self.close_menu();
             self.stop_search();
+            if self.overlay != Overlay::Page && self.back_to_rules(window, cx) {
+                return;
+            }
             // Something that was opened above a recovery key does not close the key.
             if self.overlay == Overlay::Page || !self.shows_key() {
                 self.close_page(window, cx);
@@ -787,10 +831,11 @@ impl Browser {
     }
 
     pub fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
-        self.change_view(cx, |view| {
-            view.descending = view.sort == key && !view.descending;
-            view.sort = key;
-        });
+        self.change_view(cx, |view| view.sort_by(key));
+    }
+
+    pub fn sort_also_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        self.change_view(cx, |view| view.sort_also_by(key));
     }
 
     fn toggle_column(&mut self, column: Column, cx: &mut Context<Self>) {

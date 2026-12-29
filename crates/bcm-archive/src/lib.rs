@@ -28,6 +28,9 @@ pub enum Error {
     PasswordNeeded,
     #[error("The password is wrong")]
     WrongPassword,
+    /// Old formats cannot tell these two apart.
+    #[error("The password is wrong, or the archive is damaged")]
+    WrongOrDamaged,
     #[error("Cancelled")]
     Cancelled,
     #[error("There is not enough free space")]
@@ -38,6 +41,16 @@ pub enum Error {
     Refused(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
+}
+
+impl Error {
+    /// True if another password may help.
+    pub fn is_about_password(&self) -> bool {
+        matches!(
+            self,
+            Self::PasswordNeeded | Self::WrongPassword | Self::WrongOrDamaged
+        )
+    }
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

@@ -14,11 +14,12 @@ use gpui_component::ActiveTheme;
 use crate::browser::Browser;
 use crate::direction::{Directed as _, is_right_to_left};
 use crate::format;
-use crate::home::{is_home, works_at_home};
+use crate::home::{is_home, is_page, works_on_page};
 use crate::language::tr;
 use crate::launch;
 use crate::motion::{Felt, Nudge};
 use crate::network;
+use crate::trash::is_bin;
 use crate::ui::{DOWN, button, command_icon, feeling_button, icon};
 
 /// Always visible, so that nobody can lose the way back to the settings.
@@ -80,8 +81,11 @@ impl Browser {
     /// Whether the command can do something now. Others are drawn faintly.
     pub fn is_enabled(&self, command: Command) -> bool {
         let tab = self.tab();
-        if is_home(&tab.path) && !works_at_home(command) {
+        if is_page(&tab.path) && !works_on_page(&tab.path, command) {
             return false;
+        }
+        if is_bin(&tab.path) && matches!(command, Command::Delete | Command::DeletePermanently) {
+            return !self.trash.chosen().is_empty();
         }
         if is_server(&tab.path) && !network::works(command) {
             return false;
@@ -109,7 +113,11 @@ impl Browser {
     /// Whether the command is a switch that is on.
     pub fn is_on(&self, command: Command) -> bool {
         let view = &self.tab().view;
-        if command == Command::GoHome || is_home(&self.tab().path) && !works_at_home(command) {
+        let path = &self.tab().path;
+        if command == Command::ShowBin {
+            return is_bin(path);
+        }
+        if command == Command::GoHome || is_page(path) && !works_on_page(path, command) {
             return command == Command::GoHome && is_home(&self.tab().path);
         }
         match command {
@@ -125,6 +133,11 @@ impl Browser {
             Command::SortByModified => view.sort == SortKey::Modified,
             Command::SortByType => view.sort == SortKey::Type,
             Command::SortBySize => view.sort == SortKey::Size,
+            // The first column is not used "then".
+            Command::ThenByName => view.order_of(SortKey::Name).is_some_and(|o| o.0 > 0),
+            Command::ThenByModified => view.order_of(SortKey::Modified).is_some_and(|o| o.0 > 0),
+            Command::ThenByType => view.order_of(SortKey::Type).is_some_and(|o| o.0 > 0),
+            Command::ThenBySize => view.order_of(SortKey::Size).is_some_and(|o| o.0 > 0),
             Command::SortAscending => !view.descending,
             Command::SortDescending => view.descending,
             Command::ViewGallery => view.mode == ViewMode::Gallery,
@@ -342,7 +355,7 @@ impl Browser {
             return;
         };
         let (folder, paths) = (self.tab().path.clone(), self.tab().marked_paths());
-        if is_home(&folder) {
+        if is_page(&folder) {
             self.message = Some("Open a folder first.".into());
             return;
         }

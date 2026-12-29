@@ -509,11 +509,8 @@ fn another_start_opens_tabs_in_this_window(cx: &mut TestAppContext) {
     let mut window = open(cx, &["one/x.txt", "one/y.txt", "two/"]);
     let from = window.root.join("from");
     let calls = crate::instance::Calls::default();
-    let browser = window.browser.clone();
     let heard = calls.clone();
-    window.update(|window, cx| {
-        browser.update(cx, |this, cx| this.follow_calls(heard, window, cx));
-    });
+    window.update(|_, cx| crate::apart::follow_calls(heard, cx));
     calls.call(Start {
         folders: vec![from.join("two")],
         select: Some(from.join("one").join("y.txt")),

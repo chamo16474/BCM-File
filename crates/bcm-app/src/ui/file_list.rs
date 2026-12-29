@@ -33,13 +33,31 @@ use crate::marks::{dot, signs};
 use crate::remote::is_remote;
 use crate::repository::letter_color;
 use crate::sizes;
+use crate::spring::Target;
 use crate::symbols::symbol;
 use crate::tab::{LoadState, Pick};
+use crate::trash::is_bin;
 
 use super::{CLOUD, button, command_icon, icon};
 
 const CHECK: &str = "\u{e73e}";
 const KEPT: &str = "\u{e930}";
+
+/// The title of a column for a screen reader, with its place in the order.
+fn spoken_title(text: &str, order: Option<(usize, bool)>, columns: usize) -> String {
+    let Some((place, descending)) = order else {
+        return text.to_owned();
+    };
+    let direction = tr(if descending {
+        "descending"
+    } else {
+        "ascending"
+    });
+    match columns {
+        1 => format!("{text}, {direction}"),
+        _ => format!("{text}, {}, {direction}", place + 1),
+    }
+}
 
 impl Browser {
     /// How wide the list of a pane is, inside its border.
@@ -76,6 +94,10 @@ impl Browser {
         }
         if is_home(&self.tab().path) {
             self.on_home_key(event, window, cx);
+            return;
+        }
+        if is_bin(&self.tab().path) {
+            self.on_bin_key(event, window, cx);
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -185,14 +207,14 @@ impl Browser {
         } else {
             cx.theme().border
         };
-        let at_home = is_home(&tab.path);
+        let (at_home, in_bin) = (is_home(&tab.path), is_bin(&tab.path));
         let empty = tab.state == LoadState::Ready
             && tab.shown.order.is_empty()
             && tab.filter.is_empty()
             && tab.archive.is_none()
             && !is_server(&tab.path);
         let message = match &tab.state {
-            _ if at_home => None,
+            _ if at_home || in_bin => None,
             LoadState::Failed(error) => Some(error.clone()),
             LoadState::Slow => Some("This location is not responding yet.".to_owned()),
             LoadState::Loading if tab.entries.is_empty() => None,
@@ -269,6 +291,7 @@ impl Browser {
                 })
                 .into_any_element(),
             None if at_home => self.render_home(pane, window, cx),
+            None if in_bin => self.render_bin(pane, window, cx),
             // The gallery and the columns have other parts too, so they mark their empty space.
             None => match tab.view.mode {
                 ViewMode::Gallery => self.render_gallery(pane, window, cx),
@@ -329,10 +352,13 @@ impl Browser {
                             this.open_menu(About::Folder, None, event.position, window, cx);
                         }),
                     )
-                    .when(tab.view.mode == ViewMode::Details && !at_home, |list| {
-                        list.child(self.render_header(pane, window, cx))
-                    })
-                    .child(content),
+                    .when(
+                        tab.view.mode == ViewMode::Details && !at_home && !in_bin,
+                        |list| list.child(self.render_header(pane, window, cx)),
+                    )
+                    .child(content)
+                    .relative()
+                    .child(self.catch_wheel(pane, cx)),
             )
             .child(self.render_status(pane, cx))
     }
@@ -346,18 +372,25 @@ impl Browser {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let title = |id: usize, text: &'static str, key: Option<SortKey>| {
             let text = tr(text);
-            let arrow = (key == Some(tab.view.sort)).then(|| {
-                icon(if tab.view.descending {
-                    "\u{e70d}"
-                } else {
-                    "\u{e70e}"
-                })
-                .text_size(px(9.))
+            let order = key.and_then(|key| tab.view.order_of(key));
+            let arrow = order.map(|(place, descending)| {
+                let arrow = if descending { "\u{e70d}" } else { "\u{e70e}" };
+                div()
+                    .row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(1.))
+                    .child(icon(arrow).text_size(px(9.)))
+                    // One column alone needs no number.
+                    .when(!tab.view.then.is_empty(), |arrow| {
+                        arrow.child(div().text_xs().child(format!("{}", place + 1)))
+                    })
             });
+            let spoken = spoken_title(&text, order, tab.view.then.len() + 1);
             div()
                 .id(("header", id))
                 .role(Role::ColumnHeader)
-                .aria_label(text.clone())
+                .aria_label(spoken)
                 .row()
                 .items_center()
                 .gap_1()
@@ -365,12 +398,15 @@ impl Browser {
                 .child(text)
                 .children(arrow)
                 .when_some(key, |header, key| {
-                    header
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                    header.cursor_pointer().on_click(cx.listener(
+                        move |this, event: &gpui::ClickEvent, window, cx| {
                             this.activate_pane(pane, window, cx);
-                            this.sort_by(key, cx);
-                        }))
+                            match event.modifiers().shift {
+                                true => this.sort_also_by(key, cx),
+                                false => this.sort_by(key, cx),
+                            }
+                        },
+                    ))
                 })
         };
         let over = cx.theme().list_active;
@@ -420,7 +456,11 @@ impl Browser {
             .border_b_1()
             .border_color(cx.theme().border)
             .text_color(cx.theme().muted_foreground)
-            .child(title(0, "Name", Some(SortKey::Name)).flex_1())
+            .child(
+                title(0, "Name", Some(SortKey::Name))
+                    .debug_selector(|| "header-Name".into())
+                    .flex_1(),
+            )
             .children(columns)
     }
 
@@ -435,6 +475,7 @@ impl Browser {
             title,
             sizes::item_height(&self.settings, tab.view.mode),
         );
+        tab.follow_held(&heights, window);
         let scroll = tab.scroll.clone();
         div()
             .flex_1()
@@ -637,6 +678,8 @@ impl Browser {
             })
             .when(entry.is_dir(), |item| {
                 let (inside, outside) = (tab.path.join(&entry.name), tab.path.join(&entry.name));
+                let target = Target::Folder(Some(pane), inside.clone());
+                let item = item.relative().child(self.spring_over(target, cx));
                 item.drag_over::<Dragged>(move |style, _, _, _| style.bg(active))
                     .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(active))
                     .on_drop(cx.listener(move |this, _: &Dragged, window, cx| {
@@ -853,6 +896,7 @@ impl Browser {
         let mut text = match tab.state {
             LoadState::Slow | LoadState::Failed(_) => String::new(),
             _ if is_home(&tab.path) => String::new(),
+            _ if is_bin(&tab.path) => self.bin_status(),
             // A refresh behind a complete list says nothing.
             LoadState::Loading if !tab.complete => tr("Loading...").to_string(),
             _ if count == 1 => tr("1 item").to_string(),

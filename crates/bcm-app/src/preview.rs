@@ -33,7 +33,7 @@ use crate::context::menu_client;
 use crate::direction::Directed as _;
 use crate::format;
 use crate::history::Shell;
-use crate::home::is_home;
+use crate::home::is_page;
 use crate::language::tr;
 use crate::motion::{self, CALM};
 use crate::operations::items_text;
@@ -572,7 +572,7 @@ impl Browser {
         let tab = self.tab();
         let selected = tab.selected.is_some() || !tab.marked.is_empty();
         let special = tab.archive.is_some()
-            || is_home(&tab.path)
+            || is_page(&tab.path)
             || is_remote(&tab.path)
             || is_server(&tab.path);
         if !self.settings.show_preview || selected || special {

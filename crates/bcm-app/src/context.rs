@@ -27,7 +27,7 @@ use crate::browser::{Browser, Overlay, lock};
 use crate::direction::Directed as _;
 use crate::format;
 use crate::history;
-use crate::home::is_home;
+use crate::home::is_page;
 use crate::language::tr;
 use crate::media::Media;
 use crate::motion::Appearing as _;
@@ -35,6 +35,7 @@ use crate::naming::Naming;
 use crate::network;
 use crate::picture::render_image;
 use crate::remote;
+use crate::trash::{bin, is_bin};
 use crate::ui::{command_icon, icon};
 use crate::vault::is_locked;
 
@@ -124,6 +125,7 @@ const TOOLS: Part = Sub(
         Command::Checksums,
         Command::CompareFiles,
         Command::CompareFolders,
+        Command::OrganizeFolder,
         Command::SplitFile,
         Command::JoinParts,
         Command::RenameWithPlugin,
@@ -219,6 +221,7 @@ const VIEWS: &[&[Part]] = &[
         Named("Gallery", Command::ViewGallery),
         Named("Columns", Command::ViewColumns),
     ],
+    &[One(Command::ViewLarger), One(Command::ViewSmaller)],
     &[
         Named("Preview pane", Command::TogglePreview),
         Named("Hidden files", Command::ToggleHidden),
@@ -237,6 +240,12 @@ const ORDERS: &[&[Part]] = &[
     &[
         Named("Ascending", Command::SortAscending),
         Named("Descending", Command::SortDescending),
+    ],
+    &[
+        One(Command::ThenByName),
+        One(Command::ThenByModified),
+        One(Command::ThenByType),
+        One(Command::ThenBySize),
     ],
     &[Named("In groups", Command::ToggleGroups)],
 ];
@@ -257,6 +266,12 @@ const FOUND: &[&[Part]] = &[
     &[One(Command::Open), One(Command::ShowInFolder), OpenWith],
     &[One(Command::CopyPath)],
     &[One(Command::Properties)],
+];
+/// Deleted items, and the empty space beside them.
+const DELETED: &[&[Part]] = &[
+    &[Named("Restore", Command::RestoreFromBin)],
+    &[One(Command::DeletePermanently), One(Command::SelectAll)],
+    &[One(Command::EmptyBin)],
 ];
 const PLACE: &[&[Part]] = &[
     &[
@@ -772,7 +787,10 @@ impl Browser {
         };
         let listed = is_server(&self.tab().path) && !matches!(about, About::Place);
         let none: &[Command] = &[];
+        let of_bin = is_bin(place.unwrap_or(&self.tab().path));
         let (paths, top, groups) = match about {
+            About::Items if of_bin => (vec![bin()], none, DELETED),
+            About::Folder | About::Place if of_bin => (vec![bin()], none, &DELETED[2..]),
             About::Items if packed => (self.tab().marked_paths(), none, PACKED),
             About::Folder if packed => (vec![self.tab().path.clone()], none, &PACKED[1..]),
             About::Items if listed => (self.tab().marked_paths(), none, SHARES),
@@ -789,7 +807,7 @@ impl Browser {
                 (found, ITEM_TOP, FOUND)
             }
         };
-        if paths.is_empty() || paths.iter().any(|path| is_home(path)) {
+        if paths.is_empty() || !of_bin && paths.iter().any(|path| is_page(path)) {
             return;
         }
         let folders = match about {
@@ -809,6 +827,7 @@ impl Browser {
             Command::TestArchive => archives && paths.len() == 1,
             Command::Delete => about != About::Folder,
             Command::MeasureSpace => folders && paths.len() == 1,
+            Command::OrganizeFolder => about == About::Folder,
             Command::CompareFolders => folders && paths.len() == 2,
             Command::CompareFiles => !folders && paths.len() == 2,
             Command::Checksums => !folders,
@@ -843,7 +862,8 @@ impl Browser {
         let fitting: Vec<Command> = Command::ALL.iter().copied().filter(fitting).collect();
         let id = self.new_id();
         let too_many = paths.len() > MOST_ITEMS;
-        let no_windows = packed || remote || server || matches!(about, About::View | About::Sort);
+        let no_windows =
+            of_bin || packed || remote || server || matches!(about, About::View | About::Sort);
         let only_new = about == About::New;
         let inside = only_new || about == About::Folder;
         // One program is started for all files, which Windows offers only for one type.

@@ -93,14 +93,22 @@ impl Choosing {
             return None;
         }
         let count = self.plan.questions.len();
-        let fits = self.plan.fits(&self.answers);
+        let small = self.plan.too_small(&self.answers);
+        let fits = small.is_none();
         let mut lines = Vec::new();
-        if !fits {
-            lines.push(format!(
-                "This needs {}, but only {} are free there.",
-                format::bytes(self.plan.needed(&self.answers)),
-                format::bytes(self.plan.free.unwrap_or(0)),
-            ));
+        if let Some((drive, needed)) = small {
+            let (needed, free) = (
+                format::bytes(needed),
+                format::bytes(drive.free.unwrap_or(0)),
+            );
+            lines.push(match &drive.root {
+                // Rules can move files to several drives.
+                Some(root) if self.plan.drives.len() > 1 => {
+                    let root = root.to_string_lossy();
+                    format!("{root} needs {needed}, but only {free} are free there.")
+                }
+                _ => format!("This needs {needed}, but only {free} are free there."),
+            });
         }
         if count == 0 {
             return Some(Dialog {

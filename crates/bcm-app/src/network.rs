@@ -35,11 +35,17 @@ pub fn works(command: Command) -> bool {
             | Command::ViewContent
             | Command::ViewGallery
             | Command::ViewColumns
+            | Command::ViewLarger
+            | Command::ViewSmaller
             | Command::SortMenu
             | Command::SortByName
             | Command::SortByModified
             | Command::SortByType
             | Command::SortBySize
+            | Command::ThenByName
+            | Command::ThenByModified
+            | Command::ThenByType
+            | Command::ThenBySize
             | Command::SortAscending
             | Command::SortDescending
             | Command::ToggleGroups
@@ -50,6 +56,8 @@ pub fn works(command: Command) -> bool {
             | Command::ColumnCreated
             | Command::ResetColumns
     ) || works_at_home(command) && command != Command::SearchHere
+        // Those are for another place.
+        && command != Command::RestoreFromBin
 }
 
 /// Whether this is a server, or everything that one of its shares has.

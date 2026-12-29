@@ -14,6 +14,10 @@ reviewed it.
   shortcuts, and start. It installs for the current user, without administrator rights, and needs no
   other downloads. For 64-bit Windows 11, or Windows 10 22H2. `/silent` installs without questions.
 
+- **ARM64:** the files with `-arm64` in their names are for computers with an ARM processor. The others run there
+  too, but slower. Entries of other programs in the menu of Windows need extensions for ARM64 there. This version has
+  not been tried on such a computer yet.
+
 Both are made by `cargo xtask package`, and are attached to every successful run of the CI. The
 programs are not signed yet, so Windows shows a warning.
 
@@ -38,6 +42,8 @@ programs are not signed yet, so Windows shows a warning.
 
 ## Build
 Needs the Rust version in `rust-toolchain.toml` and the Visual Studio Build Tools for C++.
+For ARM64 on another computer: `rustup target add aarch64-pc-windows-msvc`, the C++ build tools for ARM64, and then
+`cargo xtask package --arm64`.
 
 ```text
 cargo run --release --bin bcm-files     start it

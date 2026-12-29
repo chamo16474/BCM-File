@@ -21,6 +21,7 @@ use crate::language::tr;
 use crate::remote::is_remote;
 use crate::symbols::{of_known, symbol};
 use crate::tab::name_of;
+use crate::trash::is_bin;
 use crate::ui::{button, icon};
 
 /// A server name cannot contain a colon, so this is never the path of a real folder.
@@ -53,6 +54,7 @@ pub fn works_at_home(command: Command) -> bool {
             | Command::CloseTab
             | Command::NextTab
             | Command::PreviousTab
+            | Command::MoveTabToWindow
             | Command::ToggleDualPane
             | Command::AddPane
             | Command::ClosePane
@@ -61,6 +63,9 @@ pub fn works_at_home(command: Command) -> bool {
             | Command::SaveWorkspace
             | Command::ShowWorkspaces
             | Command::GoHome
+            | Command::ShowBin
+            | Command::RestoreFromBin
+            | Command::EmptyBin
             | Command::Back
             | Command::Forward
             | Command::Up
@@ -92,6 +97,24 @@ pub fn works_at_home(command: Command) -> bool {
     )
 }
 
+/// True for the pages that are shown in a tab but have no folder behind them.
+pub fn is_page(path: &Path) -> bool {
+    is_home(path) || is_bin(path)
+}
+
+/// Whether the command makes sense while this page is shown.
+pub fn works_on_page(path: &Path, command: Command) -> bool {
+    works_at_home(command)
+        || is_bin(path)
+            && matches!(
+                command,
+                Command::SelectAll
+                    | Command::InvertSelection
+                    | Command::Delete
+                    | Command::DeletePermanently
+            )
+}
+
 /// The used part of a drive from zero to one, and whether it is almost full.
 pub fn fullness(drive: &Drive) -> Option<(f32, bool)> {
     let space = drive.space?;
@@ -121,7 +144,7 @@ impl Browser {
     /// True, with a message, if the command needs a folder and the Home page is shown.
     pub fn refuse_at_home(&mut self, command: Command) -> bool {
         let other = self.other_pane();
-        let other = other.is_some_and(|pane| is_home(&pane.tabs[pane.active].path));
+        let other = other.is_some_and(|pane| is_page(&pane.tabs[pane.active].path));
         let uses_other = matches!(
             command,
             Command::CopyToOtherPane
@@ -129,8 +152,9 @@ impl Browser {
                 | Command::ExtractToOtherPane
                 | Command::CompareFolders
         );
-        let here = is_home(&self.tab().path) && self.acting_on.is_none();
-        let refused = here && !works_at_home(command) || uses_other && other;
+        let path = &self.tab().path;
+        let here = is_page(path) && self.acting_on.is_none();
+        let refused = here && !works_on_page(path, command) || uses_other && other;
         if refused {
             self.message = Some("Open a folder first.".into());
         }

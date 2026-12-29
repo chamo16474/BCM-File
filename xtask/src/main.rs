@@ -13,7 +13,8 @@ const USAGE: &str = "Usage: cargo xtask <command>
   fingerprint                   Print the ownership fingerprint for a secret phrase
   measure-opening [options]     Compare how fast folders open with File Explorer.
                                 --help shows the options
-  package                       Build the portable ZIP and the setup program
+  package [--arm64 | --all]     Build the portable ZIP and the setup program, for this kind of
+                                computer, for ARM64, or for x64 and ARM64 together
   update-key                    Make the key that signs updates
   verify-signature [--release]  Check the author signature; --release also checks
                                 the built executables and the real fingerprint";
@@ -24,7 +25,9 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["fingerprint"] => fingerprint::run(),
         ["measure-opening", ..] => opening::run(&args[1..]),
-        ["package"] => package::run(),
+        ["package"] => package::run(&[package::HERE]),
+        ["package", "--arm64"] => package::run(&[package::ARM64]),
+        ["package", "--all"] => package::run(&[package::X64, package::ARM64]),
         ["update-key"] => update_key::run(),
         ["verify-signature"] => signature::run(false),
         ["verify-signature", "--release"] => signature::run(true),

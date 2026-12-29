@@ -95,7 +95,9 @@ impl Journal {
             .sources
             .iter()
             .any(|source| source.parent() == Some(&operation.destination));
-        if matches!(operation.kind, Kind::Copy | Kind::Move) && !beside {
+        // Rules have a target for each file, which is not noted. They make a new plan next time.
+        let known = operation.targets.is_empty() && !beside;
+        if matches!(operation.kind, Kind::Copy | Kind::Move) && known {
             journal.write(&Record::Begun(operation.clone()))?;
         }
         Ok(journal)
@@ -474,6 +476,23 @@ mod tests {
             assert_eq!(unfinished.len(), 1);
             assert_eq!(unfinished[0].resume, Some(expected), "{before:?}");
         }
+    }
+
+    #[test]
+    fn rules_are_cleaned_up_but_not_offered_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let journals = folder.path().join("journal");
+        // Not beside each other, so this is only about the targets.
+        let sources = vec![folder.path().join("from/a")];
+        let mut operation = Operation::new(Kind::Move, sources, folder.path().join("to"));
+        operation.targets = vec![folder.path().join("to/b")];
+        let mut journal = Journal::begin(&journals, &operation).unwrap();
+        let part = journal.temporary(folder.path()).unwrap();
+        std::fs::write(&part, "x").unwrap();
+        drop(journal);
+        let recovered = recover(&journals).unwrap();
+        assert_eq!((recovered.removed, recovered.unfinished.len()), (1, 0));
+        assert!(!part.exists());
     }
 
     #[test]

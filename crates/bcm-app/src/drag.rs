@@ -25,6 +25,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, 
 use windows::Win32::UI::Shell::{SHCreateDataObject, SHDoDragDrop};
 use windows::core::{Error, Result};
 
+use crate::archives::Place;
 use crate::browser::Browser;
 use crate::clipboard::encode;
 use crate::operations::items_text;
@@ -33,6 +34,14 @@ use crate::remote;
 /// What GPUI drags. The paths are in `Browser::dragged`.
 #[derive(Clone, Copy, Debug)]
 pub struct Dragged;
+
+/// Where files are dragged from. Another folder can be open by now.
+pub struct Source {
+    pub folder: PathBuf,
+    pub archive: Option<Place>,
+    /// Other programs may have them.
+    leaves: bool,
+}
 
 /// A tab that is dragged to another place, by its number.
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +94,17 @@ fn kind_of_drop(sources: &[PathBuf], target: &Path, control: bool, shift: bool) 
 impl Browser {
     pub fn start_drag(&mut self, cx: &mut App) -> gpui::Entity<Ghost> {
         self.dragged = self.tab().marked_paths();
+        let folder = &self.tab().path;
+        // Other programs cannot read what is inside an archive or on a server. And none should
+        // move everything out of a share.
+        let archive = self.tab().archive.clone();
+        let stays = archive.is_some() || remote::is_remote(folder) || is_server(folder);
+        self.dragged_from = Some(Source {
+            folder: folder.clone(),
+            archive,
+            leaves: !stays,
+        });
+        self.spring.release();
         self.pressed_name = None;
         let text = format!(
             "{}. Hold Ctrl to copy, Shift to move",
@@ -103,15 +123,12 @@ impl Browser {
         if event.bounds.contains(&event.event.position) || self.dragged.is_empty() {
             return;
         }
-        let folder = &self.tab().path;
-        if self.tab().archive.is_some() || remote::is_remote(folder) || is_server(folder) {
-            // Other programs cannot read what is inside an archive or on a server. And none
-            // should move everything out of a share.
+        let source = self.dragged_from.as_ref().filter(|source| source.leaves);
+        let Some(source) = source.map(|source| source.folder.clone()) else {
             return;
-        }
+        };
         cx.stop_active_drag(window);
         let paths = std::mem::take(&mut self.dragged);
-        let source = self.tab().path.clone();
         // The Windows drag handles window messages until the button is released, so it must
         // start after this handler has returned and nothing here is in use.
         cx.spawn(async move |this, cx| {

@@ -28,6 +28,7 @@ use crate::inside::Inside;
 use crate::language::tr;
 use crate::marks::Marked;
 use crate::operations::items_text;
+use crate::organize::Organize;
 use crate::repository::Changes;
 use crate::tab::name_of;
 use crate::ui::{button, icon};
@@ -54,6 +55,8 @@ pub enum Page {
     Recovery(Box<Recovery>),
     /// The contents of a locked file.
     Inside(Box<Inside>),
+    /// Rules, and what they would do in a folder.
+    Organize(Organize),
 }
 
 pub struct Lines {
@@ -346,6 +349,7 @@ impl Browser {
             Some(Page::Workspaces) => "Workspaces".into(),
             Some(Page::Recovery(_)) => "Locked".into(),
             Some(Page::Inside(page)) => format!("Inside {}", name_of(page.opened.path())),
+            Some(Page::Organize(page)) => format!("Tidy up {}", name_of(&page.folder)),
             None => String::new(),
         }
     }
@@ -364,6 +368,7 @@ impl Browser {
             Page::Workspaces => self.render_workspaces(cx),
             Page::Recovery(page) => self.render_recovery(page, cx),
             Page::Inside(page) => self.render_inside(page, cx),
+            Page::Organize(page) => self.render_organize(page, cx),
         };
         let head = div()
             .row()

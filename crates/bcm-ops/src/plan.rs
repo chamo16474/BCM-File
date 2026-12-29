@@ -7,11 +7,13 @@
 //! other programs can change the folders meanwhile.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use bcm_fs::disk;
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::{Cancel, list};
+use bcm_fs::path::root;
 
 use crate::engine::{Choice, Conflict, Details, Kind, Operation};
 use crate::win::Item;
@@ -56,24 +58,48 @@ impl Question {
 pub struct Plan {
     /// Everything to copy, with what the questions are about.
     pub bytes: u64,
-    /// Room at the destination. `None` if nothing is copied, or if Windows cannot tell.
-    pub free: Option<u64>,
+    /// Where it goes. One drive, unless rules move files to several. None if nothing is copied.
+    pub drives: Vec<Drive>,
     pub questions: Vec<Question>,
+}
+
+/// A drive or share that something is copied to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Drive {
+    pub root: Option<OsString>,
+    /// Everything to copy to it.
+    pub bytes: u64,
+    /// The room there. `None` if Windows cannot tell.
+    pub free: Option<u64>,
+    /// Exists already, on this drive.
+    folder: PathBuf,
 }
 
 impl Plan {
     /// The bytes that will be written with these answers, in the order of `questions`.
     pub fn needed(&self, answers: &[Choice]) -> u64 {
-        let skipped = self.questions.iter().zip(answers);
-        let skipped = skipped.filter(|(_, answer)| **answer == Choice::Skip);
-        let skipped: u64 = skipped.map(|(asked, _)| asked.source_details.size).sum();
-        self.bytes.saturating_sub(skipped)
+        self.bytes.saturating_sub(self.skipped(answers, |_| true))
     }
 
-    /// False only if it is known that there is not enough room. An old file is deleted after
-    /// its replacement is complete, so replacing needs room for both.
+    fn skipped(&self, answers: &[Choice], counts: impl Fn(&Question) -> bool) -> u64 {
+        let skipped = self.questions.iter().zip(answers);
+        let skipped = skipped.filter(|(asked, answer)| **answer == Choice::Skip && counts(asked));
+        skipped.map(|(asked, _)| asked.source_details.size).sum()
+    }
+
+    /// The first drive that is known to have too little room, with what it needs. An old file is
+    /// deleted after its replacement is complete, so replacing needs room for both.
+    pub fn too_small(&self, answers: &[Choice]) -> Option<(&Drive, u64)> {
+        self.drives.iter().find_map(|drive| {
+            let here = |asked: &Question| root(&asked.existing) == drive.root;
+            let needed = drive.bytes.saturating_sub(self.skipped(answers, here));
+            (needed > drive.free?).then_some((drive, needed))
+        })
+    }
+
+    /// False only if it is known that there is not enough room.
     pub fn fits(&self, answers: &[Choice]) -> bool {
-        self.free.is_none_or(|free| self.needed(answers) <= free)
+        self.too_small(answers).is_none()
     }
 }
 
@@ -84,22 +110,30 @@ pub fn plan(operation: &Operation, cancel: &Cancel) -> Plan {
     if !matches!(operation.kind, Kind::Copy | Kind::Move) {
         return plan;
     }
-    let destination = &operation.destination;
-    let there = Item::look(destination).ok();
-    for source in &operation.sources {
+    // Rules move files to several folders. Not all of them exist yet.
+    let mut places: HashMap<PathBuf, Option<Place>> = HashMap::new();
+    for (at, source) in operation.sources.iter().enumerate() {
         if cancel.is_cancelled() {
             break;
         }
         let (Ok(item), Some(name)) = (Item::look(source), source.file_name()) else {
             continue;
         };
+        let target = match operation.targets.get(at) {
+            Some(target) => target.clone(),
+            None => operation.destination.join(name),
+        };
+        let folder = target.parent().unwrap_or(&target);
+        if !places.contains_key(folder) {
+            places.insert(folder.to_owned(), Place::of(folder));
+        }
+        let place = places[folder].as_ref();
         // Only a new name on the same drive: nothing is copied.
         let renamed = operation.kind == Kind::Move
-            && there.as_ref().is_some_and(|there| {
-                there.identity.volume().is_some()
-                    && there.identity.volume() == item.identity.volume()
+            && place.is_some_and(|there| {
+                there.volume.is_some() && there.volume == item.identity.volume()
             });
-        let target = destination.join(name);
+        let before = plan.drives.len();
         let existing = Item::look(&target).ok();
         // It is copied beside itself, or stays where it is.
         let same = existing
@@ -120,21 +154,54 @@ pub fn plan(operation: &Operation, cancel: &Cancel) -> Plan {
             details: Details::of(&there),
         });
         plan.add(source.clone(), one, target, other, renamed, cancel);
+        if let (Some(drive), Some(place)) = (plan.drives.get_mut(before), place) {
+            drive.folder.clone_from(&place.folder);
+        }
     }
     if operation.resume.is_some() {
         // Probably copied before the interruption. If not, the engine asks.
         let done = plan
             .questions
             .extract_if(.., |question| question.looks_equal());
-        plan.bytes -= done
-            .map(|question| question.source_details.size)
-            .sum::<u64>()
-            .min(plan.bytes);
+        for question in done.collect::<Vec<_>>() {
+            let (size, on) = (question.source_details.size, root(&question.existing));
+            plan.bytes = plan.bytes.saturating_sub(size);
+            for drive in plan.drives.iter_mut().filter(|drive| drive.root == on) {
+                drive.bytes = drive.bytes.saturating_sub(size);
+            }
+        }
     }
-    if plan.bytes > 0 {
-        plan.free = disk::free_space(destination);
+    for drive in &mut plan.drives {
+        drive.free = disk::free_space(&drive.folder);
     }
     plan
+}
+
+/// The nearest folder that exists already, where new items will be.
+struct Place {
+    folder: PathBuf,
+    volume: Option<u64>,
+}
+
+impl Place {
+    fn of(folder: &Path) -> Option<Self> {
+        let (folder, item) = folder.ancestors().find_map(|folder| {
+            let item = Item::look(folder).ok()?;
+            Some((folder.to_owned(), item))
+        })?;
+        // A link can lead to another drive.
+        let behind = item
+            .link
+            .then(|| std::fs::canonicalize(&folder).ok())
+            .flatten();
+        let item = behind
+            .and_then(|real| Item::look(&real).ok())
+            .unwrap_or(item);
+        Some(Self {
+            folder,
+            volume: item.identity.volume(),
+        })
+    }
 }
 
 /// The part of an item that matters here.
@@ -160,6 +227,19 @@ impl From<&Entry> for Found {
 }
 
 impl Plan {
+    fn count(&mut self, root: &Option<OsString>, bytes: u64) {
+        self.bytes += bytes;
+        if let Some(drive) = self.drives.iter_mut().find(|drive| drive.root == *root) {
+            drive.bytes += bytes;
+        } else if bytes > 0 {
+            self.drives.push(Drive {
+                root: root.clone(),
+                bytes,
+                ..Default::default()
+            });
+        }
+    }
+
     fn add(
         &mut self,
         source: PathBuf,
@@ -169,6 +249,7 @@ impl Plan {
         renamed: bool,
         cancel: &Cancel,
     ) {
+        let on = root(&target);
         let mut waiting = vec![(source, item, target, existing)];
         while let Some((source, item, target, existing)) = waiting.pop() {
             if cancel.is_cancelled() {
@@ -187,7 +268,7 @@ impl Plan {
             }
             if !item.folder {
                 if !item.link && !renamed {
-                    self.bytes += item.details.size;
+                    self.count(&on, item.details.size);
                 }
                 continue;
             }
@@ -251,7 +332,7 @@ mod tests {
     fn everything_is_counted_and_nothing_is_asked_without_a_reason() {
         let (_guard, plan) = look(Kind::Copy, |_| {});
         assert_eq!((plan.bytes, plan.questions.len()), (9, 0));
-        assert!(plan.free.unwrap() > 9 && plan.fits(&[]));
+        assert!(plan.drives[0].free.unwrap() > 9 && plan.fits(&[]));
         // On the same drive, only names change.
         let (_guard, plan) = look(Kind::Move, |_| {});
         assert_eq!(plan, Plan::default());
@@ -310,11 +391,82 @@ mod tests {
         };
         let plan = Plan {
             bytes: 100,
-            free: Some(50),
+            drives: vec![drive(None, 100, Some(50))],
             questions: vec![question],
         };
         assert!(!plan.fits(&[Choice::Replace]) && !plan.fits(&[Choice::KeepBoth]));
         assert!(plan.fits(&[Choice::Skip]));
-        assert!(Plan { free: None, ..plan }.fits(&[]));
+        let drives = vec![drive(None, 100, None)];
+        assert!(Plan { drives, ..plan }.fits(&[]));
+    }
+
+    fn drive(root: Option<&str>, bytes: u64, free: Option<u64>) -> Drive {
+        Drive {
+            root: root.map(Into::into),
+            bytes,
+            free,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_drive_with_too_little_room_is_named() {
+        let asked = |existing: &str, size| Question {
+            source: "a".into(),
+            existing: existing.into(),
+            source_details: Details { size, modified: 1 },
+            existing_details: Details { size, modified: 2 },
+            can_replace: true,
+        };
+        let plan = Plan {
+            bytes: 130,
+            drives: vec![
+                drive(Some("D:"), 100, Some(100)),
+                drive(Some("E:"), 30, Some(20)),
+            ],
+            questions: vec![asked(r"D:\a", 100), asked(r"E:\b", 10)],
+        };
+        let (skip, both) = (Choice::Skip, Choice::KeepBoth);
+        let small = plan.too_small(&[both, both]).unwrap();
+        assert_eq!((small.0.root.clone(), small.1), (Some("E:".into()), 30));
+        // What is skipped on another drive does not help this one.
+        assert!(!plan.fits(&[skip, both]));
+        assert!(plan.fits(&[both, skip]));
+        assert_eq!(plan.needed(&[both, skip]), 120);
+    }
+
+    #[test]
+    fn rules_have_a_target_for_each_file() {
+        let guard = tempfile::tempdir().unwrap();
+        let path = |name: &str| guard.path().join(name);
+        fs::create_dir_all(path("from/Old")).unwrap();
+        for name in ["a.zip", "b.zip", "c.log", "d.txt"] {
+            fs::write(path("from").join(name), "12345").unwrap();
+        }
+        fs::write(path("from/Old/a.zip"), "old").unwrap();
+        fs::write(path("from/e.txt"), "old one").unwrap();
+        let mut operation = Operation {
+            targets: ["Old/a.zip", "Old/b.zip", "Logs/2026/c.log", "e.txt"]
+                .map(|name| path("from").join(name))
+                .into(),
+            ..Operation::new(
+                Kind::Move,
+                ["a.zip", "b.zip", "c.log", "d.txt"]
+                    .map(|name| path("from").join(name))
+                    .into(),
+                path("from"),
+            )
+        };
+        let plan = super::plan(&operation, &Cancel::default());
+        // The folder of the log does not exist yet, but it will be on the same drive.
+        assert_eq!((plan.bytes, plan.drives.len()), (0, 0));
+        let taken: Vec<&PathBuf> = plan.questions.iter().map(|q| &q.existing).collect();
+        assert_eq!(taken, [&operation.targets[0], &operation.targets[3]]);
+        // A copy shows that the room is looked up at a folder that exists.
+        operation.kind = Kind::Copy;
+        let plan = super::plan(&operation, &Cancel::default());
+        assert_eq!((plan.bytes, plan.drives.len()), (20, 1));
+        assert!(plan.drives[0].free.is_some());
+        assert!(!path("from/Logs").exists());
     }
 }

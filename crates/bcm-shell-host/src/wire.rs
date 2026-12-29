@@ -16,6 +16,12 @@ pub enum Request {
     Recycle(Vec<PathBuf>),
     /// Moves items out of the Recycle Bin: where they are now, and where they were.
     Restore(Vec<(PathBuf, PathBuf)>),
+    /// Lists what is in the Recycle Bin.
+    Bin,
+    /// Deletes items of the Recycle Bin for good.
+    RemoveFromBin(Vec<PathBuf>),
+    /// Deletes everything in the Recycle Bin for good.
+    EmptyBin,
     /// Reads Explorer's context menu for these items.
     Menu(Vec<PathBuf>),
     /// Reads the menu of the empty space in this folder.
@@ -89,6 +95,18 @@ pub struct MenuItem {
     pub icon: Option<Picture>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BinItem {
+    /// Its name in the Recycle Bin, for `Request::Restore`.
+    pub bin: PathBuf,
+    /// Where it was.
+    pub original: PathBuf,
+    /// As Windows counts: 100 nanoseconds since 1601.
+    pub deleted: u64,
+    pub size: u64,
+    pub folder: bool,
+}
+
 /// One answer per item, then `Done`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Response {
@@ -98,6 +116,16 @@ pub enum Response {
         bin: PathBuf,
     },
     Restored(PathBuf),
+    /// Deleted from the Recycle Bin for good.
+    Removed(PathBuf),
+    InBin(BinItem),
+    /// A drive whose Recycle Bin cannot be read. Empty if it is about some items.
+    Unreadable {
+        place: PathBuf,
+        message: String,
+    },
+    /// The work goes on, but there is nothing to say yet.
+    Busy,
     Refused(Refusal),
     Item(MenuItem),
     /// The name and the value, in the language of Windows.
@@ -122,7 +150,10 @@ pub struct Refusal {
 impl Request {
     /// True if it stops between two items when it is told to.
     pub fn can_stop(&self) -> bool {
-        matches!(self, Self::Recycle(_))
+        matches!(
+            self,
+            Self::Recycle(_) | Self::Restore(_) | Self::RemoveFromBin(_)
+        )
     }
 
     /// The file whose content is needed for the answer. Such a request would download a file
@@ -145,6 +176,9 @@ impl Request {
                 "restore".to_owned(),
                 pairs.iter().flat_map(|(bin, to)| [bin, to]).collect(),
             ),
+            Self::Bin => return "bin".to_owned(),
+            Self::EmptyBin => return "empty-bin".to_owned(),
+            Self::RemoveFromBin(paths) => ("remove-from-bin".to_owned(), paths.iter().collect()),
             Self::Menu(paths) => ("menu".to_owned(), paths.iter().collect()),
             Self::FolderMenu(path) => ("folder-menu".to_owned(), vec![path]),
             Self::Facts(path) => ("facts".to_owned(), vec![path]),
@@ -234,6 +268,10 @@ impl Request {
         match word {
             "stop" if paths.is_empty() => Some(Self::Stop),
             "recycle" => Some(Self::Recycle(paths)),
+            "bin" if paths.is_empty() => Some(Self::Bin),
+            // Without this, a damaged line with paths could empty everything.
+            "empty-bin" if paths.is_empty() => Some(Self::EmptyBin),
+            "remove-from-bin" => Some(Self::RemoveFromBin(paths)),
             "menu" => Some(Self::Menu(paths)),
             "share" => Some(Self::Share(paths)),
             "folder-menu" if paths.len() == 1 => paths.pop().map(Self::FolderMenu),
@@ -273,6 +311,23 @@ impl Response {
                 format!("recycled {} {}", hex(original.as_ref()), hex(bin.as_ref()))
             }
             Self::Restored(path) => format!("restored {}", hex(path.as_ref())),
+            Self::Removed(path) => format!("removed {}", hex(path.as_ref())),
+            Self::InBin(item) => format!(
+                "in-bin {} {} {} {} {}",
+                item.deleted,
+                item.size,
+                u8::from(item.folder),
+                hex(item.bin.as_ref()),
+                hex(item.original.as_ref())
+            ),
+            Self::Unreadable { place, message } => {
+                format!(
+                    "unreadable {} {}",
+                    word(place.as_ref()),
+                    word(OsStr::new(message))
+                )
+            }
+            Self::Busy => "busy".to_owned(),
             Self::Refused(refusal) => format!(
                 "refused {} {} {}",
                 u8::from(refusal.no_bin),
@@ -311,6 +366,22 @@ impl Response {
                 bin: path(bin)?,
             },
             ["restored", to] => Self::Restored(path(to)?),
+            ["removed", from] => Self::Removed(path(from)?),
+            ["in-bin", deleted, size, folder, bin, original] => Self::InBin(BinItem {
+                bin: path(bin)?,
+                original: path(original)?,
+                deleted: deleted.parse().ok()?,
+                size: size.parse().ok()?,
+                folder: folder == "1",
+            }),
+            ["unreadable", place, message] => Self::Unreadable {
+                place: match place {
+                    "-" => PathBuf::new(),
+                    place => path(place)?,
+                },
+                message: text(message)?,
+            },
+            ["busy"] => Self::Busy,
             ["refused", no_bin, item, message] => Self::Refused(Refusal {
                 path: path(item)?,
                 no_bin: no_bin == "1",
@@ -425,6 +496,9 @@ mod tests {
         for request in [
             Request::Recycle(vec![odd.clone(), r"C:\b c".into()]),
             Request::Restore(vec![(odd.clone(), r"C:\x".into())]),
+            Request::Bin,
+            Request::EmptyBin,
+            Request::RemoveFromBin(vec![odd.clone(), r"C:\b c".into()]),
             Request::Menu(vec![odd.clone()]),
             Request::FolderMenu(odd.clone()),
             Request::Facts(odd.clone()),
@@ -461,6 +535,23 @@ mod tests {
                 bin: r"C:\y".into(),
             },
             Response::Restored(odd.clone()),
+            Response::Removed(odd.clone()),
+            Response::InBin(BinItem {
+                bin: r"C:\y".into(),
+                original: odd.clone(),
+                deleted: u64::MAX,
+                size: 5_000_000_000,
+                folder: true,
+            }),
+            Response::Unreadable {
+                place: PathBuf::new(),
+                message: "2 items".into(),
+            },
+            Response::Unreadable {
+                place: r"D:\".into(),
+                message: String::new(),
+            },
+            Response::Busy,
             Response::Refused(Refusal {
                 path: odd,
                 no_bin: true,
@@ -530,6 +621,8 @@ mod tests {
             "recycle 004",
             "restore 0043",
             "delete 0043",
+            "empty-bin 0043",
+            "bin 0043",
         ] {
             assert_eq!(Request::decode(line), None, "{line}");
         }

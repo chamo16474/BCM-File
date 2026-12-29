@@ -135,6 +135,7 @@ impl Job {
         // An empty path has no root.
         paths
             .chain([operation.destination.as_path()])
+            .chain(operation.targets.iter().map(PathBuf::as_path))
             .chain(undone)
             .filter_map(root)
             .collect()

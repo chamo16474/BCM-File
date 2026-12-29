@@ -5,6 +5,10 @@
 //! It writes an entry, waits for one byte that says whether the contents are wanted, and then
 //! writes them in pieces. An empty piece ends the contents, and an entry of kind 1 the archive.
 //! All numbers are little-endian. Names and messages are UTF-8 after their length.
+//!
+//! If there is a password, the host first gets a byte that says whether only the names are
+//! wanted, and then the password. It goes through the pipe, because other programs can see the
+//! arguments of a process.
 
 use std::ffi::OsStr;
 use std::io::{self, BufReader, Read, Write};
@@ -19,15 +23,50 @@ use crate::{Control, Error, Item, Kind, Result};
 
 /// The first argument for the host, followed by the archive.
 pub const ARGUMENT: &str = "--unpack";
+/// The same for an archive with a password, which follows through the pipe.
+pub const WITH_PASSWORD: &str = "--unpack-with-password";
 /// A length that announces a message about a failure instead of contents.
 const FAILED: u32 = u32::MAX;
 const LONGEST_NAME: u32 = 1024 * 1024;
 const LARGEST_PIECE: u32 = 16 * 1024 * 1024;
 
 const PROTECTED: &str = "Windows cannot open archives of this type that have a password";
+/// How every RAR file since version 1.5 starts.
+const RAR: &[u8] = b"Rar!\x1a\x07";
 
 const ENTRY: u8 = 0;
 const END: u8 = 1;
+/// Instead of [`END`], or after [`LOCKED`].
+const WRONG: u8 = 2;
+const WRONG_OR_DAMAGED: u8 = 3;
+/// A length that announces one of the two above instead of contents.
+const LOCKED: u32 = u32::MAX - 1;
+
+/// What the host needs for an archive with a password.
+#[derive(PartialEq, Eq)]
+pub struct Order {
+    pub only_names: bool,
+    pub password: String,
+}
+
+fn write_order(out: &mut impl Write, only_names: bool, password: &str) -> io::Result<()> {
+    out.write_all(&[u8::from(only_names)])?;
+    write_text(out, password)?;
+    out.flush()
+}
+
+pub fn read_order(from: &mut impl Read) -> io::Result<Order> {
+    let [only_names] = read(from)?;
+    Ok(Order {
+        only_names: only_names != 0,
+        password: read_text(from)?,
+    })
+}
+
+/// By the contents, because libarchive also reads other formats with this ending.
+pub fn is_rar(file: &mut impl Read) -> bool {
+    read(file).is_ok_and(|start: [u8; 6]| start == *RAR)
+}
 
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
@@ -86,6 +125,34 @@ pub fn write_data(out: &mut impl Write, data: Result<&[u8], &str>) -> io::Result
     }
 }
 
+/// The password does not open the contents. With `sure`, that is certain.
+pub fn write_locked(out: &mut impl Write, sure: bool) -> io::Result<()> {
+    out.write_all(&LOCKED.to_le_bytes())?;
+    out.write_all(&[if sure { WRONG } else { WRONG_OR_DAMAGED }])
+}
+
+/// The password does not open the archive. With `sure`, that is certain.
+pub fn write_end_locked(out: &mut impl Write, sure: bool) -> io::Result<()> {
+    out.write_all(&[if sure { WRONG } else { WRONG_OR_DAMAGED }])
+}
+
+fn locked(code: u8) -> Option<Error> {
+    match code {
+        WRONG => Some(Error::WrongPassword),
+        WRONG_OR_DAMAGED => Some(Error::WrongOrDamaged),
+        _ => None,
+    }
+}
+
+/// The reason that [`Pieces`] put into the error of a read.
+pub(crate) fn about_password(error: &io::Error) -> Option<Error> {
+    match error.get_ref()?.downcast_ref()? {
+        Error::WrongPassword => Some(Error::WrongPassword),
+        Error::WrongOrDamaged => Some(Error::WrongOrDamaged),
+        _ => None,
+    }
+}
+
 /// The end of the archive, or why it cannot be read further.
 pub fn write_end(out: &mut impl Write, message: Option<&str>) -> io::Result<()> {
     out.write_all(&[END])?;
@@ -123,7 +190,13 @@ impl<R: Read> Read for Pieces<'_, R> {
         }
         if self.left == 0 && !self.ended && !buffer.is_empty() {
             self.left = u32::from_le_bytes(read(self.from)?);
-            self.ended = self.left == 0 || self.left == FAILED;
+            self.ended = self.left == 0 || self.left >= LOCKED;
+            if self.left == LOCKED {
+                self.left = 0;
+                let [code] = read(self.from)?;
+                let why = locked(code).unwrap_or(Error::WrongOrDamaged);
+                return Err(io::Error::other(why));
+            }
             if self.left == FAILED {
                 self.left = 0;
                 return Err(io::Error::other(read_text(self.from)?));
@@ -142,12 +215,32 @@ impl<R: Read> Read for Pieces<'_, R> {
     }
 }
 
-pub(crate) fn visit(path: &Path, control: &Control, want: Want, each: Each) -> Result<()> {
+/// Without `each`, only the names are read, so nothing has to be decompressed.
+pub(crate) fn visit(
+    path: &Path,
+    password: Option<&str>,
+    control: &Control,
+    want: Want,
+    each: Option<Each>,
+) -> Result<()> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // Gives a clear message when the file is missing or locked.
-    std::fs::File::open(path)?;
+    let access = Access {
+        rar: is_rar(&mut std::fs::File::open(path)?),
+        password: password.is_some(),
+    };
+    let only_names = each.is_none();
+    fn nothing(_: &Item, _: &mut dyn Read) -> Result<()> {
+        Ok(())
+    }
+    let mut nothing = nothing;
+    let each = each.unwrap_or(&mut nothing);
+    let argument = match password {
+        Some(_) => WITH_PASSWORD,
+        None => ARGUMENT,
+    };
     let mut child = Command::new(program())
-        .args([OsStr::new(ARGUMENT), std::path::absolute(path)?.as_os_str()])
+        .args([OsStr::new(argument), std::path::absolute(path)?.as_os_str()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -157,7 +250,11 @@ pub(crate) fn visit(path: &Path, control: &Control, want: Want, each: Each) -> R
     let result = match (child.stdin.take(), child.stdout.take()) {
         (Some(mut answers), Some(output)) => {
             let mut output = BufReader::with_capacity(256 * 1024, output);
-            talk(&mut output, &mut answers, control, want, each)
+            if let Some(password) = password {
+                // If the host is gone already, reading its answer says so.
+                let _ = write_order(&mut answers, only_names, password);
+            }
+            talk(&mut output, &mut answers, &access, control, want, each)
         }
         _ => Err(Error::Refused("The shell host has no output".into())),
     };
@@ -167,9 +264,27 @@ pub(crate) fn visit(path: &Path, control: &Control, want: Want, each: Each) -> R
     result
 }
 
+/// What is known about protected contents.
+struct Access {
+    rar: bool,
+    password: bool,
+}
+
+impl Access {
+    /// Why protected contents cannot be read, if so.
+    fn refusal(&self) -> Option<Error> {
+        match (self.rar, self.password) {
+            (true, true) => None,
+            (true, false) => Some(Error::PasswordNeeded),
+            (false, _) => Some(Error::Refused(PROTECTED.into())),
+        }
+    }
+}
+
 fn talk(
     from: &mut impl Read,
     answers: &mut impl Write,
+    access: &Access,
     control: &Control,
     want: Want,
     each: Each,
@@ -184,13 +299,17 @@ fn talk(
         if control.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        if read::<1>(from).map_err(lost)? == [END] {
+        let [code] = read(from).map_err(lost)?;
+        if let Some(why) = locked(code) {
+            return Err(why);
+        }
+        if code == END {
             let message = read_text(from).map_err(lost)?;
-            return match message.as_str() {
-                "" => Ok(()),
-                text if text.to_lowercase().contains("encrypt") => {
-                    Err(Error::Refused(PROTECTED.into()))
-                }
+            // The words of libarchive.
+            let protected = message.to_lowercase().contains("encrypt");
+            return match access.refusal() {
+                _ if message.is_empty() => Ok(()),
+                Some(refusal) if protected => Err(refusal),
                 _ => Err(Error::Damaged(message)),
             };
         }
@@ -210,8 +329,11 @@ fn talk(
             ..item(&head.path, kind, head.size, head.encrypted)
         };
         let wanted = !is_root && want(&item);
-        if wanted && item.encrypted {
-            return Err(Error::Refused(PROTECTED.into()));
+        if wanted
+            && item.encrypted
+            && let Some(refusal) = access.refusal()
+        {
+            return Err(refusal);
         }
         let send = wanted && item.kind == Kind::File;
         answers.write_all(&[u8::from(send)]).map_err(lost)?;
