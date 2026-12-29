@@ -133,6 +133,8 @@ pub struct Start {
     /// Shown in its folder.
     pub select: Option<PathBuf>,
     pub search: Option<String>,
+    /// Opens nothing. The running program ends as soon as it has no window.
+    pub ends: bool,
 }
 
 pub struct Browser {

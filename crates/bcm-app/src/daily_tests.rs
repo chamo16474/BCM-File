@@ -515,6 +515,7 @@ fn another_start_opens_tabs_in_this_window(cx: &mut TestAppContext) {
         folders: vec![from.join("two")],
         select: Some(from.join("one").join("y.txt")),
         search: None,
+        ends: false,
     });
     window.wait("the selected file", |browser| {
         browser.tab().selected_name() == Some("y.txt".into())

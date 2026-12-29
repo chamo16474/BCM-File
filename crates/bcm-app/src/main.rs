@@ -115,6 +115,7 @@ runs, its window does that.
   --select <path>     Open the folder of a file, and select the file
   --search <text>     Search everywhere, for example \"ext:pdf modified:week\"
   --settings <file>   Use another settings file, for example on a USB drive
+  --end-background    End the program if it runs without a window, or else with its last one
   --back-to-explorer  Open folders and Win+E with File Explorer again, and end
   --about             Show the version, author and copyright
   --version           Show the version
@@ -128,6 +129,7 @@ struct Arguments {
     version: bool,
     help: bool,
     back_to_explorer: bool,
+    end_background: bool,
     new_window: bool,
     settings: Option<PathBuf>,
     start: Start,
@@ -157,6 +159,8 @@ impl Arguments {
                 arguments.new_window = true;
             } else if value == "--back-to-explorer" {
                 arguments.back_to_explorer = true;
+            } else if value == "--end-background" {
+                arguments.end_background = true;
             } else if value == "--settings" {
                 arguments.settings = Some(full_path(values.next()?)?);
             } else if value == "--select" {
@@ -219,6 +223,12 @@ fn main() -> ExitCode {
         eprintln!("APPDATA or LOCALAPPDATA is not set. Use --settings <file>.");
         return ExitCode::FAILURE;
     };
+    if arguments.end_background {
+        return match instance::end_background(&instance::name(&path)) {
+            true => ExitCode::SUCCESS,
+            false => ExitCode::FAILURE,
+        };
+    }
     let start = arguments.start;
     let calls = match arguments.new_window {
         true => None,

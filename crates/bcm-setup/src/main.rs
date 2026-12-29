@@ -4,8 +4,8 @@
 //! Installs BCM Files for the user who runs it, without administrator rights. The files are a
 //! ZIP package at the end of this program.
 //!
-//! `/silent` asks nothing, `/desktop` adds a shortcut there without asking, `/uninstall` removes the program, and `/folder <path>` uses another
-//! folder. The settings of the user always stay.
+//! `/silent` asks nothing, `/desktop` adds a shortcut there without asking, `/uninstall` removes
+//! the program, and `/folder <path>` uses another folder. The settings of the user always stay.
 
 mod files;
 mod windows_entries;
@@ -88,9 +88,17 @@ fn note_for_old_windows() -> Option<String> {
     })
 }
 
+/// A program without a window would go on with its old files, and nobody could close it. One
+/// with a window ends when that is closed. If it does not work, what follows tells it.
+fn end_background(folder: &Path) {
+    let mut command = Command::new(folder.join(PROGRAM));
+    let _ = command.arg("--end-background").status();
+}
+
 fn install(choice: &Choice, progress: &dyn Fn(u32)) -> Result<(), String> {
     let folder = &choice.folder;
     files::install(package()?, folder, progress)?;
+    end_background(folder);
     let names = files::installed(folder).unwrap_or_default();
     let sizes = names.iter().map(|name| folder.join(name).metadata());
     let bytes = sizes.flatten().map(|details| details.len()).sum();
@@ -132,6 +140,7 @@ fn uninstall(folder: &Path) -> Result<bool, String> {
     if files::installed(folder).is_none() {
         return Err("BCM Files is not installed here.".to_owned());
     }
+    end_background(folder);
     // The program that has started this copy ends right now.
     for _ in 0..50 {
         if !files::is_running(folder) {

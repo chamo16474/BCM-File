@@ -34,6 +34,10 @@ A setting, off by default: "Keep running after the last window is closed" (Setti
 - The command "Quit BCM Files" closes all windows and ends the program, whatever the setting is. Windows in which something
   is still running ask first.
 
+- **Updates and removing.** The setup runs `bcm-files.exe --end-background`, which calls the running program through the
+  same pipe. Without a window it ends at once, also if it was started from the old files. With a window it ends when
+  the last one is closed, whatever the setting is, and a hidden window finishes its work first. The setup ends no program by force.
+
 ## Options considered
 
 | | Close the window, keep the process | Hide the window | A second small process |
@@ -51,8 +55,6 @@ in the Task Manager; and removing the entry in the uninstaller.
 ## Trade-offs
 - The memory of the index and of the loaded libraries stays in use.
 - A job that fails after the window was hidden brings it back, which can surprise.
-- The setup can replace the files of a running program. The old version then goes on in the background until it is ended, and
-  other starts still call it.
 - As with all settings, another window that is already open knows a change of this one only when it is opened again.
 - A new fixed drive is only indexed when the next window opens.
 
@@ -62,7 +64,7 @@ in the Task Manager; and removing the entry in the uninstaller.
 
 ## Action items
 - [ ] Starting with Windows, if the owner wants it.
-- [ ] Tell the setup and the updater to end a program that runs without a window.
+- [x] Tell the setup and the updater to end a program that runs without a window (see below).
 - [ ] Give the queue of jobs to the program instead of the window. Then no window has to be hidden.
 
 ## Sources

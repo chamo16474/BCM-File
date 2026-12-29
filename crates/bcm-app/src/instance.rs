@@ -23,7 +23,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
-use windows::Win32::Foundation::{ERROR_PIPE_BUSY, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, HANDLE, HLOCAL, LocalFree,
+};
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
     SE_KERNEL_OBJECT,
@@ -37,7 +39,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
 };
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -111,6 +113,31 @@ pub fn claim(name: &str, start: &Start) -> Claim {
     }
 }
 
+/// Tells a running program to end as soon as it has no window, and waits a moment for that.
+/// Returns whether no program is running now.
+pub fn end_background(name: &str) -> bool {
+    let start = Start {
+        ends: true,
+        ..Default::default()
+    };
+    if hand_over(name, &start) {
+        let until = Instant::now() + PATIENCE;
+        while is_there(name) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    !is_there(name)
+}
+
+/// Looks for the pipe without opening it. If there is none, Windows says so at once.
+/// <https://learn.microsoft.com/windows/win32/api/namedpipeapi/nf-namedpipeapi-waitnamedpipew>
+fn is_there(name: &str) -> bool {
+    // SAFETY: the name is null-terminated and lives through the call.
+    let found = unsafe { WaitNamedPipeW(&HSTRING::from(name), 1) };
+    found.as_bool()
+        || windows::core::Error::from_thread().code() != ERROR_FILE_NOT_FOUND.to_hresult()
+}
+
 // ---- What is said ----
 
 /// Every part begins with its kind and ends with a zero, which no path can have.
@@ -129,6 +156,9 @@ fn encode(start: &Start) -> Vec<u8> {
     }
     if let Some(text) = &start.search {
         add('q', text.as_ref());
+    }
+    if start.ends {
+        add('e', "".as_ref());
     }
     units.iter().flat_map(|unit| unit.to_le_bytes()).collect()
 }
@@ -149,6 +179,7 @@ fn decode(bytes: &[u8]) -> Option<Start> {
             'f' => start.folders.push(text.into()),
             's' => start.select = Some(text.into()),
             'q' => start.search = Some(text.into_string().ok()?),
+            'e' => start.ends = true,
             _ => return None,
         }
     }
@@ -370,6 +401,7 @@ mod tests {
             folders: vec![r"C:\සිංහල folder".into(), r"\\server\share".into()],
             select: Some(r"C:\a\b.txt".into()),
             search: Some("ext:pdf".into()),
+            ends: false,
         }
     }
 
@@ -379,7 +411,11 @@ mod tests {
         let mut odd = start();
         odd.folders
             .push(OsString::from_wide(&[67, 58, 92, 0xd800]).into());
-        for start in [Start::default(), start(), odd] {
+        let ends = Start {
+            ends: true,
+            ..Default::default()
+        };
+        for start in [Start::default(), start(), odd, ends] {
             assert_eq!(decode(&encode(&start)), Some(start));
         }
         for wrong in [
@@ -391,6 +427,20 @@ mod tests {
         ] {
             assert_eq!(decode(wrong), None, "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn a_program_in_the_background_is_told_to_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let name = name(&folder.path().join("settings.toml"));
+        // Nobody is running.
+        assert!(end_background(&name));
+        let Claim::First(calls) = claim(&name, &Start::default()) else {
+            panic!("nobody else has this name");
+        };
+        // It hears that, but the pipe of this test stays, as with a program that has a window.
+        assert!(!end_background(&name));
+        assert!(calls.next().unwrap().ends);
     }
 
     #[test]

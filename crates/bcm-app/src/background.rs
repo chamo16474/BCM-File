@@ -36,6 +36,8 @@ pub struct Background {
     wishes: Arc<Mutex<Vec<Wish>>>,
     /// The program goes on without a window.
     stays: bool,
+    /// The setup has told us that this version is replaced or removed.
+    ends: bool,
     tray: Option<Tray>,
 }
 
@@ -56,16 +58,38 @@ pub fn start(settings: PathBuf, journals: PathBuf, calls: Calls, cx: &mut App) {
         calls,
         wishes: Arc::default(),
         stays: false,
+        ends: false,
         tray: None,
     });
     cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() && cx.global::<Background>().stays {
+        if !cx.windows().is_empty() {
+            return;
+        }
+        let background = cx.global_mut::<Background>();
+        if background.stays && !background.ends {
             // Asked for right after this. Otherwise the program would end now.
             cx.set_quit_mode(QuitMode::Explicit);
             cx.defer(rest);
+        } else {
+            background.stays = false;
+            if let Some(tray) = background.tray.take() {
+                tray.end();
+            }
         }
     })
     .detach();
+}
+
+/// The files of this version are replaced or removed. So the program ends now if it has no
+/// window, and otherwise with the last one. A hidden window finishes its work first.
+pub fn end_without_window(cx: &mut App) {
+    if !cx.has_global::<Background>() {
+        return;
+    }
+    cx.global_mut::<Background>().ends = true;
+    if cx.windows().is_empty() {
+        end(cx);
+    }
 }
 
 /// A window can be seen again, so closing it is decided again.
@@ -259,7 +283,8 @@ impl Browser {
     /// Whether the program can go on without this window: the user wants it, and this is the
     /// last window that can be seen.
     pub fn can_go_on(&self, window: &Window, cx: &App) -> bool {
-        if self.completely || !self.settings.keep_running || !cx.has_global::<Background>() {
+        let ends = |cx: &App| cx.try_global().is_none_or(|own: &Background| own.ends);
+        if self.completely || !self.settings.keep_running || ends(cx) {
             return false;
         }
         let this = window.window_handle();
@@ -471,6 +496,44 @@ mod tests {
                 &index
             ));
         });
+    }
+
+    #[gpui::test]
+    fn after_an_update_nothing_goes_on_without_a_window(cx: &mut TestAppContext) {
+        let (mut window, calls) = open(cx);
+        let ends = Start {
+            ends: true,
+            ..Default::default()
+        };
+        // A hidden window finishes its work, and takes the program with it.
+        let end = work(&mut window, None);
+        hide(&mut window);
+        calls.call(ends);
+        wait(&mut window, "the message", |cx| {
+            cx.global::<Background>().ends
+        });
+        assert!(window.read(|browser| browser.hidden.is_some()));
+        end.send(()).unwrap();
+        let app: &mut TestAppContext = &mut window;
+        wait(app, "the end of the window", |cx| cx.windows().is_empty());
+        assert!(!app.update(|cx| stays(cx)));
+    }
+
+    #[gpui::test]
+    fn a_window_that_is_open_during_an_update_still_closes_everything(cx: &mut TestAppContext) {
+        let (mut window, calls) = open(cx);
+        calls.call(Start {
+            ends: true,
+            ..Default::default()
+        });
+        wait(&mut window, "the message", |cx| {
+            cx.global::<Background>().ends
+        });
+        // Nothing happens to the window.
+        assert!(window.read(|browser| browser.hidden.is_none() && !browser.quitting));
+        assert!(close(&mut window));
+        let app: &mut TestAppContext = &mut window;
+        assert!(app.update(|cx| cx.windows().is_empty() && !stays(cx)));
     }
 
     #[gpui::test]

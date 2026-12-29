@@ -26,6 +26,8 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Move tabs, one window for all starts, window opens where it was
 
+\- \[ ] P4 Keep running in the background with an icon beside the clock (off by default)
+
 \- \[x] P2 Pull a tab out into a new window
 
 \- \[x] P2 Folders and tabs open while dragged files are held over them
@@ -135,6 +137,8 @@ P1-P5 = the phase in which the feature is built.
 \## Search
 
 \- \[x] P3 Instant name search on local NTFS drives
+
+\- \[x] P4 The search index starts from the change journal of NTFS, and keeps every name once
 
 \- \[x] P3 Fuzzy, wildcard and regex search
 

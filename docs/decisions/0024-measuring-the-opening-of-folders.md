@@ -15,10 +15,12 @@ is asked, so both are judged by what is visible.
 
 - **First rows:** from then on the names in the middle of the window look as they do at the end. Rows that come first and
   then change their order do not count.
-- **Finished:** from then on the whole window looks as it does at the end, also the number of files and the scroll bar. The
-  end is when nothing has changed for 4 seconds.
-- **For the first time:** in a new window. **Again:** after going back in the same window. There, the arrow key down selects the
-  folder first, because after going back BCM Files has nothing selected, and File Explorer has. This is before the measured time.
+- **Finished:** from then on everything beside the sidebar looks as it does at the end, also the number of files and the scroll
+  bar. The end is when nothing has changed for 4 seconds.
+- **The sidebar does not count.** Ours shows how full the drives are, and looks every two seconds. In a first try one of two runs
+  was "finished" only after 2.9 seconds, while other programs wrote to the disk. This is probably why, but it was not proven.
+- **For the first time:** in a new window. **Again:** after going back in the same window. There, the arrow key down makes
+  sure that the folder is selected. This is before the measured time.
 - The files are empty and were just created, so the folder is in the memory of Windows. The two programs take turns.
 
 ## Options considered

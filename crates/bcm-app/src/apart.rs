@@ -89,6 +89,10 @@ pub fn follow_calls(calls: Calls, cx: &App) {
             calls.signal.wait(LOOK, cx).await;
             cx.update(background::do_wishes);
             while let Some(start) = calls.next() {
+                if start.ends {
+                    cx.update(background::end_without_window);
+                    continue;
+                }
                 if let Some(start) = cx.update(|cx| background::show(start, cx)) {
                     background::open_again(start, cx).await;
                 }

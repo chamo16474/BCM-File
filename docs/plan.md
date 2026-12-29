@@ -27,12 +27,12 @@ says what is worth the most for its effort. It does not change the order: daily 
 | 14 | Time left, and progress in the taskbar | missing | 4 | 1 | 2 | 20 | done |
 | **C** | **Proof** | | | | | | |
 | 15 | Tests with real devices | test debt | 3 | 5 | 2 | 32 | needs the owner |
-| 16 | From a click to the finished folder, against Explorer | test debt | 3 | 3 | 3 | 18 | |
-| 17 | Settings of the release build | build debt | 3 | 1 | 1 | 20 | |
+| 16 | From a click to the finished folder, against Explorer | test debt | 3 | 3 | 3 | 18 | tool ready, not measured |
+| 17 | Settings of the release build | build debt | 3 | 1 | 1 | 20 | done, see benchmarks |
 | **D** | **Search and speed** | | | | | | |
-| 18 | Read the change journal, not all drives | weak | 4 | 2 | 5 | 6 | |
-| 19 | Store every name once | weak | 3 | 2 | 3 | 15 | |
-| 20 | Keep running in the background | missing | 3 | 2 | 3 | 15 | |
+| 18 | Read the change journal, not all drives | weak | 4 | 2 | 5 | 6 | done |
+| 19 | Store every name once | weak | 3 | 2 | 3 | 15 | done |
+| 20 | Keep running in the background | missing | 3 | 2 | 3 | 15 | built, icon not seen |
 | **E** | **Release** | | | | | | |
 | 21 | Signature and update key | missing | 4 | 5 | 2 | 36 | needs the owner |
 | 22 | Sinhala and Tamil read by people who speak them | weak | 3 | 2 | 2 | 20 | needs people |

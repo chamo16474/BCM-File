@@ -7,7 +7,7 @@ only when they work and were tested.
 
 ## For the owner: start here
 
-92 of 105 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
+93 of 107 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
 or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 **Only you can do or decide these**
@@ -23,6 +23,10 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 6. Somebody who speaks them well has to read the Sinhala and Tamil texts.
 
 **Please test, because it needs a person or your devices**
+- Settings > Copy and search > "Keep running after the last window is closed": close the window, and look for the icon beside the clock.
+  A click opens a window, and the right button has "Quit". Nobody has seen this icon yet.
+- `cargo xtask measure-opening` compares the opening of folders with File Explorer. It presses keys for some minutes, so
+  start it from a normal terminal and leave the computer alone.
 - Drag files to File Explorer and back. Type Sinhala into a text field. Use a second screen with another scaling.
 - Switch `Z:` off and on while the program shows it.
 - A OneDrive folder with files that are only online: browsing must not download them, and pictures that Windows already
@@ -44,6 +48,21 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
 ## 2026-12-30
+
+### Search and speed (groups C and D of `docs/plan.md`, decisions 0022 to 0024)
+- **The search index asks Windows what has changed** since the last time, and does not read whole NTFS drives again at every
+  start. If the journal does not go back far enough, the drive is read as before.
+- **Every name is kept once.** With one million invented names, an item needs 66.7 bytes instead of 113.7 if all names are
+  different, and 38.5 bytes if many are the same. The slowest search got faster (60.5 to 19.5 ms), but short ones got
+  slower: `a` needs about 8 ms instead of 4.2 ms, and `report` 6.7 instead of 3.4 ms. The target is 50 ms.
+- **After this update all drives are read once more**, because the old index file is not understood.
+- **The program can go on without a window**, off by default. The next window came after 90 ms instead of about 280 ms (debug
+  build, tried by hand), and the program kept 37 MB instead of 76 MB. Installing an update or removing the program ends it.
+  **Not seen yet:** the icon beside the clock. Windows refused it in the session in which this was built.
+- **Going back selects the folder one came from**, as in File Explorer. Going forward does the same after going up.
+- **Limits:** another open window knows a changed setting only when it is opened again. A new fixed drive is indexed when the
+  next window opens. Starting with Windows is described in 0023, but not built.
+- **Not measured:** the comparison with File Explorer. The tool for it is ready.
 
 ### More features (group F of `docs/plan.md`, decisions 0025 to 0027)
 - **RAR files with a password** open, also with encrypted names. The password goes to the helper program through a pipe, never

@@ -156,8 +156,10 @@ impl Tab {
         let Some(path) = self.back.pop() else {
             return false;
         };
-        self.forward.push(std::mem::replace(&mut self.path, path));
+        let left = std::mem::replace(&mut self.path, path);
         self.moved(Way::Back, settings);
+        self.reselect = name_towards(&self.path, &left);
+        self.forward.push(left);
         true
     }
 
@@ -165,8 +167,10 @@ impl Tab {
         let Some(path) = self.forward.pop() else {
             return false;
         };
-        self.back.push(std::mem::replace(&mut self.path, path));
+        let left = std::mem::replace(&mut self.path, path);
         self.moved(Way::Onward, settings);
+        self.reselect = name_towards(&self.path, &left);
+        self.back.push(left);
         true
     }
 
@@ -174,8 +178,7 @@ impl Tab {
         let Some(parent) = shares::parent(&self.path) else {
             return false;
         };
-        let child = self.path.file_name().or(shares::share_name(&self.path));
-        let child = child.map(|name| name.to_owned());
+        let child = name_towards(&parent, &self.path);
         self.go(parent, settings);
         self.entrance.set(Some(Entrance::new(Way::Up)));
         self.reselect = child;
@@ -405,6 +408,19 @@ impl Drop for Tab {
     }
 }
 
+/// What has to be opened in `folder` to come to `below`, however deep that is.
+fn name_towards(folder: &Path, below: &Path) -> Option<OsString> {
+    let mut path = below.to_owned();
+    loop {
+        let parent = shares::parent(&path)?;
+        if parent == folder {
+            let name = path.file_name().or(shares::share_name(&path));
+            return name.map(|name| name.to_owned());
+        }
+        path = parent;
+    }
+}
+
 fn view_of(settings: &Settings, path: &Path) -> FolderView {
     let key = path.to_string_lossy();
     let view = settings.folder_views.get(key.as_ref());
@@ -467,6 +483,33 @@ mod tests {
         assert!(tab.go_forward(&settings));
         tab.go(r"D:\".into(), &settings);
         assert!(!tab.can_go_forward() && tab.can_go_back());
+    }
+
+    #[test]
+    fn going_back_selects_the_folder_one_comes_from() {
+        let settings = Settings::default();
+        let mut tab = Tab::new(1, r"C:\a".into(), &settings);
+        tab.go(r"C:\a\b\c".into(), &settings);
+        assert_eq!(tab.reselect, None);
+        assert!(tab.go_back(&settings));
+        assert_eq!(tab.reselect, Some("b".into()));
+        // Deeper, there is nothing to select.
+        assert!(tab.go_forward(&settings));
+        assert_eq!(tab.reselect, None);
+        // Up, and there again by going forward.
+        assert!(tab.go_up(&settings) && tab.go_back(&settings));
+        assert_eq!(tab.reselect, None);
+        assert!(tab.go_forward(&settings));
+        assert_eq!(tab.reselect, Some("c".into()));
+        // Somewhere else, also if the name begins in the same way.
+        tab.go(r"C:\a\b2".into(), &settings);
+        assert!(tab.go_back(&settings));
+        assert_eq!(tab.reselect, None);
+
+        let mut tab = Tab::new(1, r"\\server".into(), &settings);
+        tab.go(r"\\server\share\x".into(), &settings);
+        assert!(tab.go_back(&settings));
+        assert_eq!(tab.reselect, Some("share".into()));
     }
 
     #[test]

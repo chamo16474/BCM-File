@@ -212,7 +212,7 @@ fn median(times: &[u128]) -> u128 {
 struct Times {
     /// From here on the upper rows are as at the end.
     rows: u128,
-    /// From here on everything in the window is as at the end.
+    /// From here on everything beside the sidebar is as at the end.
     all: u128,
 }
 
@@ -488,7 +488,7 @@ struct Look {
     all: u64,
 }
 
-/// From when on the rows and the whole window stayed as they are in the last picture. The first
+/// From when on the rows and everything beside the sidebar stayed as they are in the last picture. The first
 /// look is from before the change.
 fn evaluate(looks: &[Look]) -> Option<Times> {
     let last = *looks.last()?;
@@ -609,7 +609,9 @@ impl Screen {
         // In both programs the names are here, right of the sidebar and below the bars.
         let (left, right) = (width * 3 / 10, width * 6 / 10);
         for (y, line) in pixels.chunks_exact(width).enumerate() {
-            all.write(bytes(line));
+            // Not the sidebar: ours shows how full the drives are, which changes when any other
+            // program writes.
+            all.write(bytes(&line[left..]));
             if (height * 3 / 10..height * 6 / 10).contains(&y) {
                 rows.write(bytes(&line[left..right]));
             }
