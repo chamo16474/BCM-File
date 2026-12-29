@@ -24,6 +24,8 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P3 Multi-pane layouts and saved workspaces
 
+\- \[x] P1 Move tabs, one window for all starts, window opens where it was
+
 
 
 \## Views
@@ -41,6 +43,10 @@ P1-P5 = the phase in which the feature is built.
 \- \[x] P3 Gallery, Miller columns and flat view
 
 \- \[x] P3 Folder sizes
+
+\- \[x] P1 Select with a frame, find by typing several letters, rename in the list
+
+\- \[x] P1 Resize and move columns
 
 
 
@@ -65,6 +71,12 @@ P1-P5 = the phase in which the feature is built.
 \- \[x] P2 Show which app is locking a file
 
 \- \[x] P2 Admin permission only when needed
+
+\- \[x] P2 All conflicts and too little room are shown before a copy begins
+
+\- \[x] P2 Go on with a copy or move after a crash
+
+\- \[x] P2 Time left, and progress in the taskbar
 
 
 

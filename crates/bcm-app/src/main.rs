@@ -9,6 +9,8 @@ mod archives;
 mod assets;
 mod browser;
 mod clipboard;
+mod columns;
+mod conflicts;
 mod context;
 mod crash;
 #[cfg(test)]
@@ -26,6 +28,7 @@ mod history;
 mod home;
 mod images;
 mod inside;
+mod instance;
 mod language;
 mod launch;
 mod layout;
@@ -58,10 +61,13 @@ mod signal;
 mod sizes;
 mod symbols;
 mod tab;
+mod taskbar;
 mod tasks;
 mod toolbar;
 mod toolbar_editor;
 mod tools;
+#[cfg(test)]
+mod transfer_tests;
 mod typed;
 mod ui;
 mod updates;
@@ -84,8 +90,10 @@ use crate::browser::{Browser, Start};
 const USAGE: &str = "\
 Usage: bcm-files [options] [folder ...]
 
-Every folder is opened in its own tab, beside those of the last time.
+Every folder is opened in its own tab, beside those of the last time. If the program already
+runs, its window does that.
 
+  --new-window        Open another window
   --select <path>     Open the folder of a file, and select the file
   --search <text>     Search everywhere, for example \"ext:pdf modified:week\"
   --settings <file>   Use another settings file, for example on a USB drive
@@ -102,6 +110,7 @@ struct Arguments {
     version: bool,
     help: bool,
     back_to_explorer: bool,
+    new_window: bool,
     settings: Option<PathBuf>,
     start: Start,
 }
@@ -126,6 +135,8 @@ impl Arguments {
                 arguments.version = true;
             } else if value == "--help" || value == "-h" || value == "/?" {
                 arguments.help = true;
+            } else if value == "--new-window" {
+                arguments.new_window = true;
             } else if value == "--back-to-explorer" {
                 arguments.back_to_explorer = true;
             } else if value == "--settings" {
@@ -190,6 +201,15 @@ fn main() -> ExitCode {
         eprintln!("APPDATA or LOCALAPPDATA is not set. Use --settings <file>.");
         return ExitCode::FAILURE;
     };
+    let start = arguments.start;
+    let calls = match arguments.new_window {
+        true => None,
+        false => match instance::claim(&instance::name(&path), &start) {
+            instance::Claim::HandedOver => return ExitCode::SUCCESS,
+            instance::Claim::First(calls) => Some(calls),
+            instance::Claim::Beside => None,
+        },
+    };
     // Beside the journals, where the window looks for them.
     crash::watch(journals.with_file_name("Crashes"));
     let mut file = SettingsFile::new(path);
@@ -200,7 +220,6 @@ fn main() -> ExitCode {
             Some(format!("Settings not loaded, using defaults. {error}")),
         ),
     };
-    let start = arguments.start;
 
     gpui_platform::application()
         .with_assets(assets::Assets)
@@ -224,6 +243,9 @@ fn main() -> ExitCode {
             cx.open_window(options, move |window, cx| {
                 let view =
                     cx.new(|cx| Browser::new(settings, file, start, problem, journals, window, cx));
+                if let Some(calls) = calls {
+                    view.update(cx, |browser, cx| browser.follow_calls(calls, window, cx));
+                }
                 // Root paints an opaque background, which would hide what shines through.
                 cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
             })
@@ -311,6 +333,7 @@ mod tests {
         assert_eq!(start.start.select, Some(r"C:\a\b.txt".into()));
         assert_eq!(start.start.search.as_deref(), Some("ext:pdf"));
         assert!(parse(&["."]).unwrap().start.folders[0].is_absolute());
+        assert!(parse(&["--new-window"]).unwrap().new_window);
         assert!(parse(&["--version"]).unwrap().version && parse(&["/?"]).unwrap().help);
         for bad in [&["--settings"][..], &["--nope"], &["--select"]] {
             assert_eq!(parse(bad), None);

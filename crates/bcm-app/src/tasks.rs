@@ -4,7 +4,7 @@
 //! thread, shows its progress, and can be stopped.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bcm_ops::Control;
 use gpui::{Context, Window};
@@ -12,13 +12,31 @@ use gpui::{Context, Window};
 use crate::browser::{Browser, lock};
 
 const LOOK: Duration = Duration::from_millis(30);
+/// Work with items is often over sooner. Then nothing flashes at the bottom of the window.
+const SHORT: Duration = Duration::from_millis(500);
+
+/// What the progress of a task counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counts {
+    Bytes,
+    /// These cannot pause.
+    Items,
+}
 
 pub struct Task {
     pub id: u64,
     pub title: String,
     pub control: Arc<Control>,
-    /// Bytes to go through, if known.
+    /// Bytes or items to go through, if known.
     pub total: Option<u64>,
+    pub counts: Counts,
+    since: Instant,
+}
+
+impl Task {
+    pub fn is_shown(&self) -> bool {
+        self.counts == Counts::Bytes || self.since.elapsed() >= SHORT
+    }
 }
 
 impl Browser {
@@ -32,14 +50,31 @@ impl Browser {
         work: impl FnOnce(&Control) -> T + Send + 'static,
         then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        let title = title.into();
+        self.run_counted(title, total, Counts::Bytes, window, cx, work, then);
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "each is used once by name")]
+    pub fn run_counted<T: Send + 'static>(
+        &mut self,
+        title: String,
+        total: Option<u64>,
+        counts: Counts,
+        window: &Window,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&Control) -> T + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let id = self.new_id();
         let control = Arc::new(Control::default());
         self.message = None;
         self.tasks.push(Task {
             id,
-            title: title.into(),
+            title,
             control: control.clone(),
             total,
+            counts,
+            since: Instant::now(),
         });
         let result = Arc::new(Mutex::new(None));
         let place = result.clone();
@@ -56,12 +91,17 @@ impl Browser {
                 if value.is_some() || ended {
                     break value;
                 }
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let look = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.mark_taskbar(window);
+                    cx.notify();
+                };
+                if this.update_in(cx, look).is_err() {
                     return;
                 }
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 this.tasks.retain(|task| task.id != id);
+                this.mark_taskbar(window);
                 match value {
                     Some(value) => then(this, value, window, cx),
                     None => this.message = Some("The work ended because of a fault.".into()),

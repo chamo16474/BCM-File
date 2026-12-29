@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::ops::Range;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bcm_core::settings::{Settings, ViewMode};
 use gpui::{
@@ -234,8 +234,13 @@ impl Browser {
     /// Scrolls for as long as the frame is there and the mouse is at the edge or outside.
     fn scroll_with_frame(id: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            let mut last = Instant::now();
             loop {
                 cx.background_executor().timer(TICK).await;
+                // A busy computer comes late, and the list is as fast as ever. But it never jumps
+                // so far that nobody can follow.
+                let late = last.elapsed().as_secs_f32() / TICK.as_secs_f32();
+                last = Instant::now();
                 let goes_on = this.update(cx, |this, cx| {
                     let tab = this.tab_by_id(id).map(|tab| &*tab);
                     let Some((tab, frame)) = tab.and_then(|tab| Some((tab, tab.frame.as_ref()?)))
@@ -244,6 +249,7 @@ impl Browser {
                     };
                     let (bounds, offset) = (tab.scroll.bounds(), tab.scroll.offset());
                     let step = step(frame.pointer.y, bounds.top(), bounds.bottom());
+                    let step = step * late.clamp(1., 4.);
                     let y = (offset.y - step).clamp(-tab.scroll.max_offset().y.abs(), px(0.));
                     if y != offset.y {
                         let pointer = frame.pointer;

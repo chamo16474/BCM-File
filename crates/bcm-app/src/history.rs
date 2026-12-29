@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bcm_ops::{Change, Kind, Operation, Phase, Report};
+use bcm_ops::{Change, Control, Kind, Operation, Phase, Report};
 use bcm_shell_host::{Refusal, Request, Response, ShellClient};
 use gpui::{Context, Window};
 
 use crate::browser::{Browser, Overlay, POLL_LOADING, lock};
 use crate::operations::items_text;
+use crate::tasks::Counts;
 
 /// Windows needs about a second for a batch, and more on slow drives.
 const SHELL_TIMEOUT: Duration = Duration::from_secs(120);
@@ -64,6 +65,7 @@ struct Outcome {
     restored: Vec<PathBuf>,
     refused: Vec<Refusal>,
     error: Option<String>,
+    stopped: bool,
 }
 
 /// Both programs are installed in the same folder.
@@ -81,15 +83,21 @@ pub fn shell_client() -> ShellClient {
     ShellClient::new(program, SHELL_TIMEOUT)
 }
 
-fn ask_shell(shell: &Mutex<ShellClient>, request: &Request) -> Outcome {
+/// Counts the answers with `control`, and stops when it says so.
+fn ask_shell(shell: &Mutex<ShellClient>, request: &Request, control: &Control) -> Outcome {
     let mut outcome = Outcome::default();
-    let result = lock(shell).call(request, |answer| match answer {
-        Response::Recycled { original, bin } => outcome.recycled.push((bin, original)),
-        Response::Restored(path) => outcome.restored.push(path),
-        Response::Refused(refusal) => outcome.refused.push(refusal),
-        _ => {}
-    });
+    let hear = |answer| {
+        match answer {
+            Response::Recycled { original, bin } => outcome.recycled.push((bin, original)),
+            Response::Restored(path) => outcome.restored.push(path),
+            Response::Refused(refusal) => outcome.refused.push(refusal),
+            _ => {}
+        }
+        control.advance(1);
+    };
+    let result = lock(shell).call_until(request, hear, || control.is_cancelled());
     outcome.error = result.err().map(|error| error.to_string());
+    outcome.stopped = control.is_cancelled();
     outcome
 }
 
@@ -160,17 +168,18 @@ impl Browser {
     }
 
     pub fn recycle(&mut self, sources: Vec<PathBuf>, window: &Window, cx: &mut Context<Self>) {
-        self.message = Some(format!("Deleting {}...", items_text(sources.len())).into());
+        let count = sources.len();
         let shell = self.shell.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let request = Request::Recycle(sources);
-            let work = async move { ask_shell(&shell, &request) };
-            let outcome = cx.background_executor().spawn(work).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.recycled(outcome, window, cx);
-            });
-        })
-        .detach();
+        self.run_counted(
+            format!("Moving {} to the Recycle Bin", items_text(count)),
+            Some(count as u64),
+            Counts::Items,
+            window,
+            cx,
+            move |control| ask_shell(&shell, &Request::Recycle(sources), control),
+            Self::recycled,
+        );
+        self.message = Some(format!("Deleting {}...", items_text(count)).into());
     }
 
     fn recycled(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
@@ -183,7 +192,15 @@ impl Browser {
             .map(|(_, from)| from.clone())
             .collect();
         self.forget_in_page(&gone);
-        let done = (count > 0).then(|| format!("Moved {} to the Recycle Bin.", items_text(count)));
+        let done = match (outcome.stopped, count) {
+            (true, 0) => Some("Stopped. Nothing was changed.".to_owned()),
+            (true, _) => Some(format!(
+                "Stopped. {} went to the Recycle Bin.",
+                items_text(count)
+            )),
+            (false, 0) => None,
+            (false, _) => Some(format!("Moved {} to the Recycle Bin.", items_text(count))),
+        };
         let problem = problem_text("Not deleted", &refused, outcome.error.as_ref());
         self.message = problem.or(done).map(Into::into);
         let action = Action {
@@ -192,7 +209,7 @@ impl Browser {
         };
         self.refresh(&action.folders(), cx);
         self.remember(action, cx);
-        if !no_bin.is_empty() && self.overlay == Overlay::None {
+        if !no_bin.is_empty() && self.overlay == Overlay::None && !outcome.stopped {
             let sources = no_bin.into_iter().map(|item| item.path).collect();
             self.pending = Some(Operation::new(
                 Kind::DeletePermanently,
@@ -233,7 +250,7 @@ impl Browser {
             if !action.recycled.is_empty() {
                 let shell = shell.clone();
                 let request = Request::Restore(action.recycled.clone());
-                let work = async move { ask_shell(&shell, &request) };
+                let work = async move { ask_shell(&shell, &request, &Control::default()) };
                 let outcome = cx.background_executor().spawn(work).await;
                 let error = outcome.error.as_ref();
                 problems.extend(problem_text("Not restored", &outcome.refused, error));
@@ -272,7 +289,8 @@ impl Browser {
                 }
             }
             if !unwanted.is_empty() {
-                let work = async move { ask_shell(&shell, &Request::Recycle(unwanted)) };
+                let request = Request::Recycle(unwanted);
+                let work = async move { ask_shell(&shell, &request, &Control::default()) };
                 let outcome = cx.background_executor().spawn(work).await;
                 let error = outcome.error.as_ref();
                 problems.extend(problem_text("Not removed", &outcome.refused, error));

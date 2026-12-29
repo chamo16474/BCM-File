@@ -8,21 +8,14 @@ use std::io::{Seek as _, Write as _};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
+use bcm_fs::disk::Disk;
 use bcm_ops::win::{self, Item, stream_path};
-use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE,
+    FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_SPARSE_FILE, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAG_WRITE_THROUGH, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    GetDriveTypeW, OPEN_EXISTING,
+    FILE_FLAG_WRITE_THROUGH,
 };
-use windows::Win32::System::IO::DeviceIoControl;
-use windows::Win32::System::Ioctl::{
-    DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
-    STORAGE_PROPERTY_QUERY, StorageDeviceSeekPenaltyProperty,
-};
-use windows::core::HSTRING;
 
 use crate::pack::{display, long};
 use crate::{Control, Error, Result};
@@ -79,71 +72,13 @@ impl Medium {
 
 /// Finds out what a path is stored on. This can wait for a slow drive.
 pub fn medium(path: &Path) -> Medium {
-    let Some(std::path::Component::Prefix(prefix)) = path.components().next() else {
-        return Medium::Unknown;
-    };
-    let letter = match prefix.kind() {
-        std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => letter,
-        std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..) => return Medium::Network,
-        _ => return Medium::Unknown,
-    };
-    let root = HSTRING::from(format!("{}:\\", letter as char));
-    // The numbers are documented at GetDriveTypeW.
-    // SAFETY: the name lives through the call.
-    match unsafe { GetDriveTypeW(&root) } {
-        2 => return Medium::Flash,
-        4 => return Medium::Network,
-        3 => {}
-        _ => return Medium::Unknown,
+    match Disk::of(path) {
+        Disk::Hard => Medium::Disk,
+        Disk::Ssd | Disk::Nvme => Medium::Ssd,
+        Disk::Flash => Medium::Flash,
+        Disk::Network => Medium::Network,
+        Disk::Unknown => Medium::Unknown,
     }
-    match has_seek_penalty(letter) {
-        Some(true) => Medium::Disk,
-        Some(false) => Medium::Ssd,
-        None => Medium::Unknown,
-    }
-}
-
-fn has_seek_penalty(letter: u8) -> Option<bool> {
-    let name = HSTRING::from(format!(r"\\.\{}:", letter as char));
-    // No access rights are asked for, so this works without administrator rights.
-    // SAFETY: the name lives through the call.
-    let volume = unsafe {
-        CreateFileW(
-            &name,
-            0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAGS_AND_ATTRIBUTES(0),
-            None,
-        )
-    }
-    .ok()?;
-    let query = STORAGE_PROPERTY_QUERY {
-        PropertyId: StorageDeviceSeekPenaltyProperty,
-        QueryType: PropertyStandardQuery,
-        AdditionalParameters: [0],
-    };
-    let mut answer = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
-    let mut length = 0;
-    // SAFETY: the pointers and sizes describe `query` and `answer`, and the handle is open.
-    // It is closed once.
-    let result = unsafe {
-        let result = DeviceIoControl(
-            volume,
-            IOCTL_STORAGE_QUERY_PROPERTY,
-            Some((&raw const query).cast()),
-            size_of_val(&query) as u32,
-            Some((&raw mut answer).cast()),
-            size_of_val(&answer) as u32,
-            Some(&mut length),
-            None,
-        );
-        let _ = CloseHandle(volume);
-        result
-    };
-    result.ok()?;
-    (length as usize >= size_of_val(&answer)).then_some(answer.IncursSeekPenalty)
 }
 
 /// Says why an item may never be shredded, for example a drive or a folder of Windows.

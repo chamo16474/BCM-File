@@ -48,6 +48,7 @@ pub fn works(command: Command) -> bool {
             | Command::ColumnType
             | Command::ColumnSize
             | Command::ColumnCreated
+            | Command::ResetColumns
     ) || works_at_home(command) && command != Command::SearchHere
 }
 

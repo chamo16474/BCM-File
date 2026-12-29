@@ -6,9 +6,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use bcm_fs::listing::Cancel;
+
 #[derive(Debug, Default)]
 pub struct Control {
-    cancelled: AtomicBool,
+    cancelled: Cancel,
     paused: AtomicBool,
     /// Bytes per second. Zero means no limit.
     limit: AtomicU64,
@@ -20,11 +22,16 @@ pub struct Control {
 
 impl Control {
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        self.cancelled.cancel();
+    }
+
+    /// For work that only needs to know when to stop.
+    pub fn stop_flag(&self) -> &Cancel {
+        &self.cancelled
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
+        self.cancelled.is_cancelled()
     }
 
     pub fn set_paused(&self, paused: bool) {

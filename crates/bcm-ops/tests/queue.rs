@@ -42,8 +42,11 @@ fn questions_wait_for_an_answer_that_can_cover_the_rest() {
     let read = |name: &str| fs::read_to_string(folder.join("to").join(name)).unwrap();
     let queue = Queue::new(folder.join("journal"));
     let job = queue.add(copy(folder, &["a", "b", "c"]));
-    let asks_about = |name: &'static str| move |phase: &Phase| matches!(phase, Phase::Asking(q) if q.source.ends_with(name));
-    wait(&job, asks_about("a"));
+    let Phase::Choosing(plan) = wait(&job, |phase| matches!(phase, Phase::Choosing(_))) else {
+        unreachable!();
+    };
+    let asked: Vec<_> = plan.questions.iter().map(|q| q.source.clone()).collect();
+    assert_eq!(asked, ["a", "b", "c"].map(|name| folder.join(name)));
     // A second operation on the same drive has to wait.
     let second = queue.add(copy(folder, &["a"]));
     std::thread::sleep(Duration::from_millis(150));
@@ -53,14 +56,23 @@ fn questions_wait_for_an_answer_that_can_cover_the_rest() {
     let over = wait(&second, Phase::is_over);
     assert!(matches!(over, Phase::Done(report) if report.cancelled));
 
-    job.answer(Choice::Skip, false);
-    wait(&job, asks_about("b"));
-    job.answer(Choice::Replace, true);
+    // An answer that does not fit the questions starts nothing.
+    job.begin(vec![Choice::Replace]);
+    assert!(matches!(job.phase(), Phase::Choosing(_)));
+    // Somebody changes a file after the user has decided to replace the one before.
+    fs::write(folder.join("to/c"), "newer than the question").unwrap();
+    job.begin(vec![Choice::Skip, Choice::Replace, Choice::Replace]);
+    wait(
+        &job,
+        |phase| matches!(phase, Phase::Asking(q) if q.source.ends_with("c")),
+    );
+    assert_eq!(read("c"), "newer than the question");
+    job.answer(Choice::KeepBoth, false);
     let Phase::Done(report) = wait(&job, Phase::is_over) else {
         panic!("failed");
     };
-    assert_eq!((report.skipped.len(), report.changes.len()), (1, 4));
-    assert_eq!([read("a"), read("b"), read("c")], ["old", "new", "new"]);
+    assert_eq!((report.skipped.len(), report.changes.len()), (1, 3));
+    assert_eq!([read("a"), read("b"), read("c (2)")], ["old", "new", "new"]);
 
     assert!(!queue.is_busy());
     queue.forget(job.id);

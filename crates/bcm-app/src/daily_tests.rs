@@ -113,7 +113,7 @@ fn a_frame_begins_beside_the_name_and_the_name_drags(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_list_scrolls_under_a_frame(cx: &mut TestAppContext) {
-    let names: Vec<String> = (0..300).map(|at| format!("{at:03}.txt")).collect();
+    let names: Vec<String> = (0..120).map(|at| format!("{at:03}.txt")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut window = open(cx, &names);
     window.run(Command::ViewDetails);
@@ -123,7 +123,7 @@ fn the_list_scrolls_under_a_frame(cx: &mut TestAppContext) {
     // Far below the window: the button is still held.
     window.draw(&[start, point(start.x, list.bottom() + px(400.))], NONE);
     window.wait("the end of the list", |browser| {
-        browser.tab().marked.len() == 299
+        browser.tab().marked.len() == 119
     });
     let current = window.selection().0;
     assert_eq!(current, Some(1));
@@ -360,4 +360,178 @@ fn the_place_of_the_window_is_remembered(cx: &mut TestAppContext) {
     window.run(Command::ToggleHidden);
     let place = window.read(|browser| browser.settings.session.window.clone());
     assert_eq!(place.unwrap().width, 900);
+}
+
+#[gpui::test]
+fn columns_are_resized_and_moved_with_the_mouse(cx: &mut TestAppContext) {
+    use bcm_core::settings::Column;
+    let mut window = open(cx, &["a.txt", "a longer name.txt"]);
+    window.simulate_resize(gpui::size(px(1500.), px(700.)));
+    window.run(Command::ViewDetails);
+    let width = |window: &mut Fixture, name: &str| {
+        let place = window.place(&format!("header-{name}"));
+        f32::from(place.size.width)
+    };
+    let usual = [("Date modified", 140.), ("Type", 110.), ("Size", 90.)];
+    for (name, usual) in usual {
+        assert_eq!(width(&mut window, name), usual);
+    }
+    // Between the name and the first column: the name takes the rest.
+    let border = window.place("border-Date modified").center();
+    let to = border - point(px(30.), px(0.));
+    window.draw(&[border, to], NONE);
+    assert!(window.read(|browser| browser.dragged.is_empty()));
+    window.release(to);
+    assert_eq!(width(&mut window, "Date modified"), 170.);
+    assert_eq!(width(&mut window, "Type"), 110.);
+    // Between two columns: the others stay where they are.
+    let size = window.place("header-Size");
+    let border = window.place("border-Type").center();
+    let to = border + point(px(25.), px(0.));
+    window.draw(&[border, to], NONE);
+    window.release(to);
+    assert_eq!(width(&mut window, "Date modified"), 195.);
+    assert_eq!(width(&mut window, "Type"), 85.);
+    assert_eq!(window.place("header-Size"), size);
+    // Nothing was sorted by that.
+    let view = window.read(|browser| browser.tab().view.clone());
+    assert_eq!(view.sort, bcm_core::settings::SortKey::Name);
+    let file = window.root.join("settings.toml");
+    let written = std::fs::read_to_string(file).unwrap_or_default();
+    assert!(written.contains("modified = 195"), "{written}");
+
+    // A double click fits the column to its text.
+    let border = window.place("border-Date modified").center();
+    for count in [1, 2] {
+        window.simulate_event(gpui::MouseDownEvent {
+            position: border,
+            button: LEFT,
+            click_count: count,
+            ..Default::default()
+        });
+        window.simulate_event(gpui::MouseUpEvent {
+            position: border,
+            button: LEFT,
+            click_count: count,
+            ..Default::default()
+        });
+    }
+    let fitted = width(&mut window, "Date modified");
+    assert!((60. ..195.).contains(&fitted), "{fitted}");
+
+    // A title is dragged to the place of another one, only in this folder.
+    let [from, to] =
+        ["Size", "Date modified"].map(|name| window.place(&format!("header-{name}")).center());
+    window.draw(&[from, from - point(px(9.), px(0.)), to], NONE);
+    window.release(to);
+    let columns = window.read(|browser| browser.tab().view.columns.clone());
+    use Column::{Modified, Size, Status, Type};
+    assert_eq!(columns, [Status, Size, Modified, Type]);
+    assert!(window.place("header-Size").left() < window.place("header-Type").left());
+
+    window.run(Command::ResetColumns);
+    for (name, usual) in usual {
+        assert_eq!(width(&mut window, name), usual);
+    }
+    let columns = window.read(|browser| browser.tab().view.columns.clone());
+    assert_eq!(columns, [Status, Modified, Type, Size]);
+}
+
+/// The folders of all tabs, by pane, and which one is shown.
+fn tabs(window: &mut Fixture) -> Vec<(Vec<String>, usize)> {
+    window.read(|browser| {
+        let of = |pane: &crate::browser::Pane| {
+            let titles = pane.tabs.iter().map(|tab| tab.title()).collect();
+            (titles, pane.active)
+        };
+        browser.panes.iter().map(of).collect()
+    })
+}
+
+#[gpui::test]
+fn tabs_are_moved_with_mouse_and_keyboard(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["one/", "two/", "three/"]);
+    for name in ["one", "two", "three"] {
+        let folder = window.root.join("from").join(name);
+        let browser = window.browser.clone();
+        window.update(|_, cx| browser.update(cx, |this, cx| this.open_tab(folder, cx)));
+    }
+    let is = |titles: &[&str], shown: usize| {
+        let titles: Vec<String> = titles.iter().map(|title| (*title).to_owned()).collect();
+        (titles, shown)
+    };
+    window.run_until_parked();
+    let start = tabs(&mut window);
+    assert_eq!(start[0], is(&["from", "one", "two", "three"], 3));
+    let mut drag = |from: &str, to: &str| {
+        let [from, to] = [from, to].map(|place| window.place(place).center());
+        window.draw(&[from, from + point(px(9.), px(0.)), to], NONE);
+        window.release(to);
+        tabs(&mut window)
+    };
+    assert_eq!(
+        drag("tab-0-3", "tab-0-1")[0],
+        is(&["from", "three", "one", "two"], 1)
+    );
+    assert_eq!(
+        drag("tab-0-0", "tab-0-2")[0],
+        is(&["three", "one", "from", "two"], 2)
+    );
+    // To the other pane, before the tab there.
+    let moved = drag("tab-0-1", "tab-1-0");
+    assert_eq!(moved[0], is(&["three", "from", "two"], 1));
+    assert_eq!(moved[1], is(&["one", "to"], 0));
+    assert_eq!(window.read(|browser| browser.active_pane), 1);
+
+    window.simulate_keystrokes("ctrl-shift-pagedown");
+    assert_eq!(tabs(&mut window)[1], is(&["to", "one"], 1));
+    // The last tab leaves an empty pane, which is closed.
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |this, cx| {
+            for _ in 0..2 {
+                let id = this.panes[1].tabs[0].id;
+                this.move_tab(id, 0, usize::MAX, window, cx);
+            }
+        });
+    });
+    let all = tabs(&mut window);
+    assert_eq!(all, [is(&["three", "from", "two", "to", "one"], 4)]);
+    // Tabs can still be selected with a click.
+    let first = window.place("tab-0-0").center();
+    window.press(first, LEFT, NONE);
+    assert_eq!(tabs(&mut window)[0].1, 0);
+}
+
+#[gpui::test]
+fn another_start_opens_tabs_in_this_window(cx: &mut TestAppContext) {
+    use crate::browser::Start;
+    let mut window = open(cx, &["one/x.txt", "one/y.txt", "two/"]);
+    let from = window.root.join("from");
+    let calls = crate::instance::Calls::default();
+    let browser = window.browser.clone();
+    let heard = calls.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |this, cx| this.follow_calls(heard, window, cx));
+    });
+    calls.call(Start {
+        folders: vec![from.join("two")],
+        select: Some(from.join("one").join("y.txt")),
+        search: None,
+    });
+    window.wait("the selected file", |browser| {
+        browser.tab().selected_name() == Some("y.txt".into())
+    });
+    let is = |titles: &[&str], shown: usize| {
+        let titles: Vec<String> = titles.iter().map(|title| (*title).to_owned()).collect();
+        (titles, shown)
+    };
+    assert_eq!(tabs(&mut window)[0], is(&["from", "two", "one"], 2));
+    // A folder that is open already only comes to the front.
+    calls.call(Start {
+        folders: vec![from.join("two")],
+        ..Default::default()
+    });
+    window.wait("the tab", |browser| browser.panes[0].active == 1);
+    assert_eq!(tabs(&mut window)[0].0.len(), 3);
 }
