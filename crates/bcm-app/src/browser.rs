@@ -48,6 +48,7 @@ use crate::search::{self, Finder};
 use crate::settings_page::SettingsPage;
 use crate::tab::{Pick, Tab};
 use crate::tasks::Task;
+use crate::typed::Typed;
 use crate::views::Level;
 use crate::wallpaper::Wallpaper;
 
@@ -195,6 +196,8 @@ pub struct Browser {
     pub rates: HashMap<u64, Rate>,
     /// Jobs that move cut files, with the number of the clipboard content.
     pub cuts: HashMap<u64, u32>,
+    /// The beginning of a name, typed into the list.
+    pub typed: Typed,
     pub naming: Option<Naming>,
     /// Counts only while `naming` is set.
     pub name_field: NameField,
@@ -314,7 +317,8 @@ impl Browser {
             cx.subscribe_in(&sidebar_input, window, |_, _, _: &InputEvent, _, cx| {
                 cx.notify();
             }),
-            cx.observe_window_bounds(window, |this, _, cx| {
+            cx.observe_window_bounds(window, |this, window, cx| {
+                this.follow_window_place(window, cx);
                 // The part of the wallpaper behind the window is another one now.
                 if this.on_wallpaper() {
                     cx.notify();
@@ -381,6 +385,7 @@ impl Browser {
             reported: HashSet::new(),
             rates: HashMap::new(),
             cuts: HashMap::new(),
+            typed: Typed::default(),
             naming: None,
             name_field: NameField::default(),
             slow_click: 0,
@@ -713,6 +718,7 @@ impl Browser {
 
     pub fn save(&mut self, cx: &mut Context<Self>) {
         self.settings.session = Session {
+            window: self.settings.session.window.take(),
             active_pane: self.active_pane,
             panes: self
                 .panes

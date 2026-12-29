@@ -46,6 +46,7 @@ mod online_tests;
 mod operations;
 mod pages;
 mod picture;
+mod placement;
 mod preview;
 mod remote;
 #[cfg(test)]
@@ -61,6 +62,7 @@ mod tasks;
 mod toolbar;
 mod toolbar_editor;
 mod tools;
+mod typed;
 mod ui;
 mod updates;
 mod vault;
@@ -74,10 +76,7 @@ use std::process::ExitCode;
 
 use bcm_core::provenance::AUTHOR;
 use bcm_core::settings::{Settings, SettingsFile};
-use gpui::{
-    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
-    transparent_black,
-};
+use gpui::{App, TitlebarOptions, WindowOptions, prelude::*, px, size, transparent_black};
 use gpui_component::{Root, Theme, ThemeRegistry};
 
 use crate::browser::{Browser, Start};
@@ -209,12 +208,10 @@ fn main() -> ExitCode {
         .run(move |cx: &mut App| {
             init_components(cx);
             ui::bind_keys(&settings, cx);
+            let (bounds, display_id) = placement::restore(settings.session.window.as_ref(), cx);
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1200.), px(760.)),
-                    cx,
-                ))),
+                window_bounds: Some(bounds),
+                display_id,
                 window_min_size: Some(size(px(480.), px(320.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("BCM Files".into()),

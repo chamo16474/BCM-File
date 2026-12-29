@@ -291,6 +291,7 @@ impl CustomButton {
 #[serde(default, rename_all = "kebab-case")]
 pub struct Session {
     pub active_pane: usize,
+    pub window: Option<WindowPlace>,
     pub panes: Vec<PaneSession>,
 }
 
@@ -299,6 +300,19 @@ pub struct Session {
 pub struct PaneSession {
     pub active_tab: usize,
     pub tabs: Vec<PathBuf>,
+}
+
+/// Where the window is, in the units of its screen, also while it is maximized.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct WindowPlace {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+    /// How Windows calls the screen.
+    pub screen: String,
 }
 
 /// Open folders with a name.

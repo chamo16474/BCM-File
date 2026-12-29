@@ -88,6 +88,7 @@ pub fn open_with<'a>(
         tabs: vec![root.join(name)],
     };
     settings.session = Session {
+        window: None,
         active_pane: 0,
         panes: vec![pane("from"), pane("to")],
     };

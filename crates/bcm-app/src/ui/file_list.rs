@@ -155,7 +155,6 @@ impl Browser {
         let at = current.unwrap_or(0);
         // The first arrow key selects the first item instead of skipping it.
         let forward = |step: usize| if current.is_some() { at + step } else { 0 };
-        let mut pick = pick;
         let target = match key {
             "down" | "up" => match current {
                 Some(at) => rows.neighbor(at, event.keystroke.key == "down"),
@@ -186,7 +185,8 @@ impl Browser {
                 return;
             }
             _ if modifiers.control => return,
-            "space" => {
+            // Names can have spaces in the middle.
+            "space" if self.typed.text.is_empty() => {
                 self.toggle_quick_preview(window, cx);
                 cx.stop_propagation();
                 return;
@@ -206,33 +206,14 @@ impl Browser {
             }
             _ => {
                 let typed = event.keystroke.key_char.as_deref().unwrap_or_default();
-                match self.find_typed(typed) {
-                    // Shift only makes the letter a capital.
-                    Some(position) => {
-                        pick = Pick::Only;
-                        position
-                    }
-                    None => return,
+                if self.type_to_find(typed, cx) {
+                    cx.stop_propagation();
                 }
+                return;
             }
         };
         self.select_and_show(target, pick, cx);
         cx.stop_propagation();
-    }
-
-    /// The next item whose name starts with the typed character.
-    fn find_typed(&self, typed: &str) -> Option<usize> {
-        let typed = typed.to_lowercase();
-        if typed.trim().is_empty() {
-            return None;
-        }
-        let tab = self.tab();
-        let count = tab.shown.order.len();
-        let start = tab.selected.map_or(0, |selected| selected + 1);
-        (0..count).map(|step| (start + step) % count).find(|&i| {
-            tab.entry(i)
-                .is_some_and(|e| e.name.to_string_lossy().to_lowercase().starts_with(&typed))
-        })
     }
 
     pub(super) fn render_pane(
@@ -928,7 +909,12 @@ impl Browser {
                 format::size(entry)
             );
         }
-        let message = self.message.clone().filter(|_| pane == self.active_pane);
+        let typed = Some(&self.typed.text).filter(|text| !text.is_empty());
+        let message = match typed {
+            Some(text) => Some(format!("{}: {text}", tr("Find")).into()),
+            None => self.message.clone(),
+        };
+        let message = message.filter(|_| pane == self.active_pane);
         div()
             .row()
             .flex_none()
