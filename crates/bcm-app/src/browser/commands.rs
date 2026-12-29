@@ -76,6 +76,15 @@ impl Browser {
                 self.open_tab(path, cx);
                 self.show_tab(window, cx);
             }
+            Command::MoveTabBack | Command::MoveTabOn => {
+                let (id, pane) = (self.tab().id, self.active_pane);
+                let at = self.panes[pane].active;
+                let to = match command == Command::MoveTabOn {
+                    true => at + 1,
+                    false => at.saturating_sub(1),
+                };
+                self.move_tab(id, pane, to, window, cx);
+            }
             Command::CloseTab => {
                 let tab = self.panes[self.active_pane].active;
                 self.close_tab(self.active_pane, tab, window, cx);
@@ -180,6 +189,7 @@ impl Browser {
             Command::ColumnType => self.toggle_column(Column::Type, cx),
             Command::ColumnSize => self.toggle_column(Column::Size, cx),
             Command::ColumnCreated => self.toggle_column(Column::Created, cx),
+            Command::ResetColumns => self.reset_columns(cx),
             Command::ToggleGroups => self.change_view(cx, |view| view.grouped = !view.grouped),
             Command::ToggleHidden => {
                 self.settings.show_hidden = !self.settings.show_hidden;

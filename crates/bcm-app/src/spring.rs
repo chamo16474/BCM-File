@@ -82,7 +82,7 @@ impl Browser {
     fn can_spring(&self, target: &Target) -> bool {
         match target {
             Target::Tab(id) => {
-                let at = self.tab_place(*id);
+                let at = self.place_of_tab(*id);
                 at.is_some_and(|(pane, tab)| self.panes[pane].active != tab)
             }
             Target::Folder(pane, path) => {
@@ -93,14 +93,6 @@ impl Browser {
                     && !self.dragged.contains(path)
             }
         }
-    }
-
-    fn tab_place(&self, id: u64) -> Option<(usize, usize)> {
-        let mut panes = self.panes.iter().enumerate();
-        panes.find_map(|(pane, shown)| {
-            let at = shown.tabs.iter().position(|tab| tab.id == id)?;
-            Some((pane, at))
-        })
     }
 
     fn hold(
@@ -152,7 +144,7 @@ impl Browser {
         self.spring.opened_at = self.spring.files_at;
         match held.target {
             Target::Tab(id) => {
-                if let Some((pane, tab)) = self.tab_place(id) {
+                if let Some((pane, tab)) = self.place_of_tab(id) {
                     self.select_tab(pane, tab, window, cx);
                 }
             }

@@ -26,7 +26,7 @@ use gpui_component::{ActiveTheme, TitleBar};
 
 use crate::browser::{Browser, Overlay};
 use crate::direction::{Directed as _, from_start};
-use crate::drag::Dragged;
+use crate::drag::{Dragged, DraggedTab, Ghost};
 use crate::home::{home, is_home};
 use crate::language::tr;
 use crate::motion::{Felt, Glow};
@@ -282,6 +282,16 @@ fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
 }
 
 impl Browser {
+    /// Writes the new sizes once, at the end.
+    fn end_resizing(&mut self, cx: &mut Context<Self>) {
+        let sidebar = std::mem::take(&mut self.resizing_sidebar);
+        let preview = std::mem::take(&mut self.resizing_preview);
+        if self.moved_border.take().is_some() || preview || sidebar {
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
     pub fn render_path(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.editing_path {
             return div()
@@ -368,6 +378,7 @@ impl Browser {
                 let opened = self.motion.opened(tab.id, window, cx);
                 let switched = self.motion.switched(tab.id, window, cx);
                 let width = tab.title_width.clone();
+                let (id, name) = (tab.id, tab.title());
                 let title = div()
                     .id(("tab", tab.id as usize))
                     .role(Role::Tab)
@@ -396,6 +407,16 @@ impl Browser {
                     .debug_selector(move || format!("tab-{pane}-{index}"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_tab(pane, index, window, cx);
+                    }))
+                    .on_drag(DraggedTab(id), move |_, _, _, cx| {
+                        cx.new(|_| Ghost::new(name.clone().into()))
+                    })
+                    .drag_over::<DraggedTab>(move |style, _, _, _| {
+                        style.bg(hover).border_color(ring)
+                    })
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                        cx.stop_propagation();
+                        this.move_tab(dragged.0, pane, index, window, cx);
                     }))
                     .on_mouse_down(
                         MouseButton::Middle,
@@ -436,6 +457,10 @@ impl Browser {
             .min_w_0()
             .px_1()
             .overflow_x_scroll()
+            // Behind the last tab.
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                this.move_tab(dragged.0, pane, usize::MAX, window, cx);
+            }))
             .children(tabs.flatten().flatten())
             .children(gap_before(count))
             .child(
@@ -593,9 +618,12 @@ impl Render for Browser {
             .on_drag_move(cx.listener(Self::on_drag_move))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
+                    // It was released outside of the window.
+                    this.end_resizing(cx);
                     return;
                 }
-                if this.resizing_sidebar {
+                if this.move_border(event.position.x, window, cx) {
+                } else if this.resizing_sidebar {
                     let width = window.viewport_size().width;
                     this.set_sidebar_width(from_start(event.position.x, width), cx);
                 } else if this.resizing_preview {
@@ -606,12 +634,7 @@ impl Render for Browser {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    let sidebar = std::mem::take(&mut this.resizing_sidebar);
-                    if std::mem::take(&mut this.resizing_preview) || sidebar {
-                        this.save(cx);
-                    }
-                }),
+                cx.listener(|this, _, _, cx| this.end_resizing(cx)),
             )
             .child(
                 TitleBar::new().bg(transparent_black()).border_b_0().child(

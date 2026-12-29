@@ -12,8 +12,8 @@ use bcm_fs::entry::{CloudState, Entry};
 use bcm_fs::places::DriveKind;
 use bcm_fs::shares::{is_server, server_of};
 use gpui::{
-    AnyElement, App, Context, Div, ExternalPaths, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Role, Stateful, Window, div, prelude::*, px, relative, transparent_black,
+    AnyElement, App, Context, Div, ExternalPaths, KeyDownEvent, MouseButton, MouseDownEvent, Role,
+    Stateful, Window, div, prelude::*, px, relative, transparent_black,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::scroll::ScrollableElement;
@@ -21,6 +21,7 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::v_virtual_list;
 
 use crate::browser::{Browser, Overlay};
+use crate::columns::{self, DraggedColumn};
 use crate::context::About;
 use crate::direction::{self, Directed as _, onward};
 use crate::drag::Dragged;
@@ -41,52 +42,6 @@ use super::{CLOUD, button, command_icon, icon};
 
 const CHECK: &str = "\u{e73e}";
 const KEPT: &str = "\u{e930}";
-
-fn column_title(column: Column) -> &'static str {
-    match column {
-        Column::Modified => "Date modified",
-        Column::Type => "Type",
-        Column::Size => "Size",
-        Column::Created => "Date created",
-        Column::Status => "Status",
-    }
-}
-
-/// `stretch` is 1 for the usual size of the text.
-fn column_width(column: Column, stretch: f32) -> Pixels {
-    let width = match column {
-        Column::Modified | Column::Created => 140.,
-        Column::Type => 110.,
-        Column::Size => 90.,
-        Column::Status => 60.,
-    };
-    px((width * stretch).round())
-}
-
-/// The columns that fit beside the name. The least useful ones make way first, so the name
-/// always stays readable.
-fn fitting_columns(columns: &[Column], width: f32, stretch: f32) -> Vec<Column> {
-    const NAME_WIDTH: f32 = 200.;
-    const GAP: f32 = 8.;
-    let mut shown = columns.to_vec();
-    for column in [
-        Column::Created,
-        Column::Type,
-        Column::Status,
-        Column::Size,
-        Column::Modified,
-    ] {
-        let used: f32 = shown
-            .iter()
-            .map(|c| f32::from(column_width(*c, stretch)) + GAP)
-            .sum();
-        if used + NAME_WIDTH * stretch <= width {
-            break;
-        }
-        shown.retain(|c| *c != column);
-    }
-    shown
-}
 
 /// The title of a column for a screen reader, with its place in the order.
 fn spoken_title(text: &str, order: Option<(usize, bool)>, columns: usize) -> String {
@@ -454,23 +409,43 @@ impl Browser {
                     ))
                 })
         };
+        let over = cx.theme().list_active;
         let shown = self.shown_columns(pane, window);
-        let stretch = sizes::stretch(&self.settings);
-        let columns = shown.into_iter().enumerate().map(|(index, column)| {
-            let key = match column {
-                Column::Modified => Some(SortKey::Modified),
-                Column::Type => Some(SortKey::Type),
-                Column::Size => Some(SortKey::Size),
-                Column::Created | Column::Status => None,
-            };
-            title(index + 1, column_title(column), key)
-                .debug_selector(move || format!("header-{}", column_title(column)))
-                .flex_none()
-                .w(column_width(column, stretch))
-                .when(column == Column::Size, |title| {
-                    title.justify_end().pad_end(px(12.))
-                })
-        });
+        let before = std::iter::once(None).chain(shown.iter().copied().map(Some));
+        let borders: Vec<_> = shown
+            .iter()
+            .zip(before)
+            .map(|(&column, before)| self.render_border(pane, column, before, cx))
+            .collect();
+        let columns = shown
+            .iter()
+            .zip(borders)
+            .enumerate()
+            .map(|(index, (&column, border))| {
+                let key = match column {
+                    Column::Modified => Some(SortKey::Modified),
+                    Column::Type => Some(SortKey::Type),
+                    Column::Size => Some(SortKey::Size),
+                    Column::Created | Column::Status => None,
+                };
+                title(index + 1, columns::title(column), key)
+                    .debug_selector(move || format!("header-{}", columns::title(column)))
+                    .flex_none()
+                    .relative()
+                    .h_full()
+                    .w(columns::width(&self.settings, column))
+                    .on_drag(DraggedColumn(column), move |_, _, _, cx| {
+                        columns::ghost(column, cx)
+                    })
+                    .drag_over::<DraggedColumn>(move |style, _, _, _| style.bg(over))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedColumn, _, cx| {
+                        this.move_column(dragged.0, column, cx);
+                    }))
+                    .child(border)
+                    .when(column == Column::Size, |title| {
+                        title.justify_end().pad_end(px(columns::AFTER_SIZE))
+                    })
+            });
         div()
             .row()
             .flex_none()
@@ -543,10 +518,9 @@ impl Browser {
         if !self.in_onedrive(&tab.path) {
             columns.retain(|column| *column != Column::Status);
         }
-        let stretch = sizes::stretch(&self.settings);
         // Without the edges and the gap beside the name.
         let width = self.pane_width(pane, window) - 16.;
-        fitting_columns(&columns, width, stretch)
+        columns::fitting(&columns, width, &self.settings)
     }
 
     /// The title of a group. The free space is above it, because it belongs to what is below.
@@ -794,10 +768,7 @@ impl Browser {
                 .text_color(quiet)
                 .child(text)
         };
-        let bytes = || match tab.folder_sizes.get(&entry.name) {
-            Some(size) if entry.is_dir() => format::bytes(*size),
-            _ => format::size(entry),
-        };
+        let bytes = || columns::text(tab, entry, Column::Size);
         // As in File Explorer, a frame can begin beside the name of an item that is not selected.
         // Otherwise a long list would have no place for it.
         let begin = cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -812,7 +783,6 @@ impl Browser {
                 })
             })
         };
-        let stretch = sizes::stretch(&self.settings);
         match mode {
             ViewMode::Grid | ViewMode::Large | ViewMode::ExtraLarge | ViewMode::Gallery => {
                 let cell = sizes::cell(&self.settings, mode);
@@ -879,9 +849,9 @@ impl Browser {
                         .flex()
                         .flex_col()
                         .flex_none()
-                        .w(column_width(Column::Modified, stretch))
+                        .w(columns::width(&self.settings, Column::Modified))
                         // Ends where the last column of the details ends.
-                        .pad_end(px(12.))
+                        .pad_end(px(columns::AFTER_SIZE))
                         .child(detail(format::date(entry.modified).into()).text_end())
                         .child(detail(bytes().into()).text_end()),
                 ),
@@ -897,19 +867,16 @@ impl Browser {
                     .children(columns.iter().map(|&column| {
                         let cell = beside()
                             .flex_none()
-                            .w(column_width(column, stretch))
+                            .w(columns::width(&self.settings, column))
                             .truncate()
                             .text_size(sizes::column_text(&self.settings))
                             .text_color(quiet)
                             .when(column == Column::Size, |cell| {
-                                cell.text_end().pad_end(px(12.))
+                                cell.text_end().pad_end(px(columns::AFTER_SIZE))
                             });
                         match column {
-                            Column::Modified => cell.child(format::date(entry.modified)),
-                            Column::Created => cell.child(format::date(entry.created)),
-                            Column::Type => cell.child(tr(format::kind(entry))),
-                            Column::Size => cell.child(bytes()),
                             Column::Status => cell.child(cloud_status(position, entry, cx)),
+                            _ => cell.child(columns::text(tab, entry, column)),
                         }
                     }))
             }
@@ -1009,22 +976,4 @@ fn cloud_status(position: usize, entry: &Entry, cx: &App) -> impl IntoElement {
         .aria_label(label)
         .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         .child(icon(glyph).text_color(cx.theme().primary))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn narrow_panes_drop_columns_to_keep_the_name() {
-        let all = [Column::Status, Column::Modified, Column::Type, Column::Size];
-        assert_eq!(fitting_columns(&all, 900., 1.), all);
-        assert_eq!(
-            fitting_columns(&all, 456., 1.),
-            [Column::Modified, Column::Size]
-        );
-        assert!(fitting_columns(&all, 220., 1.).is_empty());
-        // Larger text needs wider columns, so fewer of them fit.
-        assert!(fitting_columns(&all, 900., 1.8).len() < all.len());
-    }
 }

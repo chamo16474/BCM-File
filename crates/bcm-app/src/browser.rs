@@ -32,6 +32,7 @@ use gpui_component::input::{InputEvent, InputState};
 
 use crate::appearance::{Conditions, Palette};
 use crate::archives::{self, Archives};
+use crate::columns::MovedBorder;
 use crate::context::{self, ContextMenu};
 use crate::drag::Source;
 use crate::form::Form;
@@ -159,6 +160,7 @@ pub struct Browser {
     pub resizing_sidebar: bool,
     /// Turned with Ctrl, for larger and smaller items.
     pub wheel: Wheel,
+    pub moved_border: Option<MovedBorder>,
     pub message: Option<SharedString>,
     pub path_input: Entity<InputState>,
     pub filter_input: Entity<InputState>,
@@ -367,6 +369,7 @@ impl Browser {
             filtering: false,
             resizing_sidebar: false,
             wheel: Wheel::default(),
+            moved_border: None,
             message: problem.map(Into::into),
             path_input,
             filter_input,
