@@ -20,6 +20,7 @@ use crate::home::is_home;
 use crate::remote;
 use crate::signal::Signal;
 use crate::tab::LoadState;
+use crate::trash::is_bin;
 
 use super::{Browser, Overlay, SLOW, WAIT, lock};
 
@@ -65,6 +66,12 @@ impl Browser {
         tab.generation = generation;
         if is_home(&tab.path) {
             tab.state = LoadState::Ready;
+            cx.notify();
+            return;
+        }
+        if is_bin(&tab.path) {
+            tab.state = LoadState::Ready;
+            self.read_bin(cx);
             cx.notify();
             return;
         }

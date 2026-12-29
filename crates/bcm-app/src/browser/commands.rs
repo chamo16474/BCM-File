@@ -11,12 +11,13 @@ use bcm_ops::cloud::Keep;
 use bcm_shell_host::{NetworkAction, Request};
 use gpui::{Context, ScrollStrategy, Window};
 
-use crate::home::{home, is_home};
+use crate::home::{home, is_home, is_page};
 use crate::language::tr;
 use crate::launch;
 use crate::naming::Naming;
 use crate::pages::Page;
 use crate::remote;
+use crate::trash::{bin, is_bin};
 
 use super::{Browser, Overlay};
 
@@ -37,6 +38,11 @@ impl Browser {
             cx.notify();
             return;
         }
+        let in_bin = is_bin(&self.tab().path) && !self.acting_elsewhere;
+        if in_bin && self.run_in_bin(command, window, cx) {
+            cx.notify();
+            return;
+        }
         let settings = self.settings.clone();
         match command {
             Command::CommandPalette => {
@@ -50,7 +56,7 @@ impl Browser {
             }
             Command::Search => self.open_search(None, window, cx),
             Command::SearchHere => {
-                let folder = Some(self.tab().path.clone()).filter(|folder| !is_home(folder));
+                let folder = Some(self.tab().path.clone()).filter(|folder| !is_page(folder));
                 self.open_search(folder, window, cx);
             }
             Command::OpenSettings => self.open_settings(window, cx),
@@ -114,6 +120,11 @@ impl Browser {
                 self.focus_list(window, cx);
             }
             Command::GoHome | Command::Back | Command::Forward | Command::Up => {}
+            Command::ShowBin | Command::RestoreFromBin => {
+                self.navigate(bin(), window, cx);
+                self.focus_list(window, cx);
+            }
+            Command::EmptyBin => self.ask_to_empty_bin(window, cx),
             Command::Refresh => {
                 let id = self.tab().id;
                 self.forget_program_icons();
@@ -123,7 +134,7 @@ impl Browser {
             Command::GoToFolder => self.open_jump(window, cx),
             Command::EditPath => {
                 self.editing_path = true;
-                let text = match is_home(&self.tab().path) {
+                let text = match is_page(&self.tab().path) {
                     true => String::new(),
                     false => remote::text_of(&self.tab().path),
                 };

@@ -31,6 +31,7 @@ use crate::language::tr;
 use crate::motion::{Felt, Glow};
 use crate::symbols::symbol;
 use crate::tab::name_of;
+use crate::trash::is_bin;
 
 /// Runs a command from the registry.
 #[derive(Clone, PartialEq, Action)]
@@ -176,6 +177,8 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::FindDuplicates => "\u{f413}",
         Command::MeasureSpace => "\u{eb05}",
         Command::CompareFolders | Command::CompareFiles => "\u{e9d9}",
+        Command::ShowBin | Command::EmptyBin => "\u{e74d}",
+        Command::RestoreFromBin => "\u{e7a7}",
         Command::ConvertImages => "\u{e91b}",
         Command::RenameWithPlugin | Command::ReportWithPlugin => "\u{ea86}",
         Command::Checksums => "\u{e928}",
@@ -350,7 +353,11 @@ impl Browser {
                 let active = index == active_tab;
                 let theme = cx.theme();
                 let (hover, background, ring) = (theme.list_hover, self.sheet(cx), theme.ring);
-                let picture = if is_home(&tab.path) { "home" } else { "folder" };
+                let picture = match &tab.path {
+                    path if is_home(path) => "home",
+                    path if is_bin(path) => "recycle-bin",
+                    _ => "folder",
+                };
                 let full_path: SharedString = tab.path.to_string_lossy().into_owned().into();
                 let opened = self.motion.opened(tab.id, window, cx);
                 let switched = self.motion.switched(tab.id, window, cx);

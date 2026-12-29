@@ -42,6 +42,7 @@ commands! {
     SaveWorkspace, "workspace.save", "Save the open panes and tabs as a workspace...", [];
     ShowWorkspaces, "workspace.show", "Open a workspace...", ["ctrl-shift-o"];
     GoHome, "go.home", "Home: your folders and the drives of this PC", ["alt-home"];
+    ShowBin, "go.recycle-bin", "Recycle Bin: restore or delete for good", [];
     Back, "go.back", "Back", ["alt-left"];
     Forward, "go.forward", "Forward", ["alt-right"];
     Up, "go.up", "Up one folder", ["alt-up"];
@@ -103,6 +104,8 @@ commands! {
     Redo, "edit.redo", "Redo", ["ctrl-y"];
     Delete, "edit.delete", "Delete to the Recycle Bin", ["delete"];
     DeletePermanently, "edit.delete-permanently", "Delete permanently", ["shift-delete"];
+    RestoreFromBin, "bin.restore", "Restore the selected items of the Recycle Bin", [];
+    EmptyBin, "bin.empty", "Empty the Recycle Bin...", [];
     SelectAll, "edit.select-all", "Select all", ["ctrl-a"];
     InvertSelection, "edit.invert-selection", "Invert selection", [];
     NewItem, "new.item", "New: a folder, text file and more", [];
@@ -163,6 +166,9 @@ impl Command {
             Self::NewItem => "New",
             Self::NewFolder => "Folder",
             Self::GoHome => "Home",
+            Self::ShowBin => "Recycle Bin",
+            Self::RestoreFromBin => "Restore",
+            Self::EmptyBin => "Empty the bin",
             Self::Delete => "Delete",
             Self::ViewDetails => "Details",
             Self::ViewList => "List",

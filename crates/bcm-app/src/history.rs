@@ -34,7 +34,7 @@ impl Action {
         self.changes.is_empty() && self.recycled.is_empty() && self.restored.is_empty()
     }
 
-    fn folders(&self) -> Vec<PathBuf> {
+    pub fn folders(&self) -> Vec<PathBuf> {
         let changed = self.changes.iter().flat_map(Change::paths);
         let recycled = self.recycled.iter().map(|(_, original)| original.as_path());
         let restored = self.restored.iter().map(PathBuf::as_path);
@@ -59,11 +59,11 @@ pub struct History {
 
 /// The answers of the shell host, sorted.
 #[derive(Default)]
-struct Outcome {
-    recycled: Vec<(PathBuf, PathBuf)>,
-    restored: Vec<PathBuf>,
-    refused: Vec<Refusal>,
-    error: Option<String>,
+pub struct Outcome {
+    pub recycled: Vec<(PathBuf, PathBuf)>,
+    pub restored: Vec<PathBuf>,
+    pub refused: Vec<Refusal>,
+    pub error: Option<String>,
 }
 
 /// Both programs are installed in the same folder.
@@ -81,7 +81,7 @@ pub fn shell_client() -> ShellClient {
     ShellClient::new(program, SHELL_TIMEOUT)
 }
 
-fn ask_shell(shell: &Mutex<ShellClient>, request: &Request) -> Outcome {
+pub fn ask_shell(shell: &Mutex<ShellClient>, request: &Request) -> Outcome {
     let mut outcome = Outcome::default();
     let result = lock(shell).call(request, |answer| match answer {
         Response::Recycled { original, bin } => outcome.recycled.push((bin, original)),
@@ -94,7 +94,7 @@ fn ask_shell(shell: &Mutex<ShellClient>, request: &Request) -> Outcome {
 }
 
 /// "Not deleted: C:\a.txt: in use, and 2 more"
-fn problem_text(what: &str, refused: &[Refusal], error: Option<&String>) -> Option<String> {
+pub fn problem_text(what: &str, refused: &[Refusal], error: Option<&String>) -> Option<String> {
     if let Some(error) = error {
         return Some(format!("{what}: {error}. Check the folder."));
     }

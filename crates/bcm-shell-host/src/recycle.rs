@@ -117,7 +117,7 @@ pub fn restore(pairs: &[(PathBuf, PathBuf)]) -> Vec<Response> {
 
 /// Removes the small file with the original path that belongs to a restored item: `$I123.txt`
 /// for `$R123.txt`. Windows leaves it behind when an item is moved out by its path.
-fn forget_record(bin: &Path) {
+pub fn forget_record(bin: &Path) {
     let in_bin = bin
         .components()
         .any(|part| part.as_os_str().eq_ignore_ascii_case("$Recycle.Bin"));
@@ -149,7 +149,7 @@ fn find_for_restore(
 }
 
 /// Errors of single items do not stop the others.
-fn perform(
+pub fn perform(
     flags: FILEOPERATION_FLAGS,
     add: impl Fn(&IFileOperation) -> Result<()>,
 ) -> std::result::Result<(), String> {
@@ -181,7 +181,7 @@ pub fn item(path: &Path) -> std::result::Result<IShellItem, String> {
     }
 }
 
-fn name(item: &IShellItem, kind: SIGDN) -> Result<PathBuf> {
+pub fn name(item: &IShellItem, kind: SIGDN) -> Result<PathBuf> {
     // SAFETY: the shell returns a null-terminated string, which is freed once.
     unsafe {
         let text = item.GetDisplayName(kind)?;

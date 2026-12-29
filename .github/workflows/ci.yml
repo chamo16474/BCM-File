@@ -22,7 +22,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: bash .github/test.sh --workspace --no-fail-fast
-      - run: bash .github/test.sh --workspace --test recycle -- --ignored
+      - run: bash .github/test.sh --workspace --test recycle --test bin -- --ignored
         if: "!cancelled()"
       - run: bash .github/test.sh -p bcm-ops --lib -- --ignored
         if: "!cancelled()"

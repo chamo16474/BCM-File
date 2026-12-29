@@ -14,7 +14,7 @@ use bcm_fs::places;
 use bcm_shell_host::Request;
 use gpui::{Context, MouseButton, MouseDownEvent, ScrollStrategy, Window};
 
-use crate::home::{drive_label, is_home};
+use crate::home::{drive_label, is_page};
 use crate::launch;
 use crate::motion::{Entrance, Way};
 use crate::remote;
@@ -189,7 +189,7 @@ impl Browser {
         self.editing_path = false;
         self.close_filter(window, cx);
         self.message = None;
-        if !is_home(&path) {
+        if !is_page(&path) {
             self.settings.visit(&path);
         }
         self.load(id, cx);

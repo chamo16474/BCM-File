@@ -62,6 +62,9 @@ mod tasks;
 mod toolbar;
 mod toolbar_editor;
 mod tools;
+mod trash;
+#[cfg(test)]
+mod trash_tests;
 mod typed;
 mod ui;
 mod updates;

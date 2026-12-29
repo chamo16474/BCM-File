@@ -223,6 +223,9 @@ fn place(name: &str) -> Option<String> {
         "home" => format!(
             r##"{blue}<path fill="url(#g)" d="M9 21h30v18.500a3.500 3.500 0 0 1-3.500 3.500h-23A3.500 3.500 0 0 1 9 39.500z"/><path fill="#1668d6" d="M19.500 30a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v13h-9z"/><path fill="none" stroke="url(#b)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M6 24.500L24 8l18 16.500"/>"##
         ),
+        "recycle-bin" => format!(
+            r##"{blue}<path fill="url(#g)" d="M8 13h32l-3.600 28.500a4 4 0 0 1-4 3.500H15.600a4 4 0 0 1-4-3.500z"/><path fill="#5c6b83" d="M8 8.500h10.500a2 2 0 0 1 2-2.500h7a2 2 0 0 1 2 2.500H40a2.500 2.500 0 0 1 2.500 2.500v3h-37v-3A2.500 2.500 0 0 1 8 8.500z"/><path fill="none" stroke="url(#b)" stroke-width="3.600" stroke-linecap="round" stroke-linejoin="round" d="M17 31a7.500 7.500 0 0 1 13-6.500M31 19.500v5.500h-5.500M31 30a7.500 7.500 0 0 1-13 6.500M17 41.500V36h5.500"/>"##
+        ),
         "star" => r##"<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe35c"/><stop offset="1" stop-color="#ff9f1a"/></linearGradient></defs><path fill="url(#s)" stroke="url(#s)" stroke-width="3" stroke-linejoin="round" d="M24 5.500l5.700 11.600 12.800 1.900-9.300 9 2.200 12.800L24 34.800l-11.400 6L14.800 28l-9.300-9 12.800-1.900z"/>"##.to_owned(),
         "clock" => format!(
             r##"{blue}<circle cx="24" cy="24" r="20" fill="url(#b)"/><path fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M24 12v12.500l8 5"/>"##
@@ -344,7 +347,7 @@ mod tests {
 
     use super::*;
 
-    const PLACES: [&str; 17] = [
+    const PLACES: [&str; 18] = [
         "folder",
         "desktop",
         "downloads",
@@ -353,6 +356,7 @@ mod tests {
         "music",
         "videos",
         "home",
+        "recycle-bin",
         "star",
         "clock",
         "drive",

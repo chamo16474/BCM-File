@@ -48,6 +48,7 @@ use crate::search::{self, Finder};
 use crate::settings_page::SettingsPage;
 use crate::tab::{Pick, Tab};
 use crate::tasks::Task;
+use crate::trash::{self, Trash};
 use crate::typed::Typed;
 use crate::views::Level;
 use crate::wallpaper::Wallpaper;
@@ -239,6 +240,7 @@ pub struct Browser {
     pub waiting_pages: Vec<Page>,
     pub results_scroll: UniformListScrollHandle,
     pub archives: Archives,
+    pub trash: Trash,
     pub remote: Remote,
     /// Copied items that cannot be on the clipboard.
     pub copied: Option<Copied>,
@@ -415,6 +417,10 @@ impl Browser {
             waiting_pages: Vec::new(),
             results_scroll: UniformListScrollHandle::new(),
             archives: Archives::default(),
+            // Its own process, so that a full bin does not hold up deleting.
+            trash: Trash::new(Arc::new(trash::Windows(Arc::new(Mutex::new(
+                history::shell_client(),
+            ))))),
             remote: Remote::default(),
             copied: None,
             window: window.window_handle(),

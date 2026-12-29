@@ -49,6 +49,8 @@ pub fn works(command: Command) -> bool {
             | Command::ColumnSize
             | Command::ColumnCreated
     ) || works_at_home(command) && command != Command::SearchHere
+        // Those are for another place.
+        && command != Command::RestoreFromBin
 }
 
 /// Whether this is a server, or everything that one of its shares has.

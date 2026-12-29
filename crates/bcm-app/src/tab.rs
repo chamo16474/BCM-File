@@ -26,6 +26,7 @@ use crate::home::is_home;
 use crate::language::tr;
 use crate::motion::{Entrance, Way};
 use crate::remote::{is_remote, text_of};
+use crate::trash::is_bin;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadState {
@@ -406,6 +407,9 @@ fn view_of(settings: &Settings, path: &Path) -> FolderView {
 pub fn name_of(path: &Path) -> String {
     if is_home(path) {
         return tr("Home").to_string();
+    }
+    if is_bin(path) {
+        return tr("Recycle Bin").to_string();
     }
     if path.file_name().is_none() && is_remote(path) {
         let text = text_of(path);

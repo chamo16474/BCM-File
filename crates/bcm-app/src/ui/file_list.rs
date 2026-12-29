@@ -34,6 +34,7 @@ use crate::repository::letter_color;
 use crate::sizes;
 use crate::symbols::symbol;
 use crate::tab::{LoadState, Pick};
+use crate::trash::is_bin;
 
 use super::{CLOUD, button, command_icon, icon};
 
@@ -121,6 +122,10 @@ impl Browser {
         }
         if is_home(&self.tab().path) {
             self.on_home_key(event, window, cx);
+            return;
+        }
+        if is_bin(&self.tab().path) {
+            self.on_bin_key(event, window, cx);
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -230,14 +235,14 @@ impl Browser {
         } else {
             cx.theme().border
         };
-        let at_home = is_home(&tab.path);
+        let (at_home, in_bin) = (is_home(&tab.path), is_bin(&tab.path));
         let empty = tab.state == LoadState::Ready
             && tab.shown.order.is_empty()
             && tab.filter.is_empty()
             && tab.archive.is_none()
             && !is_server(&tab.path);
         let message = match &tab.state {
-            _ if at_home => None,
+            _ if at_home || in_bin => None,
             LoadState::Failed(error) => Some(error.clone()),
             LoadState::Slow => Some("This location is not responding yet.".to_owned()),
             LoadState::Loading if tab.entries.is_empty() => None,
@@ -314,6 +319,7 @@ impl Browser {
                 })
                 .into_any_element(),
             None if at_home => self.render_home(pane, window, cx),
+            None if in_bin => self.render_bin(pane, window, cx),
             // The gallery and the columns have other parts too, so they mark their empty space.
             None => match tab.view.mode {
                 ViewMode::Gallery => self.render_gallery(pane, window, cx),
@@ -374,9 +380,10 @@ impl Browser {
                             this.open_menu(About::Folder, None, event.position, window, cx);
                         }),
                     )
-                    .when(tab.view.mode == ViewMode::Details && !at_home, |list| {
-                        list.child(self.render_header(pane, window, cx))
-                    })
+                    .when(
+                        tab.view.mode == ViewMode::Details && !at_home && !in_bin,
+                        |list| list.child(self.render_header(pane, window, cx)),
+                    )
                     .child(content),
             )
             .child(self.render_status(pane, cx))
@@ -885,6 +892,7 @@ impl Browser {
         let mut text = match tab.state {
             LoadState::Slow | LoadState::Failed(_) => String::new(),
             _ if is_home(&tab.path) => String::new(),
+            _ if is_bin(&tab.path) => self.bin_status(),
             // A refresh behind a complete list says nothing.
             LoadState::Loading if !tab.complete => tr("Loading...").to_string(),
             _ if count == 1 => tr("1 item").to_string(),

@@ -26,6 +26,7 @@ use crate::history::Action;
 use crate::network::is_whole_share;
 use crate::remote;
 use crate::tab::name_of;
+use crate::trash::is_bin;
 
 const FOLLOW: Duration = Duration::from_millis(100);
 /// The clipboard belongs to the person at this PC.
@@ -104,6 +105,19 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Job>> {
+        if is_bin(&destination) {
+            let real = |path: &PathBuf| {
+                !remote::is_remote(path) && self.archive_at(path.parent().unwrap_or(path)).is_none()
+            };
+            match sources.iter().all(real) {
+                true => self.recycle(sources, window, cx),
+                false => {
+                    self.message = Some("Only files of this PC can go to the Recycle Bin.".into())
+                }
+            }
+            cx.notify();
+            return None;
+        }
         if crate::home::is_home(&destination) {
             self.message = Some("Drop the files on a folder or a drive.".into());
             cx.notify();
@@ -269,6 +283,7 @@ impl Browser {
         for id in ids {
             self.load(id, cx);
         }
+        self.refresh_bin(cx);
     }
 
     pub fn transfer_to_other_pane(

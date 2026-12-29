@@ -1121,7 +1121,7 @@ fn many_items_are_renamed_at_once_and_undone(cx: &mut TestAppContext) {
 
 impl Fixture<'_> {
     /// Clicks something that is drawn, by its selector.
-    fn click(&mut self, selector: &str) {
+    pub fn click(&mut self, selector: &str) {
         self.run_until_parked();
         let known: &'static str = selector.to_owned().leak();
         let bounds = self.debug_bounds(known);

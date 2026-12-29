@@ -16,6 +16,7 @@ mod rar;
 mod recycle;
 mod share;
 mod thumbnail;
+mod trash;
 mod unpack;
 
 use std::io::{BufRead, Write};
@@ -114,6 +115,22 @@ fn handle(request: Request) {
         Request::Restore(pairs) => {
             for some in pairs.chunks(BATCH) {
                 recycle::restore(some).iter().for_each(send);
+            }
+        }
+        Request::Bin => {
+            if let Err(error) = trash::while_busy(|| trash::list(|answer| send(&answer))) {
+                send(&Response::Failed(error.message()));
+            }
+        }
+        Request::RemoveFromBin(paths) => {
+            for some in paths.chunks(BATCH) {
+                let answers = trash::while_busy(|| trash::remove(some));
+                answers.iter().for_each(send);
+            }
+        }
+        Request::EmptyBin => {
+            if let Err(error) = trash::while_busy(trash::empty) {
+                send(&Response::Failed(error.message()));
             }
         }
         Request::Menu(paths) => send_menu(menu::items(false, &paths)),
