@@ -15,7 +15,6 @@ use bcm_shell_host::Request;
 use gpui::{Context, MouseButton, MouseDownEvent, ScrollStrategy, Window};
 
 use crate::home::{drive_label, is_page};
-use crate::instance::Calls;
 use crate::launch;
 use crate::motion::{Entrance, Way};
 use crate::remote;
@@ -259,30 +258,6 @@ impl Browser {
         self.show_tab(window, cx);
     }
 
-    /// Does what other starts of the program ask for, for as long as there is a window.
-    pub fn follow_calls(&self, calls: Calls, window: &Window, cx: &mut Context<Self>) {
-        /// Only if a call was missed.
-        const LOOK: Duration = Duration::from_secs(60);
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                calls.signal.wait(LOOK, cx).await;
-                while let Some(start) = calls.next() {
-                    let done = this.update_in(cx, |this, window, cx| {
-                        this.open_start(start, window, cx);
-                        window.activate_window();
-                    });
-                    if done.is_err() {
-                        return;
-                    }
-                }
-                if this.upgrade().is_none() {
-                    return;
-                }
-            }
-        })
-        .detach();
-    }
-
     pub fn open_start(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
         for folder in start.folders {
             self.show_folder(folder, window, cx);
@@ -320,6 +295,30 @@ impl Browser {
                 self.show_tab(window, cx);
             }
         }
+    }
+
+    /// Takes a tab out, and its pane if that is empty then. It must not be the only one.
+    pub fn take_tab(&mut self, pane: usize, at: usize) -> Tab {
+        let source = &mut self.panes[pane];
+        let tab = source.tabs.remove(at);
+        if source.active > at || source.active == source.tabs.len() {
+            source.active = source.active.saturating_sub(1);
+        }
+        if source.tabs.is_empty() {
+            self.panes.remove(pane);
+            self.motion.close_pane();
+            self.active_pane -= usize::from(pane < self.active_pane);
+            self.active_pane = self.active_pane.min(self.panes.len() - 1);
+        }
+        tab
+    }
+
+    /// Gives back what was taken. The pane can be gone.
+    pub fn put_back(&mut self, tab: Tab, pane: usize, at: usize) {
+        self.active_pane = pane.min(self.panes.len() - 1);
+        let pane = &mut self.panes[self.active_pane];
+        pane.active = at.min(pane.tabs.len());
+        pane.tabs.insert(pane.active, tab);
     }
 
     /// Puts a tab before the one at `index`, or at the end, also in another pane.

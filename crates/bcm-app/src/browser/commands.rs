@@ -85,6 +85,10 @@ impl Browser {
                 };
                 self.move_tab(id, pane, to, window, cx);
             }
+            Command::MoveTabToWindow => {
+                let id = self.tab().id;
+                self.take_apart(id, None, window, cx);
+            }
             Command::CloseTab => {
                 let tab = self.panes[self.active_pane].active;
                 self.close_tab(self.active_pane, tab, window, cx);

@@ -502,3 +502,6 @@ Then by name = பின்னர் பெயரின்படி
 Then by date modified = பின்னர் மாற்றிய தேதியின்படி
 Then by type = பின்னர் வகையின்படி
 Then by size = பின்னர் அளவின்படி
+Move the tab to a new window = தாவலைப் புதிய சாளரத்துக்கு நகர்த்து
+This is the only tab of the window. = இந்தச் சாளரத்தில் இந்த ஒரு தாவல் மட்டுமே உள்ளது.
+The new window did not open. {} = புதிய சாளரம் திறக்கவில்லை. {1}

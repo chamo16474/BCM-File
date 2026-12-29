@@ -36,6 +36,7 @@ commands! {
     PreviousTab, "tab.previous", "Previous tab", ["ctrl-shift-tab"];
     MoveTabBack, "tab.back", "Move the tab one place back", ["ctrl-shift-pageup"];
     MoveTabOn, "tab.on", "Move the tab one place forward", ["ctrl-shift-pagedown"];
+    MoveTabToWindow, "tab.window", "Move the tab to a new window", ["ctrl-shift-w"];
     ToggleDualPane, "view.dual-pane", "Toggle dual pane", ["f3"];
     AddPane, "pane.add", "Add another pane, up to four", ["shift-f3"];
     ClosePane, "pane.close", "Close this pane", ["ctrl-f3"];

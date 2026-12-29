@@ -30,6 +30,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
+use crate::apart::Opening;
 use crate::appearance::{Conditions, Palette};
 use crate::archives::{self, Archives};
 use crate::columns::MovedBorder;
@@ -132,6 +133,8 @@ pub struct Start {
 pub struct Browser {
     pub settings: Settings,
     file: Arc<Mutex<SettingsFile>>,
+    pub settings_path: PathBuf,
+    pub journals: PathBuf,
     /// The newest settings. A save always writes these, so saves cannot go backwards.
     latest: Arc<Mutex<Settings>>,
     pub workers: Arc<Workers>,
@@ -194,6 +197,8 @@ pub struct Browser {
     pub dragged: Vec<PathBuf>,
     pub dragged_from: Option<Source>,
     pub spring: Spring,
+    /// A tab that is dragged and has left the window.
+    pub tab_outside: Option<u64>,
     pub history: History,
     /// The items to be deleted cannot go to the Recycle Bin.
     pub no_bin: bool,
@@ -301,15 +306,15 @@ impl Browser {
         ]
     }
 
-    pub fn new(
-        settings: Settings,
-        file: SettingsFile,
-        start: Start,
-        problem: Option<String>,
-        journals: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Opening {
+            settings,
+            file,
+            start,
+            problem,
+            journals,
+            beside,
+        } = opening;
         crate::language::set(settings.language);
         crate::direction::set(settings.right_to_left, cx);
         let mut input = |placeholder: &'static str| {
@@ -346,6 +351,7 @@ impl Browser {
         let mut this = Self {
             latest: Arc::new(Mutex::new(settings.clone())),
             settings,
+            settings_path: file.path().to_owned(),
             file: Arc::new(Mutex::new(file)),
             workers: Arc::new(Workers::new(SLOW)),
             panes: Vec::new(),
@@ -442,21 +448,30 @@ impl Browser {
             window: window.window_handle(),
             data_folder: journals.parent().map(Path::to_owned).unwrap_or_default(),
             known: Vec::new(),
+            tab_outside: None,
+            journals: journals.clone(),
             _subscriptions: subscriptions,
         };
         let search = start.search.clone();
-        this.restore_session(start, cx);
+        match beside {
+            true => this.add_pane(vec![home()], 0, cx),
+            false => this.restore_session(start, cx),
+        }
         this.apply_theme(window, cx);
         this.find_places(cx);
         this.watch_devices(cx);
         this.load_marks(cx);
         this.follow_windows(window, cx);
         this.focus_list(window, cx);
-        this.clean_up_after_crash(journals, cx);
+        if !beside {
+            this.clean_up_after_crash(journals, cx);
+        }
         this.start_index(cx);
         this.warm_menu(cx);
-        this.look_for_crashes(window, cx);
-        if this.settings.check_updates {
+        if !beside {
+            this.look_for_crashes(window, cx);
+        }
+        if !beside && this.settings.check_updates {
             this.check_for_updates(false, window, cx);
         }
         if let Some(text) = search {

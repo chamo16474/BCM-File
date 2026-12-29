@@ -54,6 +54,7 @@ pub fn works_at_home(command: Command) -> bool {
             | Command::CloseTab
             | Command::NextTab
             | Command::PreviousTab
+            | Command::MoveTabToWindow
             | Command::ToggleDualPane
             | Command::AddPane
             | Command::ClosePane

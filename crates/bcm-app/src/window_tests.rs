@@ -20,6 +20,7 @@ use gpui::{
 use gpui_component::Root;
 use tempfile::TempDir;
 
+use crate::apart::Opening;
 use crate::browser::{Browser, Overlay, Start};
 use crate::context::Does;
 use crate::operations::Reply;
@@ -31,7 +32,7 @@ use crate::ui::Run;
 /// Only ends a test that hangs. A laptop on battery is several times slower, and speed is measured
 /// elsewhere.
 /// While something is developed, `BCM_PATIENCE` can make it shorter.
-static PATIENCE: std::sync::LazyLock<Duration> = std::sync::LazyLock::new(|| {
+pub static PATIENCE: std::sync::LazyLock<Duration> = std::sync::LazyLock::new(|| {
     let seconds = std::env::var("BCM_PATIENCE").ok();
     Duration::from_secs(seconds.and_then(|text| text.parse().ok()).unwrap_or(120))
 });
@@ -95,7 +96,14 @@ pub fn open_with<'a>(
     // By default, all drives are searched.
     settings.search_folders = vec![root.clone()];
     let file = SettingsFile::new(root.join("settings.toml"));
-    let journals = root.join("Journal");
+    let opening = Opening {
+        settings: settings.clone(),
+        file,
+        start: Start::default(),
+        problem: None,
+        journals: root.join("Journal"),
+        beside: false,
+    };
     cx.executor().allow_parking();
     cx.update(|cx| {
         crate::init_components(cx);
@@ -104,8 +112,7 @@ pub fn open_with<'a>(
     let mut browser = None;
     let slot = &mut browser;
     let (_, cx) = cx.add_window_view(move |window, cx| {
-        let view =
-            cx.new(|cx| Browser::new(settings, file, Start::default(), None, journals, window, cx));
+        let view = cx.new(|cx| Browser::new(opening, window, cx));
         *slot = Some(view.clone());
         Root::new(view, window, cx)
     });

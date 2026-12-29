@@ -614,6 +614,8 @@ impl Render for Browser {
                 cx.listener(|this, _, window, cx| this.run(Command::Forward, window, cx)),
             )
             .on_drag_move(cx.listener(Self::follow_files::<Dragged>))
+            .on_drag_move(cx.listener(Self::follow_tab))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drop_tab_outside))
             .on_drag_move(cx.listener(Self::follow_files::<ExternalPaths>))
             .on_drag_move(cx.listener(Self::on_drag_move))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {

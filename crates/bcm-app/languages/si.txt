@@ -502,3 +502,6 @@ Then by name = ඉන්පසු නම අනුව
 Then by date modified = ඉන්පසු වෙනස් කළ දිනය අනුව
 Then by type = ඉන්පසු වර්ගය අනුව
 Then by size = ඉන්පසු ප්‍රමාණය අනුව
+Move the tab to a new window = ටැබය නව කවුළුවකට ගෙන යන්න
+This is the only tab of the window. = මෙය කවුළුවේ ඇති එකම ටැබයයි.
+The new window did not open. {} = නව කවුළුව විවෘත වූයේ නැත. {1}
