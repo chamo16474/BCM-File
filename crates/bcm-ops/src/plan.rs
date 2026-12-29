@@ -26,6 +26,8 @@ pub struct Question {
     pub source_details: Details,
     pub existing_details: Details,
     pub can_replace: bool,
+    /// What copying it takes. Nothing, if it only gets a new name on the same drive.
+    pub bytes: u64,
 }
 
 impl From<&Conflict<'_>> for Question {
@@ -36,6 +38,7 @@ impl From<&Conflict<'_>> for Question {
             source_details: conflict.source_details,
             existing_details: conflict.existing_details,
             can_replace: conflict.can_replace,
+            bytes: conflict.source_details.size,
         }
     }
 }
@@ -45,7 +48,10 @@ impl Question {
     /// the one that the user has seen.
     pub fn covers(&self, now: &Self, answer: Choice) -> bool {
         let same_names = self.source == now.source && self.existing == now.existing;
-        same_names && (answer != Choice::Replace || self == now)
+        let same_files = self.source_details == now.source_details
+            && self.existing_details == now.existing_details
+            && self.can_replace == now.can_replace;
+        same_names && (answer != Choice::Replace || same_files)
     }
 
     /// Probably the same content. Only a hint for the user.
@@ -84,7 +90,7 @@ impl Plan {
     fn skipped(&self, answers: &[Choice], counts: impl Fn(&Question) -> bool) -> u64 {
         let skipped = self.questions.iter().zip(answers);
         let skipped = skipped.filter(|(asked, answer)| **answer == Choice::Skip && counts(asked));
-        skipped.map(|(asked, _)| asked.source_details.size).sum()
+        skipped.map(|(asked, _)| asked.bytes).sum()
     }
 
     /// The first drive that is known to have too little room, with what it needs. An old file is
@@ -164,7 +170,7 @@ pub fn plan(operation: &Operation, cancel: &Cancel) -> Plan {
             .questions
             .extract_if(.., |question| question.looks_equal());
         for question in done.collect::<Vec<_>>() {
-            let (size, on) = (question.source_details.size, root(&question.existing));
+            let (size, on) = (question.bytes, root(&question.existing));
             plan.bytes = plan.bytes.saturating_sub(size);
             for drive in plan.drives.iter_mut().filter(|drive| drive.root == on) {
                 drive.bytes = drive.bytes.saturating_sub(size);
@@ -256,6 +262,10 @@ impl Plan {
                 return;
             }
             let merged = existing.is_some_and(|there| there.folder);
+            let bytes = match item.folder || item.link || renamed {
+                true => 0,
+                false => item.details.size,
+            };
             if let Some(there) = existing.filter(|_| !(item.folder && merged)) {
                 let can_replace = !item.folder && !item.link && !there.folder && !there.link;
                 self.questions.push(Question {
@@ -264,12 +274,11 @@ impl Plan {
                     source_details: item.details,
                     existing_details: there.details,
                     can_replace,
+                    bytes,
                 });
             }
             if !item.folder {
-                if !item.link && !renamed {
-                    self.count(&on, item.details.size);
-                }
+                self.count(&on, bytes);
                 continue;
             }
             // Without a folder there, no name inside can be taken.
@@ -361,6 +370,11 @@ mod tests {
                 "{kind:?}"
             );
             assert_eq!(plan.bytes, bytes);
+            // What only gets a new name saves no room if it is skipped.
+            let saved = plan.needed(&[Choice::Skip, Choice::Skip]);
+            assert_eq!(saved, bytes.saturating_sub(5 + 1));
+            let size: u64 = plan.questions.iter().map(|asked| asked.bytes).sum();
+            assert_eq!(size, if kind == Kind::Copy { 6 } else { 0 });
         }
     }
 
@@ -388,6 +402,7 @@ mod tests {
                 modified: 1,
             },
             can_replace: true,
+            bytes: 60,
         };
         let plan = Plan {
             bytes: 100,
@@ -417,6 +432,7 @@ mod tests {
             source_details: Details { size, modified: 1 },
             existing_details: Details { size, modified: 2 },
             can_replace: true,
+            bytes: size,
         };
         let plan = Plan {
             bytes: 130,

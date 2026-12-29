@@ -320,6 +320,7 @@ mod tests {
             source_details: details(new),
             existing_details: details(old),
             can_replace,
+            bytes: new.0,
         }
     }
 

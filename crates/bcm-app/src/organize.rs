@@ -593,7 +593,11 @@ impl Browser {
             .aria_position_in_set(at + 1)
             .aria_size_of_set(count)
             .child(toggle)
-            .children(up)
+            .child(match up {
+                Some(up) => up.into_any_element(),
+                // Keeps the columns of all rows below each other.
+                None => div().size(px(24.)).into_any_element(),
+            })
             .child(edit)
             .child(remove)
             .into_any_element()

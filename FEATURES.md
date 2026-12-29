@@ -26,6 +26,10 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P1 Move tabs, one window for all starts, window opens where it was
 
+\- \[x] P2 Pull a tab out into a new window
+
+\- \[x] P2 Folders and tabs open while dragged files are held over them
+
 
 
 \## Views
@@ -47,6 +51,10 @@ P1-P5 = the phase in which the feature is built.
 \- \[x] P1 Select with a frame, find by typing several letters, rename in the list
 
 \- \[x] P1 Resize and move columns
+
+\- \[x] P3 Larger and smaller items with Ctrl and the mouse wheel
+
+\- \[x] P3 Sort by several columns with Shift and a click
 
 
 
@@ -77,6 +85,10 @@ P1-P5 = the phase in which the feature is built.
 \- \[x] P2 Go on with a copy or move after a crash
 
 \- \[x] P2 Time left, and progress in the taskbar
+
+\- \[x] P2 Recycle Bin in a tab: restore, delete and empty
+
+\- \[x] P4 Tidy up a folder with rules, with preview and undo
 
 
 
@@ -176,6 +188,8 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P4 Browse ZIP, 7z, RAR, TAR and ISO like folders
 
+\- \[x] P4 Open RAR files that are protected with a password
+
 \- \[x] P4 Extract, test and use passwords
 
 \- \[x] P4 Create and edit ZIP and 7z
@@ -251,6 +265,8 @@ P1-P5 = the phase in which the feature is built.
 \- \[x] P3 Installer and portable version
 
 \- \[ ] P3 Auto-update and code signing
+
+\- \[ ] P5 Version for Windows on ARM64
 
 \- \[x] P3 Opt-in crash reports
 

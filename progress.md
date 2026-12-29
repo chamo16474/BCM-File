@@ -7,7 +7,7 @@ only when they work and were tested.
 
 ## For the owner: start here
 
-85 of 97 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
+92 of 105 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
 or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 **Only you can do or decide these**
@@ -42,6 +42,22 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - *Vault as a drive:* not built. It needs the WinFsp driver, so it needs your agreement and a look at its license.
   Instead, "Look inside a locked file..." shows names, text and pictures without unpacking.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
+
+## 2026-12-30
+
+### More features (group F of `docs/plan.md`, decisions 0025 to 0027)
+- **RAR files with a password** open, also with encrypted names. The password goes to the helper program through a pipe, never
+  on a command line.
+- **The Recycle Bin opens in a tab**, with restore, delete, empty, progress and Stop. Restoring never replaces anything.
+- **Rules tidy up a folder:** they move, rename or recycle files, after a preview, and one undo takes it all back. They
+  never run by themselves, look only at the folder itself, and are not offered again after a crash.
+- **Ctrl and the wheel** go through the views and sizes, and keep the item under the mouse. **Shift and a click** sort by
+  several columns.
+- **Folders, tabs and places open** when dragged files are held over them for 0.8 seconds.
+- **A tab can be pulled out** into a window of its own, also with Ctrl+Shift+W. It cannot be dropped into another window yet.
+- **ARM64 is only prepared.** Nothing was built or run for it. The CI has a job for it, and somebody has to try the result.
+- **Only CI can prove** the test with the real Recycle Bin. Not tried: a real wheel, a real drag from Explorer, two screens.
+- Too much room was subtracted for skipped files that only get a new name. Fixed, with a test.
 
 ## 2026-12-29
 

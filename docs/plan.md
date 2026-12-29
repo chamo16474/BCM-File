@@ -38,13 +38,13 @@ says what is worth the most for its effort. It does not change the order: daily 
 | 22 | Sinhala and Tamil read by people who speak them | weak | 3 | 2 | 2 | 20 | needs people |
 | 23 | Review of the vault | missing | 3 | 5 | 4 | 16 | needs people |
 | **F** | **Features** | | | | | | |
-| 24 | Page for the Recycle Bin | missing | 4 | 2 | 3 | 18 | |
-| 25 | Pull a tab out into a new window | missing | 2 | 1 | 4 | 6 | |
-| 26 | Size of icons with Ctrl and the wheel | missing | 3 | 1 | 1 | 20 | |
-| 27 | Folders open under dragged files | missing | 3 | 1 | 2 | 16 | |
-| 28 | Sort by several columns | missing | 2 | 1 | 2 | 12 | |
-| 29 | RAR files with a password | missing | 2 | 1 | 2 | 12 | |
-| 30 | Rules for folders, with preview and undo | missing | 3 | 3 | 4 | 12 | |
-| 31 | Version for ARM64 | missing | 2 | 1 | 3 | 9 | |
+| 24 | Page for the Recycle Bin | missing | 4 | 2 | 3 | 18 | done |
+| 25 | Pull a tab out into a new window | missing | 2 | 1 | 4 | 6 | done |
+| 26 | Size of icons with Ctrl and the wheel | missing | 3 | 1 | 1 | 20 | done |
+| 27 | Folders open under dragged files | missing | 3 | 1 | 2 | 16 | done |
+| 28 | Sort by several columns | missing | 2 | 1 | 2 | 12 | done |
+| 29 | RAR files with a password | missing | 2 | 1 | 2 | 12 | done |
+| 30 | Rules for folders, with preview and undo | missing | 3 | 3 | 4 | 12 | done |
+| 31 | Version for ARM64 | missing | 2 | 1 | 3 | 9 | prepared, not built yet |
 
 Not planned: a dock, a Start menu, a desktop, weather or an emoji panel.
