@@ -582,11 +582,12 @@ impl Browser {
             Topic::Look,
             "\u{e81e}",
             "Window material",
-            "Acrylic blurs what is behind the window, if Windows can. Wallpaper always blurs your desktop picture.",
+            "Acrylic blurs what is behind the window, if Windows can. Clear shows it without blur. Wallpaper blurs your desktop picture. Mica has only a hint of it.",
             self.choice(
                 "backdrop",
                 &[
                     ("Acrylic", Backdrop::Acrylic),
+                    ("Clear", Backdrop::Clear),
                     ("Wallpaper", Backdrop::Wallpaper),
                     ("Mica", Backdrop::Mica),
                     ("Solid", Backdrop::Solid),

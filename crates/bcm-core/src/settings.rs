@@ -237,6 +237,8 @@ pub enum Backdrop {
     /// Blurs whatever is behind the window.
     #[default]
     Acrylic,
+    /// Shows whatever is behind the window as it is. Works where Windows does not blur.
+    Clear,
     /// The blurred desktop picture, drawn by the program itself.
     Wallpaper,
     /// A hint of the wallpaper, as in the settings of Windows.

@@ -36,6 +36,15 @@ added as a material: the program reads the copy of the desktop picture that Wind
 follows the window when it moves. Other windows do not shine through. Acrylic stays the default,
 because it shows what is really behind the window.
 
+## Addition: clear glass without blur (2026-12-29)
+
+Acrylic is still plain on the owner's desktop: measured with colored stripes behind the window, every stripe gave the same
+dark gray. Transparency in Windows is on, energy saver and high contrast are off, and the reason is still not known. So
+"Clear" was added. It is the `Transparent` background of GPUI, which asks for no blur, and the same stripes shine through
+with it. Other windows can be seen, sharp and not blurred, so text over busy windows is harder to read than on Acrylic. The
+contrast test for the usual strength covers it too, because it does not count on any blur. The conditions that make the
+window solid are the same.
+
 ## Consequences
 
 - The acrylic effect uses `SetWindowCompositionAttribute`, as GPUI does. Microsoft does not

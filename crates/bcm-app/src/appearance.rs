@@ -234,6 +234,9 @@ pub fn set_backdrop(window: &mut Window, backdrop: Backdrop, base: u32) {
                 tracing::warn!("acrylic: {error}");
             }
         }
+        Backdrop::Clear => {
+            window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+        }
         Backdrop::Mica => {
             window.set_background_appearance(WindowBackgroundAppearance::MicaBackdrop);
         }

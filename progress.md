@@ -45,6 +45,12 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-29
 
+### A window that is see-through also where Windows does not blur
+- Settings > Appearance > Window material has a new choice, **Clear**. It shows what is behind the window, without blur.
+- **Why:** on the PC of the owner, Windows shows a plain color instead of Acrylic. Measured with colored stripes behind the
+  window: with Acrylic nothing shines through, with Clear all colors do. Why Windows does not blur there is not known.
+- The new texts in Sinhala and Tamil need somebody who speaks them.
+
 ### Five wishes of the owner, and a third review
 - **A click on nothing** in a folder selects nothing, so the folder itself is meant, as in File Explorer. The preview pane
   is then about the folder. The gallery always keeps one item. Dragging a frame around items does not exist yet.
