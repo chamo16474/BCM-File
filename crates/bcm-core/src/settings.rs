@@ -174,7 +174,7 @@ pub enum SortKey {
     Size,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Column {
     Modified,
@@ -397,6 +397,8 @@ pub struct Settings {
     pub git_folders: Vec<PathBuf>,
     /// Command ID to key list. Replaces the default keys of that command.
     pub shortcuts: BTreeMap<String, Vec<String>>,
+    /// Only those that were changed, for the usual size of the text.
+    pub column_widths: BTreeMap<Column, u32>,
     pub default_view: FolderView,
     /// Folder path to its own view.
     pub folder_views: BTreeMap<String, FolderView>,
@@ -473,6 +475,7 @@ impl Default for Settings {
             recent: Vec::new(),
             git_folders: Vec::new(),
             shortcuts: BTreeMap::new(),
+            column_widths: BTreeMap::new(),
             default_view: FolderView::default(),
             folder_views: BTreeMap::new(),
             workspaces: Vec::new(),

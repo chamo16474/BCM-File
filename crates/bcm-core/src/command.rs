@@ -34,6 +34,8 @@ commands! {
     CloseTab, "tab.close", "Close tab", ["ctrl-w"];
     NextTab, "tab.next", "Next tab", ["ctrl-tab"];
     PreviousTab, "tab.previous", "Previous tab", ["ctrl-shift-tab"];
+    MoveTabBack, "tab.back", "Move the tab one place back", ["ctrl-shift-pageup"];
+    MoveTabOn, "tab.on", "Move the tab one place forward", ["ctrl-shift-pagedown"];
     ToggleDualPane, "view.dual-pane", "Toggle dual pane", ["f3"];
     AddPane, "pane.add", "Add another pane, up to four", ["shift-f3"];
     ClosePane, "pane.close", "Close this pane", ["ctrl-f3"];
@@ -75,6 +77,7 @@ commands! {
     ColumnType, "column.type", "Show or hide the type column", [];
     ColumnSize, "column.size", "Show or hide the size column", [];
     ColumnCreated, "column.created", "Show or hide the date created column", [];
+    ResetColumns, "column.reset", "Reset the order and width of the columns", [];
     ToggleHidden, "view.hidden", "Show or hide hidden files", ["ctrl-h"];
     ToggleExtensions, "view.extensions", "Show or hide file extensions", [];
     TogglePreview, "view.preview", "Show or hide the preview pane", ["alt-p"];

@@ -15,6 +15,7 @@ use bcm_shell_host::Request;
 use gpui::{Context, MouseButton, MouseDownEvent, ScrollStrategy, Window};
 
 use crate::home::{drive_label, is_home};
+use crate::instance::Calls;
 use crate::launch;
 use crate::motion::{Entrance, Way};
 use crate::remote;
@@ -22,7 +23,7 @@ use crate::signal::Signal;
 use crate::tab::{Pick, Tab};
 use crate::vault;
 
-use super::{Browser, SLOW, TreeRow, WAIT, lock};
+use super::{Browser, SLOW, Start, TreeRow, WAIT, lock};
 
 impl Browser {
     pub(super) fn find_places(&mut self, cx: &mut Context<Self>) {
@@ -256,6 +257,108 @@ impl Browser {
             self.show_beside(cx);
         }
         self.show_tab(window, cx);
+    }
+
+    /// Does what other starts of the program ask for, for as long as there is a window.
+    pub fn follow_calls(&self, calls: Calls, window: &Window, cx: &mut Context<Self>) {
+        /// Only if a call was missed.
+        const LOOK: Duration = Duration::from_secs(60);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                calls.signal.wait(LOOK, cx).await;
+                while let Some(start) = calls.next() {
+                    let done = this.update_in(cx, |this, window, cx| {
+                        this.open_start(start, window, cx);
+                        window.activate_window();
+                    });
+                    if done.is_err() {
+                        return;
+                    }
+                }
+                if this.upgrade().is_none() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn open_start(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
+        for folder in start.folders {
+            self.show_folder(folder, window, cx);
+        }
+        if let Some(path) = start.select {
+            let folder = path.parent().unwrap_or(&path).to_owned();
+            self.show_folder(folder, window, cx);
+            let name = path.file_name().map(|name| name.to_owned());
+            let id = self.tab().id;
+            self.tab_mut().reselect = name;
+            self.load(id, cx);
+        }
+        // A question stays open, and has the keyboard.
+        if self.dialog().is_some() {
+            self.dialog_focus[0].focus(window, cx);
+        } else if let Some(text) = start.search {
+            self.search_for(text, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Goes to the tab that has this folder, or opens a new one.
+    fn show_folder(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let shows = |tab: &Tab| tab.path == folder;
+        let mut panes = self.panes.iter().enumerate();
+        // The pane that is used now counts first.
+        let ours = self.panes[self.active_pane].tabs.iter().position(shows);
+        let found = ours.map(|at| (self.active_pane, at)).or_else(|| {
+            panes.find_map(|(pane, shown)| Some((pane, shown.tabs.iter().position(shows)?)))
+        });
+        match found {
+            Some((pane, tab)) => self.select_tab(pane, tab, window, cx),
+            None => {
+                self.open_tab(folder, cx);
+                self.show_tab(window, cx);
+            }
+        }
+    }
+
+    /// Puts a tab before the one at `index`, or at the end, also in another pane.
+    pub fn move_tab(
+        &mut self,
+        id: u64,
+        pane: usize,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((from, at)) = self.place_of_tab(id) else {
+            return;
+        };
+        let source = &mut self.panes[from];
+        let tab = source.tabs.remove(at);
+        if source.active > at || source.active == source.tabs.len() {
+            source.active = source.active.saturating_sub(1);
+        }
+        let mut pane = pane;
+        let target = &mut self.panes[pane];
+        let index = index.min(target.tabs.len());
+        target.tabs.insert(index, tab);
+        target.active = index;
+        if self.panes[from].tabs.is_empty() {
+            self.panes.remove(from);
+            self.motion.close_pane();
+            pane -= usize::from(from < pane);
+        }
+        self.active_pane = pane;
+        self.show_tab(window, cx);
+    }
+
+    pub fn place_of_tab(&self, id: u64) -> Option<(usize, usize)> {
+        let mut panes = self.panes.iter().enumerate();
+        panes.find_map(|(pane, shown)| {
+            let at = shown.tabs.iter().position(|tab| tab.id == id)?;
+            Some((pane, at))
+        })
     }
 
     /// Another tab of the active pane is shown now.

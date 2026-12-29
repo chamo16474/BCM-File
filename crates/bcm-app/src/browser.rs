@@ -32,6 +32,7 @@ use gpui_component::input::{InputEvent, InputState};
 
 use crate::appearance::{Conditions, Palette};
 use crate::archives::{self, Archives};
+use crate::columns::MovedBorder;
 use crate::context::{self, ContextMenu};
 use crate::form::Form;
 use crate::history::{self, History, Shell};
@@ -153,6 +154,7 @@ pub struct Browser {
     pub editing_path: bool,
     pub filtering: bool,
     pub resizing_sidebar: bool,
+    pub moved_border: Option<MovedBorder>,
     pub message: Option<SharedString>,
     pub path_input: Entity<InputState>,
     pub filter_input: Entity<InputState>,
@@ -355,6 +357,7 @@ impl Browser {
             editing_path: false,
             filtering: false,
             resizing_sidebar: false,
+            moved_border: None,
             message: problem.map(Into::into),
             path_input,
             filter_input,
@@ -751,7 +754,7 @@ impl Browser {
     }
 
     /// Changes how this folder is shown and remembers it for this folder only.
-    fn change_view(
+    pub fn change_view(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut bcm_core::settings::FolderView),

@@ -34,8 +34,18 @@ use crate::remote;
 #[derive(Clone, Copy, Debug)]
 pub struct Dragged;
 
+/// A tab that is dragged to another place, by its number.
+#[derive(Clone, Copy, Debug)]
+pub struct DraggedTab(pub u64);
+
 /// Follows the pointer.
 pub struct Ghost(SharedString);
+
+impl Ghost {
+    pub fn new(text: SharedString) -> Self {
+        Self(text)
+    }
+}
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
