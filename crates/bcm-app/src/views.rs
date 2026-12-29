@@ -153,7 +153,7 @@ impl Browser {
                         cx.notify();
                     }
                     // Rows would jump if they were sorted all the time.
-                    if done && tab.view.sort == SortKey::Size {
+                    if done && tab.view.order_of(SortKey::Size).is_some() {
                         this.rearrange(id, cx);
                     }
                     (!done).then_some(())

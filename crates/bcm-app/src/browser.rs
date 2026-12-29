@@ -790,10 +790,11 @@ impl Browser {
     }
 
     pub fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
-        self.change_view(cx, |view| {
-            view.descending = view.sort == key && !view.descending;
-            view.sort = key;
-        });
+        self.change_view(cx, |view| view.sort_by(key));
+    }
+
+    pub fn sort_also_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        self.change_view(cx, |view| view.sort_also_by(key));
     }
 
     fn toggle_column(&mut self, column: Column, cx: &mut Context<Self>) {

@@ -87,6 +87,22 @@ fn fitting_columns(columns: &[Column], width: f32, stretch: f32) -> Vec<Column> 
     shown
 }
 
+/// The title of a column for a screen reader, with its place in the order.
+fn spoken_title(text: &str, order: Option<(usize, bool)>, columns: usize) -> String {
+    let Some((place, descending)) = order else {
+        return text.to_owned();
+    };
+    let direction = tr(if descending {
+        "descending"
+    } else {
+        "ascending"
+    });
+    match columns {
+        1 => format!("{text}, {direction}"),
+        _ => format!("{text}, {}, {direction}", place + 1),
+    }
+}
+
 impl Browser {
     /// How wide the list of a pane is, inside its border.
     pub fn pane_width(&self, pane: usize, window: &Window) -> f32 {
@@ -400,18 +416,25 @@ impl Browser {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let title = |id: usize, text: &'static str, key: Option<SortKey>| {
             let text = tr(text);
-            let arrow = (key == Some(tab.view.sort)).then(|| {
-                icon(if tab.view.descending {
-                    "\u{e70d}"
-                } else {
-                    "\u{e70e}"
-                })
-                .text_size(px(9.))
+            let order = key.and_then(|key| tab.view.order_of(key));
+            let arrow = order.map(|(place, descending)| {
+                let arrow = if descending { "\u{e70d}" } else { "\u{e70e}" };
+                div()
+                    .row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(1.))
+                    .child(icon(arrow).text_size(px(9.)))
+                    // One column alone needs no number.
+                    .when(!tab.view.then.is_empty(), |arrow| {
+                        arrow.child(div().text_xs().child(format!("{}", place + 1)))
+                    })
             });
+            let spoken = spoken_title(&text, order, tab.view.then.len() + 1);
             div()
                 .id(("header", id))
                 .role(Role::ColumnHeader)
-                .aria_label(text.clone())
+                .aria_label(spoken)
                 .row()
                 .items_center()
                 .gap_1()
@@ -419,12 +442,15 @@ impl Browser {
                 .child(text)
                 .children(arrow)
                 .when_some(key, |header, key| {
-                    header
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                    header.cursor_pointer().on_click(cx.listener(
+                        move |this, event: &gpui::ClickEvent, window, cx| {
                             this.activate_pane(pane, window, cx);
-                            this.sort_by(key, cx);
-                        }))
+                            match event.modifiers().shift {
+                                true => this.sort_also_by(key, cx),
+                                false => this.sort_by(key, cx),
+                            }
+                        },
+                    ))
                 })
         };
         let shown = self.shown_columns(pane, window);
@@ -437,6 +463,7 @@ impl Browser {
                 Column::Created | Column::Status => None,
             };
             title(index + 1, column_title(column), key)
+                .debug_selector(move || format!("header-{}", column_title(column)))
                 .flex_none()
                 .w(column_width(column, stretch))
                 .when(column == Column::Size, |title| {
@@ -453,7 +480,11 @@ impl Browser {
             .border_b_1()
             .border_color(cx.theme().border)
             .text_color(cx.theme().muted_foreground)
-            .child(title(0, "Name", Some(SortKey::Name)).flex_1())
+            .child(
+                title(0, "Name", Some(SortKey::Name))
+                    .debug_selector(|| "header-Name".into())
+                    .flex_1(),
+            )
             .children(columns)
     }
 

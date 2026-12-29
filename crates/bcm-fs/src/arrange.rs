@@ -2,6 +2,7 @@
 
 //! Filters and sorts a listing. Returns positions, so entries are never copied.
 
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 
 use crate::entry::Entry;
@@ -19,6 +20,8 @@ pub enum Key {
 pub struct Arrangement {
     pub key: Key,
     pub descending: bool,
+    /// Orders items that are equal so far, one key after the other. `true` is descending.
+    pub then: Vec<(Key, bool)>,
     pub show_hidden: bool,
     /// Case-insensitive part of the name. Empty shows everything.
     pub filter: String,
@@ -37,6 +40,7 @@ pub fn arrange(entries: &[Entry], how: &Arrangement) -> Vec<u32> {
     // One buffer for all keys: far faster than one allocation per name.
     let mut keys = Vec::with_capacity(entries.len() * 24);
     let mut rows = Vec::with_capacity(entries.len());
+    let by_type = how.key == Key::Type || how.then.iter().any(|(key, _)| *key == Key::Type);
     for (index, entry) in (0u32..).zip(entries) {
         let name = lower(&entry.name);
         if (entry.is_hidden() || is_unfinished(&name)) && !how.show_hidden {
@@ -46,7 +50,7 @@ pub fn arrange(entries: &[Entry], how: &Arrangement) -> Vec<u32> {
             continue;
         }
         let start = keys.len();
-        if how.key == Key::Type {
+        if by_type {
             keys.extend(entry.extension().map(lower).unwrap_or_default().bytes());
             // Ends the type, and sorts below every character of a longer one.
             keys.push(0);
@@ -65,16 +69,25 @@ pub fn arrange(entries: &[Entry], how: &Arrangement) -> Vec<u32> {
     let key = |(from, to): (usize, usize)| &keys[from..to];
     rows.sort_unstable_by(|(a, a_type), (b, b_type)| {
         let (x, y) = (&entries[a.index as usize], &entries[b.index as usize]);
-        let main = match how.key {
-            Key::Name => key(a.key).cmp(key(b.key)),
-            Key::Modified => x.modified.cmp(&y.modified),
-            Key::Type => key((*a_type, a.key.0)).cmp(key((*b_type, b.key.0))),
-            Key::Size => x.size.cmp(&y.size),
+        let by = |wanted: Key, descending: bool| {
+            let order = match wanted {
+                Key::Name => key(a.key).cmp(key(b.key)),
+                Key::Modified => x.modified.cmp(&y.modified),
+                Key::Type => key((*a_type, a.key.0)).cmp(key((*b_type, b.key.0))),
+                Key::Size => x.size.cmp(&y.size),
+            };
+            if descending { order.reverse() } else { order }
         };
-        let main = if how.descending { main.reverse() } else { main };
         b.dir
             .cmp(&a.dir)
-            .then(main)
+            .then_with(|| by(how.key, how.descending))
+            .then_with(|| {
+                let next = how
+                    .then
+                    .iter()
+                    .map(|(key, descending)| by(*key, *descending));
+                next.fold(Ordering::Equal, Ordering::then)
+            })
             .then_with(|| key(a.key).cmp(key(b.key)))
             .then_with(|| x.name.cmp(&y.name))
     });
@@ -184,6 +197,51 @@ mod tests {
     }
 
     #[test]
+    fn equal_items_are_ordered_by_the_next_keys() {
+        let entries = [
+            entry("b.txt", 0, 5, 1),
+            entry("a.txt", 0, 5, 2),
+            entry("c.log", 0, 5, 2),
+            entry("d.log", 0, 9, 3),
+            entry("z", FILE_ATTRIBUTE_DIRECTORY.0, 0, 1),
+            entry("y", FILE_ATTRIBUTE_DIRECTORY.0, 0, 2),
+        ];
+        let by = |key, descending, then: &[(Key, bool)]| {
+            let how = Arrangement {
+                key,
+                descending,
+                then: then.to_vec(),
+                ..Default::default()
+            };
+            let order = arrange(&entries, &how).into_iter();
+            order
+                .map(|i| entries[i as usize].name.to_str().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            by(Key::Type, false, &[(Key::Name, true)]),
+            ["z", "y", "d.log", "c.log", "b.txt", "a.txt"]
+        );
+        assert_eq!(
+            by(Key::Type, false, &[(Key::Modified, true)]),
+            ["y", "z", "d.log", "c.log", "a.txt", "b.txt"]
+        );
+        assert_eq!(
+            by(
+                Key::Size,
+                true,
+                &[(Key::Type, true), (Key::Modified, false)]
+            ),
+            ["z", "y", "d.log", "b.txt", "a.txt", "c.log"]
+        );
+        // Without other keys, the name decides.
+        assert_eq!(
+            by(Key::Size, true, &[]),
+            ["y", "z", "d.log", "a.txt", "b.txt", "c.log"]
+        );
+    }
+
+    #[test]
     fn natural_order_is_consistent() {
         let natural = |a: &str, b: &str| {
             let (mut x, mut y) = (Vec::new(), Vec::new());
@@ -219,6 +277,16 @@ mod tests {
             let start = std::time::Instant::now();
             assert_eq!(arrange(&entries, &Arrangement::default()).len(), 100_000);
             println!("run {run}: {:?}", start.elapsed());
+        }
+        let by_all = Arrangement {
+            key: Key::Type,
+            then: vec![(Key::Modified, true), (Key::Size, true)],
+            ..Default::default()
+        };
+        for run in 1..=5 {
+            let start = std::time::Instant::now();
+            assert_eq!(arrange(&entries, &by_all).len(), 100_000);
+            println!("three columns, run {run}: {:?}", start.elapsed());
         }
     }
 }

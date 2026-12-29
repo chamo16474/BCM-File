@@ -220,6 +220,7 @@ fn sorted(items: &[BinItem], sort: Sort, descending: bool) -> Vec<u32> {
             Sort::Size => Key::Size,
         },
         descending,
+        then: Vec::new(),
         // Nothing may be left out here.
         show_hidden: true,
         filter: String::new(),

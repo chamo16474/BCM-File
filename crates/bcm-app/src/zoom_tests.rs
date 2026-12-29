@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! Larger and smaller items with the wheel and the keyboard, in the whole window.
+//! Larger and smaller items with the wheel and the keyboard, and the order by several columns,
+//! in the whole window.
 
 use bcm_core::command::Command;
-use bcm_core::settings::ViewMode;
+use bcm_core::settings::{SortKey, ViewMode};
 use gpui::{Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 
 use crate::window_tests::{Fixture, open};
@@ -122,4 +123,51 @@ fn the_keyboard_changes_the_size_and_keeps_the_current_item(cx: &mut TestAppCont
     window.simulate_keystrokes("ctrl-=");
     window.run(Command::Back);
     assert_eq!(mode(&mut window), ViewMode::Small);
+}
+
+#[gpui::test]
+fn shift_adds_columns_to_the_order(cx: &mut TestAppContext) {
+    // The size is the length of "text of " and the name.
+    let mut window = open(cx, &["b.txt", "a.txt", "ccc.txt", "d.log", "box/"]);
+    window.run(Command::ViewDetails);
+    // The other pane has the same titles.
+    window.run(Command::ToggleDualPane);
+    let shift = Modifiers::shift();
+    let press = |window: &mut Fixture, title: &str, keys: Modifiers| {
+        let place = window.place(&format!("header-{title}")).center();
+        window.simulate_click(place, keys);
+        window.run_until_parked();
+    };
+    let expect = |window: &mut Fixture, names: [&str; 5]| {
+        let started = std::time::Instant::now();
+        while window.names() != names {
+            assert!(started.elapsed().as_secs() < 30, "{:?}", window.names());
+            window.wait("some time", |_| true);
+        }
+    };
+    press(&mut window, "Size", Modifiers::none());
+    expect(&mut window, ["box", "a.txt", "b.txt", "d.log", "ccc.txt"]);
+    press(&mut window, "Name", shift);
+    press(&mut window, "Name", shift);
+    // The size still comes first.
+    expect(&mut window, ["box", "d.log", "b.txt", "a.txt", "ccc.txt"]);
+    // For a column that is used already, Shift only turns the direction.
+    press(&mut window, "Size", shift);
+    expect(&mut window, ["box", "ccc.txt", "d.log", "b.txt", "a.txt"]);
+    let view = window.read(|browser| browser.tab().view.clone());
+    assert_eq!(view.order_of(SortKey::Size), Some((0, true)));
+    assert_eq!(view.order_of(SortKey::Name), Some((1, true)));
+    // It is kept for this folder.
+    let from = window.root.join("from").to_string_lossy().into_owned();
+    let kept = window.read(|browser| browser.settings.folder_views[&from].clone());
+    assert_eq!(kept, view);
+
+    // A click without Shift orders by this column only.
+    press(&mut window, "Type", Modifiers::none());
+    expect(&mut window, ["box", "d.log", "a.txt", "b.txt", "ccc.txt"]);
+    assert!(window.read(|browser| browser.tab().view.then.is_empty()));
+    // The same with commands, for the keyboard.
+    window.run(Command::ThenByName);
+    window.run(Command::ThenByName);
+    expect(&mut window, ["box", "d.log", "ccc.txt", "b.txt", "a.txt"]);
 }

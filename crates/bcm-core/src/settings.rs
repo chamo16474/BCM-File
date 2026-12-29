@@ -185,6 +185,15 @@ pub enum Column {
     Status,
 }
 
+/// One of the columns after the first one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct SortOrder {
+    pub key: SortKey,
+    #[serde(default)]
+    pub descending: bool,
+}
+
 /// How one folder is shown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -192,6 +201,9 @@ pub struct FolderView {
     pub mode: ViewMode,
     pub sort: SortKey,
     pub descending: bool,
+    /// Orders items that are equal so far, one column after the other.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<SortOrder>,
     /// Groups follow the sort order.
     pub grouped: bool,
     pub columns: Vec<Column>,
@@ -203,6 +215,7 @@ impl Default for FolderView {
             mode: ViewMode::default(),
             sort: SortKey::default(),
             descending: false,
+            then: Vec::new(),
             grouped: false,
             columns: vec![Column::Status, Column::Modified, Column::Type, Column::Size],
         }
@@ -210,6 +223,38 @@ impl Default for FolderView {
 }
 
 impl FolderView {
+    /// Orders by this column only. The same column again turns its direction.
+    pub fn sort_by(&mut self, key: SortKey) {
+        let again = self.sort == key;
+        self.descending = again && !self.descending;
+        self.sort = key;
+        self.then.clear();
+    }
+
+    /// Orders equal items by one more column, or turns the direction of a column that is
+    /// already used.
+    pub fn sort_also_by(&mut self, key: SortKey) {
+        if self.sort == key {
+            self.descending = !self.descending;
+        } else if let Some(order) = self.then.iter_mut().find(|order| order.key == key) {
+            order.descending = !order.descending;
+        } else {
+            self.then.push(SortOrder {
+                key,
+                descending: false,
+            });
+        }
+    }
+
+    /// The place of a column in the order, counted from 0, and whether it is descending.
+    pub fn order_of(&self, key: SortKey) -> Option<(usize, bool)> {
+        if self.sort == key {
+            return Some((0, self.descending));
+        }
+        let at = self.then.iter().position(|order| order.key == key)?;
+        Some((at + 1, self.then[at].descending))
+    }
+
     /// Shows a column at its usual place, or hides it.
     pub fn toggle_column(&mut self, column: Column) {
         const PLACES: [Column; 5] = [
@@ -901,6 +946,35 @@ mod tests {
         assert!(settings.show_hidden && settings.show_extensions);
         assert_eq!(settings.keys(Command::Back), ["ctrl-["]);
         assert_eq!(settings.keys(Command::NewTab), ["ctrl-t"]);
+    }
+
+    #[test]
+    fn a_view_is_ordered_by_several_columns_and_kept() {
+        let mut view = FolderView::default();
+        view.sort_also_by(SortKey::Size);
+        view.sort_also_by(SortKey::Type);
+        view.sort_also_by(SortKey::Size);
+        view.sort_also_by(SortKey::Name);
+        assert_eq!(view.order_of(SortKey::Name), Some((0, true)));
+        assert_eq!(view.order_of(SortKey::Size), Some((1, true)));
+        assert_eq!(view.order_of(SortKey::Type), Some((2, false)));
+        assert_eq!(view.order_of(SortKey::Modified), None);
+        let mut settings = Settings::default();
+        settings.folder_views.insert(r"C:\a".into(), view.clone());
+        let text = settings.to_text().unwrap();
+        let read: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(read.folder_views[r"C:\a"], view);
+
+        // One column alone turns with every click.
+        view.sort_by(SortKey::Size);
+        assert!(view.then.is_empty() && !view.descending);
+        view.sort_by(SortKey::Size);
+        assert!(view.descending);
+        // Files of older versions know only one column, and still get no other line.
+        let old = "[default-view]\nsort = \"size\"\ndescending = true";
+        let old: Settings = toml::from_str(old).unwrap();
+        assert_eq!(old.default_view, view);
+        assert!(!old.to_text().unwrap().contains(".then"));
     }
 
     #[test]

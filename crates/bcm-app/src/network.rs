@@ -42,6 +42,10 @@ pub fn works(command: Command) -> bool {
             | Command::SortByModified
             | Command::SortByType
             | Command::SortBySize
+            | Command::ThenByName
+            | Command::ThenByModified
+            | Command::ThenByType
+            | Command::ThenBySize
             | Command::SortAscending
             | Command::SortDescending
             | Command::ToggleGroups

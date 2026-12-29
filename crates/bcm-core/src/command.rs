@@ -70,6 +70,10 @@ commands! {
     SortByModified, "sort.modified", "Sort by date modified", [];
     SortByType, "sort.type", "Sort by type", [];
     SortBySize, "sort.size", "Sort by size", [];
+    ThenByName, "sort.then-name", "Then by name", [];
+    ThenByModified, "sort.then-modified", "Then by date modified", [];
+    ThenByType, "sort.then-type", "Then by type", [];
+    ThenBySize, "sort.then-size", "Then by size", [];
     SortAscending, "sort.ascending", "Sort in ascending order", [];
     SortDescending, "sort.descending", "Sort in descending order", [];
     ToggleGroups, "view.groups", "Group or ungroup by the sort order", ["ctrl-g"];

@@ -241,6 +241,12 @@ const ORDERS: &[&[Part]] = &[
         Named("Ascending", Command::SortAscending),
         Named("Descending", Command::SortDescending),
     ],
+    &[
+        One(Command::ThenByName),
+        One(Command::ThenByModified),
+        One(Command::ThenByType),
+        One(Command::ThenBySize),
+    ],
     &[Named("In groups", Command::ToggleGroups)],
 ];
 /// The shares of a server, and the server itself.

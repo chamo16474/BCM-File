@@ -495,3 +495,7 @@ Two items would get this name = අයිතම දෙකකට මෙම නම
 Something else has this name = වෙනත් දෙයකට මෙම නම ඇත
 Larger items = විශාල අයිතම
 Smaller items = කුඩා අයිතම
+Then by name = ඉන්පසු නම අනුව
+Then by date modified = ඉන්පසු වෙනස් කළ දිනය අනුව
+Then by type = ඉන්පසු වර්ගය අනුව
+Then by size = ඉන්පසු ප්‍රමාණය අනුව

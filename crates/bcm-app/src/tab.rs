@@ -323,21 +323,24 @@ impl Tab {
     }
 
     pub fn arrangement(&self, settings: &Settings) -> Order {
+        let key = |sort| match sort {
+            SortKey::Name => Key::Name,
+            SortKey::Modified => Key::Modified,
+            SortKey::Type => Key::Type,
+            SortKey::Size => Key::Size,
+        };
+        let then = self.view.then.iter();
         let arrangement = Arrangement {
-            key: match self.view.sort {
-                SortKey::Name => Key::Name,
-                SortKey::Modified => Key::Modified,
-                SortKey::Type => Key::Type,
-                SortKey::Size => Key::Size,
-            },
+            key: key(self.view.sort),
             descending: self.view.descending,
+            then: then.map(|next| (key(next.key), next.descending)).collect(),
             show_hidden: settings.show_hidden,
             filter: self.filter.clone(),
         };
         Order {
-            sizes: match arrangement.key {
-                Key::Size => self.folder_sizes.clone(),
-                _ => Arc::default(),
+            sizes: match self.view.order_of(SortKey::Size) {
+                Some(_) => self.folder_sizes.clone(),
+                None => Arc::default(),
             },
             arrangement,
             grouped: self.view.grouped,

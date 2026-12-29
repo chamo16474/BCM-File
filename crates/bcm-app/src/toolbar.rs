@@ -133,6 +133,11 @@ impl Browser {
             Command::SortByModified => view.sort == SortKey::Modified,
             Command::SortByType => view.sort == SortKey::Type,
             Command::SortBySize => view.sort == SortKey::Size,
+            // The first column is not used "then".
+            Command::ThenByName => view.order_of(SortKey::Name).is_some_and(|o| o.0 > 0),
+            Command::ThenByModified => view.order_of(SortKey::Modified).is_some_and(|o| o.0 > 0),
+            Command::ThenByType => view.order_of(SortKey::Type).is_some_and(|o| o.0 > 0),
+            Command::ThenBySize => view.order_of(SortKey::Size).is_some_and(|o| o.0 > 0),
             Command::SortAscending => !view.descending,
             Command::SortDescending => view.descending,
             Command::ViewGallery => view.mode == ViewMode::Gallery,

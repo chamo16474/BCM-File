@@ -495,3 +495,7 @@ Two items would get this name = இரண்டு உருப்படிக�
 Something else has this name = வேறொன்றுக்கு இந்தப் பெயர் உள்ளது
 Larger items = பெரிய உருப்படிகள்
 Smaller items = சிறிய உருப்படிகள்
+Then by name = பின்னர் பெயரின்படி
+Then by date modified = பின்னர் மாற்றிய தேதியின்படி
+Then by type = பின்னர் வகையின்படி
+Then by size = பின்னர் அளவின்படி
