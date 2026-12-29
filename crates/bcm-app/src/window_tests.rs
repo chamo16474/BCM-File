@@ -926,7 +926,7 @@ fn profiles_are_exported_and_imported_after_a_question(cx: &mut TestAppContext) 
 
 impl Fixture<'_> {
     /// Types into the first field of an open form and sends it.
-    fn fill(&mut self, texts: &[&str]) {
+    pub fn fill(&mut self, texts: &[&str]) {
         assert_eq!(self.read(|browser| browser.overlay), Overlay::Form);
         let browser = self.browser.clone();
         for (index, text) in texts.iter().enumerate() {
@@ -1065,6 +1065,37 @@ fn protected_archives_ask_for_the_password(cx: &mut TestAppContext) {
     window.wait("the contents", |browser| {
         position(browser, "a.txt").is_some()
     });
+}
+
+/// The archive is read by the shell host, as in the real program.
+#[gpui::test]
+fn a_protected_rar_file_opens_after_a_wrong_password(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap();
+    let mut places = exe
+        .ancestors()
+        .map(|folder| folder.join("bcm-shell-host.exe"));
+    bcm_archive::host::set_program(places.find(|path| path.is_file()).unwrap());
+    let mut window = open(cx, &["a.txt"]);
+    let data = include_bytes!("../../bcm-shell-host/tests/data/rar5_names_password.rar");
+    let archive = window.root.join("from/safe.rar");
+    fs::write(&archive, data).unwrap();
+    window.go(archive);
+    window.wait("the question", |browser| browser.overlay == Overlay::Form);
+    window.fill(&["wrong"]);
+    window.wait("another question", |browser| {
+        browser.overlay == Overlay::Form
+    });
+    window.fill(&["password"]);
+    window.wait("the contents", |browser| {
+        position(browser, "hello.txt").is_some()
+    });
+    window.select("hello.txt");
+    window.run(Command::CopyToOtherPane);
+    let out = window.root.join("to/hello.txt");
+    window.wait_for_file(&out, true);
+    window.wait_for_tasks();
+    let text = fs::read_to_string(out).unwrap();
+    assert_eq!(text, "Hello, RAR 5.0 fixture world.\n");
 }
 
 #[gpui::test]

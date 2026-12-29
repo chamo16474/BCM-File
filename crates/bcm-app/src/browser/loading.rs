@@ -136,12 +136,7 @@ impl Browser {
                         Err(bcm_archive::Error::Cancelled) => return,
                         Err(error) => {
                             let text = error.to_string();
-                            progress.locked = matches!(
-                                error,
-                                bcm_archive::Error::PasswordNeeded
-                                    | bcm_archive::Error::WrongPassword
-                            )
-                            .then_some(error);
+                            progress.locked = error.is_about_password().then_some(error);
                             Err(text)
                         }
                     });

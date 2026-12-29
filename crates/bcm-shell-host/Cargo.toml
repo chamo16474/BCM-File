@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 bcm-archive.workspace = true
 bcm-core.workspace = true
+rars.workspace = true
 thiserror.workspace = true
 windows = { workspace = true, features = [
     "ApplicationModel_DataTransfer",

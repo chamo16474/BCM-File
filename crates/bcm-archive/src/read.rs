@@ -36,6 +36,10 @@ pub fn list(path: &Path, password: Option<&str>, control: &Control) -> Result<Ve
         items.push(item.clone());
         false
     };
+    if format == Format::Windows {
+        host::visit(path, password, control, &mut want, None)?;
+        return Ok(items);
+    }
     visit(path, format, password, control, &mut want, &mut |_, _| {
         Ok(())
     })?;
@@ -118,6 +122,9 @@ pub(crate) fn pour(
 }
 
 fn unreadable(error: &io::Error, encrypted: bool) -> Error {
+    if let Some(about) = host::about_password(error) {
+        return about;
+    }
     // With old ZIP encryption a wrong password may show only here.
     let hint = if encrypted {
         ", or the password is wrong"
@@ -145,7 +152,7 @@ pub(crate) fn visit(
         Format::SevenZip => visit_7z(path, password, control, want, each),
         Format::Tar => visit_tar(open()?, control, want, each),
         Format::TarGz => visit_tar(MultiGzDecoder::new(open()?), control, want, each),
-        Format::Windows => host::visit(path, control, want, each),
+        Format::Windows => host::visit(path, password, control, want, Some(each)),
     }
 }
 

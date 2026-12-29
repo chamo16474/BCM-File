@@ -266,7 +266,7 @@ impl Browser {
         again: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
         match error {
-            Error::PasswordNeeded | Error::WrongPassword => {
+            error if error.is_about_password() => {
                 self.ask_password(file, &error, window, cx, again);
             }
             Error::Cancelled => self.message = Some("Stopped. Nothing was changed.".into()),
@@ -535,7 +535,7 @@ impl Browser {
                 bcm_archive::change(&work.file, password, &adds, &work.inner, &removes, control)
             },
             move |this, result, window, cx| match result {
-                Err(error @ (Error::PasswordNeeded | Error::WrongPassword)) => {
+                Err(error) if error.is_about_password() => {
                     let file = place.file.clone();
                     this.explain(&file, error, window, cx, move |this, window, cx| {
                         this.write_archive(place.clone(), add.clone(), remove.clone(), window, cx);

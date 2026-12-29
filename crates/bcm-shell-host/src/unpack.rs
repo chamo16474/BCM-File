@@ -13,6 +13,8 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 
 use bcm_archive::host::{self, Head};
+
+use crate::rar;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -117,9 +119,17 @@ impl Library {
 }
 
 /// Sends every entry to the output. The other side answers for each whether it wants the data.
-pub fn run(path: &Path) -> io::Result<()> {
+pub fn run(path: &Path, has_password: bool) -> io::Result<()> {
+    let mut answers = io::stdin();
+    if has_password {
+        let order = host::read_order(&mut answers)?;
+        // The library of Windows cannot decrypt RAR.
+        if !order.password.is_empty() && host::is_rar(&mut std::fs::File::open(path)?) {
+            return rar::run(path, &order.password, order.only_names);
+        }
+    }
     let mut out = BufWriter::with_capacity(256 * 1024, io::stdout().lock());
-    let result = entries(path, &mut out, &mut io::stdin().lock());
+    let result = entries(path, &mut out, &mut answers);
     if let Err(error) = result {
         host::write_end(&mut out, Some(&error.to_string()))?;
     } else {

@@ -44,6 +44,8 @@ gpui = "=0.3.0"
 gpui-base = "=1.1.0"
 gpui-component = "=1.1.0"
 gpui_platform = "=0.3.0"
+# Only reading, and only for RAR files with a password. See ADR 0025.
+rars = { version = "0.13.6", default-features = false, features = ["encryption"] }
 regex = "1.13.2"
 rpassword = "7"
 hmac = "0.13"

@@ -34,7 +34,7 @@ creating and editing ZIP and 7z. Archives come from strangers, so names in them 
 - Browsing a large solid RAR or an ISO is as fast as Windows can skip through it.
 - Microsoft does not document `archiveint.dll`. If it is missing or different, these formats show
   an error and the others still work.
-- RAR files with a password cannot be opened.
+- libarchive cannot open RAR files with a password. ADR 0025 adds another reader for them.
 - The authors of `zip` say its encryption had no independent review. For secrets, the folder
   lock is the right tool, not a ZIP password.
 - ZIP names in an old code page can look wrong, because the file does not say which one it is.
