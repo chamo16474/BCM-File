@@ -94,6 +94,7 @@ pub fn works_at_home(command: Command) -> bool {
             | Command::CheckForUpdates
             | Command::ReportProblem
             | Command::About
+            | Command::Quit
     )
 }
 

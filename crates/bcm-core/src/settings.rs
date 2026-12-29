@@ -419,6 +419,8 @@ pub struct Settings {
     pub clear_list: bool,
     /// Asks GitHub for a new version at every start.
     pub check_updates: bool,
+    /// Goes on without a window after the last one is closed.
+    pub keep_running: bool,
     /// Compares every copy with its original.
     pub verify_copies: bool,
     /// Folders for the instant search. Empty means all local drives.
@@ -505,6 +507,7 @@ impl Default for Settings {
             translucency: 60,
             clear_list: true,
             check_updates: false,
+            keep_running: false,
             verify_copies: false,
             search_folders: Vec::new(),
             saved_searches: Vec::new(),

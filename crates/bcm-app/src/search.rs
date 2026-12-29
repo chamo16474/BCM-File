@@ -22,6 +22,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement;
 
+use crate::background::Index;
 use crate::browser::{Browser, Overlay, WAIT, lock};
 use crate::context::About;
 use crate::direction::Directed as _;
@@ -182,6 +183,7 @@ impl Browser {
     pub fn start_index(&mut self, cx: &mut Context<Self>) {
         let mut roots = self.settings.search_folders.clone();
         let file = self.finder.store.join("names.bcmi");
+        let last = cx.try_global::<Index>().and_then(|index| index.0.clone());
         cx.spawn(async move |this, cx| {
             let work = async move {
                 if roots.is_empty() {
@@ -189,10 +191,19 @@ impl Browser {
                     let local = drives.filter(|drive| drive.kind == DriveKind::Local);
                     roots = local.map(|drive| drive.root).collect();
                 }
-                Arc::new(Service::start(roots, file))
+                // The one from the last window has followed all changes.
+                match last {
+                    Some(service) if service.roots() == roots => service,
+                    _ => Arc::new(Service::start(roots, file)),
+                }
             };
             let service = cx.background_executor().spawn(work).await;
-            let _ = this.update(cx, |this, _| this.finder.service = Some(service));
+            let _ = this.update(cx, |this, cx| {
+                if cx.has_global::<Index>() {
+                    cx.global_mut::<Index>().0 = Some(service.clone());
+                }
+                this.finder.service = Some(service);
+            });
         })
         .detach();
     }

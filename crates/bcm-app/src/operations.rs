@@ -62,6 +62,8 @@ pub enum Reply {
     /// Does what was asked with `Browser::confirm`.
     Yes,
     StopAndClose,
+    /// The window goes, and the work goes on.
+    GoOnHidden,
     Close,
 }
 
@@ -208,7 +210,7 @@ impl Browser {
     }
 
     /// Looks at the jobs until none is left that can still change.
-    fn follow_jobs(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn follow_jobs(&mut self, window: &Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.following, true) {
             return;
         }
@@ -217,11 +219,14 @@ impl Browser {
                 cx.background_executor().timer(FOLLOW).await;
                 let more = this.update_in(cx, |this, window, cx| {
                     // Asked first, so that the end of the last job is still looked at.
-                    this.following =
-                        this.queue.is_busy() || (this.quitting && !this.tasks.is_empty());
+                    let leaves = this.quitting || this.hidden.is_some();
+                    this.following = this.queue.is_busy() || (leaves && !this.tasks.is_empty());
                     this.look_at_jobs(window, cx);
                     if !this.following && this.quitting {
+                        this.leave_running(window, cx);
                         window.remove_window();
+                    } else if this.hidden.is_some() {
+                        this.look_while_hidden(window, cx);
                     }
                     this.following
                 });
@@ -675,22 +680,40 @@ impl Browser {
         self.open_dialog(Overlay::Delete, window, cx);
     }
 
-    /// Closes the window, or asks first if operations are running or a recovery key is shown.
+    /// Whether the window can be closed. Asks first if operations are running or a recovery key
+    /// is shown.
     pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close(false, window, cx)
+    }
+
+    /// The same, but the program ends with the window in any case.
+    pub fn quit_completely(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close(true, window, cx)
+    }
+
+    fn close(&mut self, completely: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.shows_key() && !self.quitting {
-            self.ask_about_key(window, cx, |this, window, cx| {
+            self.ask_about_key(window, cx, move |this, window, cx| {
                 this.close_page(window, cx);
-                if this.quit(window, cx) {
+                if this.close(completely, window, cx) {
                     window.remove_window();
                 }
             });
             return false;
         }
-        let busy = (self.queue.is_busy() || !self.tasks.is_empty()) && !self.quitting;
+        self.completely = completely;
+        let busy = self.is_working() && !self.quitting;
         if busy {
+            self.may_stay = self.can_go_on(window, cx);
             self.open_dialog(Overlay::Quit, window, cx);
+        } else {
+            self.leave_running(window, cx);
         }
         !busy
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.queue.is_busy() || !self.tasks.is_empty()
     }
 
     pub fn open_dialog(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
@@ -783,14 +806,19 @@ impl Browser {
                     buttons: vec![close, (question.yes, Reply::Yes)],
                 }
             }
-            Overlay::Quit => Dialog {
-                title: "Operations are still running".to_owned(),
-                lines: vec!["Stopping them leaves no incomplete files behind.".to_owned()],
-                buttons: vec![
-                    ("Keep running", Reply::Close),
-                    ("Stop and close", Reply::StopAndClose),
-                ],
-            },
+            Overlay::Quit => {
+                let mut buttons = vec![("Keep running", Reply::Close)];
+                // A question needs the window.
+                if self.may_stay && !self.waits_for_answer() {
+                    buttons.push(("Go on in the background", Reply::GoOnHidden));
+                }
+                buttons.push(("Stop and close", Reply::StopAndClose));
+                Dialog {
+                    title: "Operations are still running".to_owned(),
+                    lines: vec!["Stopping them leaves no incomplete files behind.".to_owned()],
+                    buttons,
+                }
+            }
             _ => return None,
         })
     }
@@ -836,6 +864,7 @@ impl Browser {
                     (question.then)(self, window, cx);
                 }
             }
+            Reply::GoOnHidden => self.hide(window, cx),
             Reply::StopAndClose => {
                 self.quitting = true;
                 for job in self.queue.jobs() {

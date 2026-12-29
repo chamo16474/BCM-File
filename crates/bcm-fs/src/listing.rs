@@ -10,11 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES,
+    ERROR_PATH_NOT_FOUND, HANDLE, WIN32_ERROR,
+};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAGS_AND_ATTRIBUTES, FILE_FULL_DIR_INFO, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FileFullDirectoryInfo, GetFileInformationByHandleEx,
+    FILE_FLAGS_AND_ATTRIBUTES, FILE_FULL_DIR_INFO, FILE_ID_BOTH_DIR_INFO,
+    FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FileFullDirectoryInfo, FileIdBothDirectoryInfo, GetFileInformationByHandleEx,
     OPEN_EXISTING,
 };
 
@@ -32,6 +36,25 @@ pub enum ListError {
     NotAbsolute(PathBuf),
     #[error("{}", .0.message())]
     Windows(#[from] windows::core::Error),
+}
+
+impl ListError {
+    fn is_one_of(&self, codes: &[WIN32_ERROR]) -> bool {
+        let Self::Windows(error) = self else {
+            return false;
+        };
+        codes.iter().any(|code| error.code() == code.to_hresult())
+    }
+
+    /// The folder is not there any more.
+    pub fn is_gone(&self) -> bool {
+        self.is_one_of(&[ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND])
+    }
+
+    /// The user may not see the content.
+    pub fn is_denied(&self) -> bool {
+        self.is_one_of(&[ERROR_ACCESS_DENIED])
+    }
 }
 
 /// Shared stop flag. Leaving a folder cancels its pending work.
@@ -54,6 +77,78 @@ pub fn list(
     cancel: &Cancel,
     mut batch: impl FnMut(Vec<Entry>),
 ) -> Result<(), ListError> {
+    let only_entries = |found: Vec<(Entry, u64)>| found.into_iter().map(|(entry, _)| entry);
+    read_folder::<FILE_FULL_DIR_INFO>(path, cancel, |found| batch(only_entries(found).collect()))
+}
+
+/// Like `list`, with the number that the file system gave to each item. It is zero where the
+/// file system has no such numbers.
+pub fn list_with_ids(
+    path: &Path,
+    cancel: &Cancel,
+    mut batch: impl FnMut(Vec<(Entry, u64)>),
+) -> Result<(), ListError> {
+    let mut some = false;
+    let result = read_folder::<FILE_ID_BOTH_DIR_INFO>(path, cancel, |found| {
+        some = true;
+        batch(found);
+    });
+    match result {
+        // Not every file system and server knows this kind of listing.
+        Err(ListError::Windows(_)) if !some => list(path, cancel, |found| {
+            batch(found.into_iter().map(|entry| (entry, 0)).collect())
+        }),
+        result => result,
+    }
+}
+
+/// One of the forms in which Windows lists a folder.
+trait Info: Copy {
+    const CLASS: FILE_INFO_BY_HANDLE_CLASS;
+    const NAME: usize;
+    /// Where the next one is, and the length of the name in bytes.
+    fn lengths(&self) -> (u32, u32);
+    fn entry(&self, name: OsString) -> (Entry, u64);
+}
+
+/// Both structures have the same fields, but not at the same places.
+macro_rules! info {
+    ($info:ty, $class:expr, $id:expr) => {
+        impl Info for $info {
+            const CLASS: FILE_INFO_BY_HANDLE_CLASS = $class;
+            const NAME: usize = offset_of!($info, FileName);
+
+            fn lengths(&self) -> (u32, u32) {
+                (self.NextEntryOffset, self.FileNameLength)
+            }
+
+            fn entry(&self, name: OsString) -> (Entry, u64) {
+                let reparse = self.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
+                let id: fn(&Self) -> i64 = $id;
+                let entry = Entry {
+                    name,
+                    attributes: self.FileAttributes,
+                    // For reparse points this field holds the tag ([MS-FSCC] 2.4.14 and 2.4.17).
+                    reparse_tag: if reparse { self.EaSize } else { 0 },
+                    size: u64::try_from(self.EndOfFile).unwrap_or(0),
+                    modified: self.LastWriteTime,
+                    created: self.CreationTime,
+                };
+                (entry, id(self) as u64)
+            }
+        }
+    };
+}
+
+info!(FILE_FULL_DIR_INFO, FileFullDirectoryInfo, |_| 0);
+info!(FILE_ID_BOTH_DIR_INFO, FileIdBothDirectoryInfo, |info| info
+    .FileId);
+
+fn read_folder<T: Info>(
+    path: &Path,
+    cancel: &Cancel,
+    mut batch: impl FnMut(Vec<(Entry, u64)>),
+) -> Result<(), ListError> {
     let streamed = crate::places::is_streamed(path);
     let folder = Folder::open(path, FILE_FLAGS_AND_ATTRIBUTES(0))?;
     // u64 gives the 8-byte alignment that the entries need.
@@ -66,16 +161,17 @@ pub fn list(
         let result = unsafe {
             GetFileInformationByHandleEx(
                 folder.0,
-                FileFullDirectoryInfo,
+                T::CLASS,
                 buffer.as_mut_ptr().cast(),
                 BUFFER_BYTES as u32,
             )
         };
         match result {
             Ok(()) => {
-                let mut entries = parse(&buffer);
+                let mut entries = parse::<T>(&buffer);
                 if streamed {
-                    for entry in entries.iter_mut().filter(|entry| !entry.is_dir()) {
+                    let entries = entries.iter_mut().map(|(entry, _)| entry);
+                    for entry in entries.filter(|entry| !entry.is_dir()) {
                         entry.attributes |= FILE_ATTRIBUTE_OFFLINE.0;
                     }
                 }
@@ -87,44 +183,31 @@ pub fn list(
     }
 }
 
-fn parse(buffer: &[u64]) -> Vec<Entry> {
+fn parse<T: Info>(buffer: &[u64]) -> Vec<(Entry, u64)> {
     let base = buffer.as_ptr().cast::<u8>();
     let capacity = size_of_val(buffer);
-    let name_offset = offset_of!(FILE_FULL_DIR_INFO, FileName);
     let mut entries = Vec::with_capacity(capacity / 128);
     let mut offset = 0;
-    while offset + size_of::<FILE_FULL_DIR_INFO>() <= capacity {
+    while offset + size_of::<T>() <= capacity {
         // SAFETY: the whole structure is inside `buffer`, checked above.
-        let info = unsafe {
-            base.add(offset)
-                .cast::<FILE_FULL_DIR_INFO>()
-                .read_unaligned()
-        };
-        let bytes = info.FileNameLength as usize;
-        if offset + name_offset + bytes > capacity {
+        let info = unsafe { base.add(offset).cast::<T>().read_unaligned() };
+        let (next, bytes) = info.lengths();
+        let bytes = bytes as usize;
+        if offset + T::NAME + bytes > capacity {
             break;
         }
         // SAFETY: the name lies inside `buffer`, checked above. Windows aligns entries to
         // 8 bytes and the name offset is even, so the name is aligned for u16.
         let name = unsafe {
-            std::slice::from_raw_parts(base.add(offset + name_offset).cast::<u16>(), bytes / 2)
+            std::slice::from_raw_parts(base.add(offset + T::NAME).cast::<u16>(), bytes / 2)
         };
         if name != [b'.' as u16] && name != [b'.' as u16; 2] {
-            let reparse = info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
-            entries.push(Entry {
-                name: OsString::from_wide(name),
-                attributes: info.FileAttributes,
-                // For reparse points this field holds the tag ([MS-FSCC] 2.4.14).
-                reparse_tag: if reparse { info.EaSize } else { 0 },
-                size: u64::try_from(info.EndOfFile).unwrap_or(0),
-                modified: info.LastWriteTime,
-                created: info.CreationTime,
-            });
+            entries.push(info.entry(OsString::from_wide(name)));
         }
-        if info.NextEntryOffset == 0 {
+        if next == 0 {
             break;
         }
-        offset += info.NextEntryOffset as usize;
+        offset += next as usize;
     }
     entries
 }

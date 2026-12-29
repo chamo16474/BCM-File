@@ -50,6 +50,8 @@ regex = "1.13.2"
 rpassword = "7"
 hmac = "0.13"
 # Without the largest decoders, which a preview does not need.
+# Already used by others here. Tables of numbers whose keys are stored elsewhere.
+hashbrown = { version = "0.17.2", default-features = false }
 image = { version = "0.25.10", default-features = false, features = [
     "bmp",
     "gif",
@@ -89,6 +91,21 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+# What users get. The development builds below stay as they are.
+[profile.release]
+# Looks for what can be made faster across the borders of crates. "fat" takes much more memory
+# and time for little more.
+lto = "thin"
+# One part instead of 16, so that nothing is hidden from the optimization. Builds take longer.
+codegen-units = 1
+# Nothing to ship by accident, and a smaller program. A report of a crash still has file and
+# line, because Rust keeps those in the program.
+strip = "symbols"
+# Several places catch panics, so that one broken picture or job does not end the program.
+panic = "unwind"
+# No folders of the computer that built it, such as the name of its user.
+trim-paths = "all"
 
 # Smaller and faster development builds. Panics still show file and line.
 [profile.dev]

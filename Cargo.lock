@@ -671,6 +671,7 @@ version = "0.1.0"
 dependencies = [
  "bcm-core",
  "bcm-fs",
+ "hashbrown 0.17.2",
  "memchr",
  "regex",
  "tempfile",
@@ -8420,6 +8421,8 @@ dependencies = [
  "rpassword",
  "serde_json",
  "sha2",
+ "tempfile",
+ "windows 0.62.2",
  "winresource",
  "zip",
 ]

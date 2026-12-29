@@ -17,7 +17,7 @@ const LEFT: MouseButton = MouseButton::Left;
 
 impl Fixture<'_> {
     /// The window that was opened last.
-    fn new_window(&mut self) -> (WindowHandle<Root>, Entity<Browser>) {
+    pub fn new_window(&mut self) -> (WindowHandle<Root>, Entity<Browser>) {
         self.wait_for_windows(2);
         let old = self.browser.clone();
         let all = self.update(|_, cx| browsers(cx));
@@ -26,7 +26,7 @@ impl Fixture<'_> {
             .unwrap()
     }
 
-    fn wait_for_windows(&mut self, count: usize) {
+    pub fn wait_for_windows(&mut self, count: usize) {
         until(self, "the windows", |cx| cx.windows().len() == count);
     }
 

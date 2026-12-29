@@ -11,6 +11,7 @@ use bcm_ops::cloud::Keep;
 use bcm_shell_host::{NetworkAction, Request};
 use gpui::{Context, ScrollStrategy, Window};
 
+use crate::background;
 use crate::home::{home, is_home, is_page};
 use crate::language::tr;
 use crate::launch;
@@ -67,6 +68,8 @@ impl Browser {
                 None => self.message = Some("Select a profile file first.".into()),
             },
             Command::ResetSettings => self.reset_settings(window, cx),
+            // Later, because this window is one of those that have to be asked.
+            Command::Quit => cx.defer(background::quit),
             Command::About => {
                 self.overlay = Overlay::About;
                 self.about_focus.focus(window, cx);

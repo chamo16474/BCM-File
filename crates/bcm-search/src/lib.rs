@@ -5,6 +5,7 @@
 
 pub mod content;
 pub mod index;
+mod names;
 pub mod query;
 pub mod service;
 

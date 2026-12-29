@@ -6,6 +6,7 @@
 pub mod arrange;
 pub mod disk;
 pub mod entry;
+pub mod journal;
 pub mod listing;
 pub mod path;
 pub mod places;

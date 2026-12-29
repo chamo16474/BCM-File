@@ -151,6 +151,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::ViewGrid => "\u{e80a}",
         Command::ViewList => "\u{ea37}",
         Command::About => "\u{e946}",
+        Command::Quit => "\u{e7e8}",
         Command::Cut => "\u{e8c6}",
         Command::Copy => "\u{e8c8}",
         Command::Paste => "\u{e77f}",
