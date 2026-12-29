@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bcm_core::settings::{PaneLayout, Workspace};
+use bcm_core::settings::{PaneLayout, Session, Workspace};
 use bcm_fs::places::DriveKind;
 use bcm_shell_host::Request;
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
@@ -127,7 +127,10 @@ impl Browser {
                 this.save(cx);
                 let workspace = Workspace {
                     layout: this.settings.pane_layout,
-                    session: this.settings.session.clone(),
+                    session: Session {
+                        window: None,
+                        ..this.settings.session.clone()
+                    },
                     name: name.clone(),
                 };
                 let saved = &mut this.settings.workspaces;

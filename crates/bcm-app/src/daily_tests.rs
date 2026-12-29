@@ -300,3 +300,64 @@ fn a_second_slow_click_changes_the_name(cx: &mut TestAppContext) {
     wait(&mut window);
     assert_eq!(field(&mut window).as_deref(), Some("a.txt"));
 }
+
+#[gpui::test]
+fn typing_finds_names(cx: &mut TestAppContext) {
+    let names = [
+        "alpha.txt",
+        "read me.txt",
+        "recipe.txt",
+        "report.txt",
+        "zebra.txt",
+    ];
+    let mut window = open(cx, &names);
+    window.run(Command::ViewDetails);
+    window.select("alpha.txt");
+    let mut type_in = |keys: &str, expected: &str| {
+        window.simulate_keystrokes(keys);
+        let name = window.read(|browser| browser.tab().selected_name());
+        assert_eq!(name, Some(expected.into()), "{keys}");
+    };
+    type_in("r", "read me.txt");
+    type_in("e", "read me.txt");
+    type_in("p", "report.txt");
+    // Nothing begins with it, so the selection stays.
+    type_in("x", "report.txt");
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    window.run_until_parked();
+    assert!(window.read(|browser| browser.typed.text.is_empty()));
+    let mut type_in = |keys: &str, expected: &str| {
+        window.simulate_keystrokes(keys);
+        let name = window.read(|browser| browser.tab().selected_name());
+        assert_eq!(name, Some(expected.into()), "{keys}");
+    };
+    // A letter alone goes to the next one, also over the end.
+    type_in("r", "read me.txt");
+    type_in("r", "recipe.txt");
+    type_in("r", "report.txt");
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    window.run_until_parked();
+    window.simulate_keystrokes("r e a d space m");
+    let name = window.read(|browser| browser.tab().selected_name());
+    assert_eq!(name, Some("read me.txt".into()));
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+}
+
+#[gpui::test]
+fn the_place_of_the_window_is_remembered(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    window.simulate_resize(gpui::size(px(900.), px(640.)));
+    let file = window.root.join("settings.toml");
+    window.wait("the settings on the disk", |_| {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        text.contains("width = 900") && text.contains("height = 640")
+    });
+    // Other changes keep it.
+    window.run(Command::ToggleHidden);
+    let place = window.read(|browser| browser.settings.session.window.clone());
+    assert_eq!(place.unwrap().width, 900);
+}
