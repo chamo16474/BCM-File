@@ -128,7 +128,7 @@ pub fn walk(
         // A folder that cannot be read is left out, as Explorer does.
         let _ = list(&folder, cancel, |batch| entries.extend(batch));
         let mut index = Index::default();
-        let root = index.add_root(&folder);
+        let root = index.add_root(&folder, 0);
         let mut folders = Vec::new();
         for entry in &entries {
             index.add(root, entry);

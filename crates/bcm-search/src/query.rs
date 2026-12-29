@@ -41,6 +41,12 @@ pub(crate) struct Between<T> {
     pub high: T,
 }
 
+impl<T: PartialOrd> Between<T> {
+    pub fn contains(&self, value: T) -> bool {
+        value >= self.low && value <= self.high
+    }
+}
+
 /// A filter with a minus sign. An item that fits is not found.
 #[derive(Clone, Debug)]
 pub(crate) enum Unwanted {

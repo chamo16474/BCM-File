@@ -77,10 +77,11 @@ impl Category {
 
     /// By the extension without its dot, in any case.
     pub fn of(extension: &str) -> Self {
-        let extension = extension.to_ascii_lowercase();
+        // Without a copy in lowercase, because a search asks this for every name.
+        let is_same = |other: &&str| other.eq_ignore_ascii_case(extension);
         TYPES
             .iter()
-            .find(|(_, extensions)| extensions.contains(&extension.as_str()))
+            .find(|(_, extensions)| extensions.iter().any(is_same))
             .map_or(Self::Other, |(category, _)| *category)
     }
 
