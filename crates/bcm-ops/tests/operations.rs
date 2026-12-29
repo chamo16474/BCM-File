@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bcm_ops::journal::recover;
-use bcm_ops::{Change, Choice, Conflict, Control, Kind, Operation, Options, Report, Step, run};
+use bcm_ops::{
+    Change, Choice, Conflict, Control, Kind, Operation, Options, Report, Resume, Step, run,
+};
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 struct Sandbox(tempfile::TempDir);
@@ -754,6 +756,112 @@ fn a_large_tree_keeps_the_dates_of_its_folders() {
     sandbox.assert_tidy();
 }
 
+/// Runs what was interrupted again. Then everything must be where the user wanted it.
+fn go_on(sandbox: &Sandbox, unfinished: &[Operation], context: &str) {
+    let [operation] = unfinished else {
+        panic!("{context}");
+    };
+    // Only files that were there before the first run are a reason to ask.
+    let mut ask = |conflict: &Conflict| {
+        let old = fs::read_to_string(conflict.existing).unwrap();
+        assert!(old.starts_with("old"), "asked about {old}: {context}");
+        Choice::Replace
+    };
+    let report = run(
+        operation,
+        &sandbox.path("journal"),
+        &Control::default(),
+        &mut ask,
+        &Options::default(),
+    )
+    .unwrap();
+    assert_eq!(report.failed, [], "{context}");
+    assert_eq!(report.warnings, [], "{context}");
+    for (name, new) in [
+        ("tree/a.txt", "new a"),
+        ("tree/sub/b.txt", "new b"),
+        ("single.txt", "new single"),
+    ] {
+        let to = sandbox.read(&format!("to/{name}"));
+        assert_eq!(to.as_deref(), Some(new), "{context}");
+    }
+    let left = sandbox.files("from").len();
+    let expected = if operation.kind == Kind::Move { 0 } else { 3 };
+    assert_eq!(left, expected, "{context}");
+    assert_eq!(sandbox.files("journal"), [""; 0], "{context}");
+}
+
+#[test]
+fn going_on_never_deletes_an_original_whose_copy_is_different() {
+    let sandbox = Sandbox::new();
+    // The same size and date, but not the same content.
+    let time = std::time::SystemTime::now();
+    for (name, text) in [("from/a", "right"), ("to/a", "wrong")] {
+        let file = fs::File::create(sandbox.path(name)).unwrap();
+        std::io::Write::write_all(&mut &file, text.as_bytes()).unwrap();
+        file.set_modified(time).unwrap();
+    }
+    for (kind, resume, questions) in [
+        (Kind::Copy, Resume::Trust, 0),
+        (Kind::Copy, Resume::Compare, 1),
+        (Kind::Move, Resume::Trust, 1),
+    ] {
+        let mut operation = Operation::new(kind, vec![sandbox.path("from/a")], sandbox.path("to"));
+        operation.resume = Some(resume);
+        let mut asked = 0;
+        let mut ask = |_: &Conflict| {
+            asked += 1;
+            Choice::Skip
+        };
+        let options = like_other_drive();
+        let journal = sandbox.path("journal");
+        run(
+            &operation,
+            &journal,
+            &Control::default(),
+            &mut ask,
+            &options,
+        )
+        .unwrap();
+        assert_eq!(asked, questions, "{kind:?} {resume:?}");
+        assert_eq!(sandbox.read("from/a").unwrap(), "right");
+        assert_eq!(sandbox.read("to/a").unwrap(), "wrong");
+    }
+}
+
+#[test]
+fn going_on_with_a_move_never_loses_extra_data() {
+    let sandbox = Sandbox::new();
+    let time = std::time::SystemTime::now();
+    // The same file, but the one at the destination has no extra data.
+    for name in ["from/a", "to/a"] {
+        fs::write(sandbox.path(name), "same").unwrap();
+    }
+    fs::write(sandbox.path("from/a:note"), "only here").unwrap();
+    for name in ["from/a", "to/a"] {
+        let file = fs::File::options().write(true).open(sandbox.path(name));
+        file.unwrap().set_modified(time).unwrap();
+    }
+    let mut operation =
+        Operation::new(Kind::Move, vec![sandbox.path("from/a")], sandbox.path("to"));
+    operation.resume = Some(Resume::Trust);
+    let mut asked = 0;
+    let mut ask = |_: &Conflict| {
+        asked += 1;
+        Choice::Skip
+    };
+    run(
+        &operation,
+        &sandbox.path("journal"),
+        &Control::default(),
+        &mut ask,
+        &like_other_drive(),
+    )
+    .unwrap();
+    assert_eq!(asked, 1);
+    assert_eq!(sandbox.read("from/a:note").as_deref(), Some("only here"));
+}
+
 /// Ends the process at every step of a move in turn. Every file must still exist afterwards,
 /// complete, in its old or new place.
 fn crash_everywhere(mode: &str) {
@@ -799,9 +907,11 @@ fn crash_everywhere(mode: &str) {
         assert_eq!(left, recovered.kept.len(), "{context}");
         assert_eq!(sandbox.files("journal"), [""; 0], "{context}");
         if status.success() {
+            assert!(recovered.unfinished.is_empty());
             break;
         }
         assert_eq!(status.code(), Some(99), "{context}");
+        go_on(&sandbox, &recovered.unfinished, &context);
         steps += 1;
         assert!(steps < 100, "the child never finishes");
     }

@@ -104,6 +104,36 @@ fn items_go_to_the_recycle_bin_and_come_back() {
 
 #[test]
 #[ignore = "uses the real Recycle Bin, so it runs only in CI"]
+fn a_stop_leaves_the_other_items_where_they_are() {
+    let (_guard, root) = folder();
+    let paths: Vec<PathBuf> = (0..60).map(|n| root.join(format!("{n}.txt"))).collect();
+    for path in &paths {
+        fs::write(path, "x").unwrap();
+    }
+    let mut client = client();
+    let seen = std::cell::RefCell::new(Vec::new());
+    let request = Request::Recycle(paths);
+    let result = client.call_until(
+        &request,
+        |answer| match answer {
+            Response::Recycled { original, bin } => seen.borrow_mut().push((bin, original)),
+            other => panic!("{other:?}"),
+        },
+        || !seen.borrow().is_empty(),
+    );
+    assert_eq!(result, Ok(()));
+    // Windows can be faster than the word to stop. But every item is in one of both places.
+    let recycled = seen.take();
+    assert!(recycled.iter().all(|(_, original)| !original.exists()));
+    assert_eq!(fs::read_dir(&root).unwrap().count() + recycled.len(), 60);
+    // The same host goes on, and the stop does not count for the next request.
+    let answers = call(&mut client, &Request::Restore(recycled));
+    assert!(answers.iter().all(|a| matches!(a, Response::Restored(_))));
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 60);
+}
+
+#[test]
+#[ignore = "uses the real Recycle Bin, so it runs only in CI"]
 fn a_name_that_the_shell_changes_never_hits_another_file() {
     let (_guard, root) = folder();
     fs::write(root.join("a"), "other file").unwrap();

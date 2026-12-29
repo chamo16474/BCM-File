@@ -3,35 +3,30 @@
 //! Runs operations in the background, each on its own thread. An operation waits while an
 //! earlier one uses the same drive or share, so a dead server delays only its own work.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use bcm_fs::listing::{Cancel, list};
 use bcm_fs::path::root;
 
 use crate::control::Control;
-use crate::engine::{Change, Choice, Conflict, Details, Kind, Operation, Options, Report, run};
-use crate::win::Item;
+use crate::engine::{Change, Choice, Kind, Operation, Options, Report, run};
+use crate::plan::{Plan, Question, plan};
 
 /// How often a waiting thread checks whether it was cancelled.
 const CHECK: Duration = Duration::from_millis(100);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Question {
-    pub source: PathBuf,
-    pub existing: PathBuf,
-    pub source_details: Details,
-    pub existing_details: Details,
-    pub can_replace: bool,
-}
 
 #[derive(Clone, Debug)]
 pub enum Phase {
     /// Another operation uses the same drive.
     Waiting,
+    /// Looks at everything before the first change.
+    Planning,
+    /// Several names are taken, or there is not enough room. Stands still until `Job::begin`.
+    Choosing(Arc<Plan>),
     Running,
     /// Stands still until `Job::answer`.
     Asking(Question),
@@ -54,6 +49,8 @@ pub struct Job {
     total: AtomicU64,
     phase: Mutex<Phase>,
     answer: Mutex<Option<(Choice, bool)>>,
+    /// To the questions of the plan, in their order.
+    answers: Mutex<Option<Vec<Choice>>>,
 }
 
 impl Job {
@@ -75,25 +72,60 @@ impl Job {
         }
     }
 
-    fn ask(&self, conflict: &Conflict) -> (Choice, bool) {
+    /// Begins after `Phase::Choosing`, with one answer for each question of the plan.
+    pub fn begin(&self, answers: Vec<Choice>) {
+        let mut phase = lock(&self.phase);
+        if matches!(&*phase, Phase::Choosing(plan) if plan.questions.len() == answers.len()) {
+            *phase = Phase::Running;
+            *lock(&self.answers) = Some(answers);
+        }
+    }
+
+    fn ask(&self, question: Question) -> (Choice, bool) {
         *lock(&self.answer) = None;
-        *lock(&self.phase) = Phase::Asking(Question {
-            source: conflict.source.to_owned(),
-            existing: conflict.existing.to_owned(),
-            source_details: conflict.source_details,
-            existing_details: conflict.existing_details,
-            can_replace: conflict.can_replace,
-        });
+        *lock(&self.phase) = Phase::Asking(question);
+        self.wait_for(&self.answer)
+            .unwrap_or((Choice::Cancel, true))
+    }
+
+    /// `None` if cancelled.
+    fn wait_for<T>(&self, answer: &Mutex<Option<T>>) -> Option<T> {
         loop {
-            if let Some(answer) = lock(&self.answer).take() {
-                return answer;
+            if let Some(answer) = lock(answer).take() {
+                return Some(answer);
             }
             if self.control.is_cancelled() {
                 *lock(&self.phase) = Phase::Running;
-                return (Choice::Cancel, true);
+                return None;
             }
             std::thread::sleep(CHECK / 5);
         }
+    }
+
+    /// Looks at everything, and asks if there is something to decide. Gives the answers by the
+    /// name of the source, or `None` if cancelled.
+    fn prepare(&self) -> Option<HashMap<PathBuf, (Question, Choice)>> {
+        let plan = Arc::new(plan(&self.operation, self.control.stop_flag()));
+        if self.control.is_cancelled() {
+            return None;
+        }
+        // A single question is asked with more details when its turn comes.
+        let answers = if plan.questions.len() > 1 || !plan.fits(&[]) {
+            *lock(&self.phase) = Phase::Choosing(plan.clone());
+            self.wait_for(&self.answers)?
+        } else {
+            Vec::new()
+        };
+        if matches!(self.operation.kind, Kind::Copy | Kind::Move) {
+            let total = plan.needed(&answers);
+            self.total.store(total + 1, Ordering::Release);
+        }
+        let asked = plan.questions.iter().cloned().zip(answers);
+        Some(
+            asked
+                .map(|(question, answer)| (question.source.clone(), (question, answer)))
+                .collect(),
+        )
     }
 
     fn roots(&self) -> Vec<OsString> {
@@ -109,44 +141,40 @@ impl Job {
     }
 
     fn run(&self, journals: &Path) -> Phase {
-        let mut for_all = None;
-        let mut ask = |conflict: &Conflict| {
-            if let Some(choice) = for_all
-                // "Replace all" does not answer for a folder in the place of a file.
-                && (choice != Choice::Replace || conflict.can_replace)
-            {
-                return choice;
-            }
-            let (choice, all) = self.ask(conflict);
-            if all {
-                for_all = Some(choice);
-            }
-            choice
+        *lock(&self.phase) = Phase::Planning;
+        let Some(answers) = self.prepare() else {
+            return cancelled();
         };
-        let done = Cancel::default();
-        let result = std::thread::scope(|scope| {
-            if matches!(self.operation.kind, Kind::Copy | Kind::Move) {
-                scope.spawn(|| {
-                    let bytes = self.operation.sources.iter().map(|s| size_of(s, &done));
-                    let total = bytes.sum::<u64>();
-                    if !done.is_cancelled() {
-                        self.total.store(total + 1, Ordering::Release);
-                    }
-                });
-            }
-            let result = run(
-                &self.operation,
-                journals,
-                &self.control,
-                &mut ask,
-                &Options {
-                    name_programs: true,
-                    ..Default::default()
-                },
-            );
-            done.cancel();
-            result
-        });
+        *lock(&self.phase) = Phase::Running;
+        let mut for_all = None;
+        let result = run(
+            &self.operation,
+            journals,
+            &self.control,
+            &mut |conflict| {
+                let question = Question::from(conflict);
+                if let Some((asked, answer)) = answers.get(conflict.source)
+                    && asked.covers(&question, *answer)
+                {
+                    return *answer;
+                }
+                if let Some(choice) = for_all
+                    // "Replace all" does not answer for a folder in the place of a file.
+                    && (choice != Choice::Replace || conflict.can_replace)
+                {
+                    return choice;
+                }
+                let (choice, all) = self.ask(question);
+                if all {
+                    for_all = Some(choice);
+                }
+                choice
+            },
+            &Options {
+                name_programs: true,
+                ..Default::default()
+            },
+        );
         match result {
             Ok(report) => Phase::Done(Arc::new(report)),
             Err(error) => Phase::Failed(format!("the journal cannot be written: {error}")),
@@ -154,36 +182,12 @@ impl Job {
     }
 }
 
-/// Reads only what folder listings contain, so nothing is downloaded. Links are not followed.
-fn size_of(path: &Path, cancel: &Cancel) -> u64 {
-    let Ok(item) = Item::look(path) else {
-        return 0;
-    };
-    if item.link {
-        return 0;
-    }
-    if !item.is_dir() {
-        return item.identity.size;
-    }
-    let mut total = 0;
-    let mut folders = vec![path.to_owned()];
-    while let Some(folder) = folders.pop() {
-        // What cannot be listed is reported by the operation itself.
-        let _ = list(&folder, cancel, |batch| {
-            for entry in batch {
-                if entry.is_link() {
-                } else if entry.is_dir() {
-                    folders.push(folder.join(&entry.name));
-                } else {
-                    total += entry.size;
-                }
-            }
-        });
-        if cancel.is_cancelled() {
-            break;
-        }
-    }
-    total
+/// Stopped before anything was changed.
+fn cancelled() -> Phase {
+    Phase::Done(Arc::new(Report {
+        cancelled: true,
+        ..Default::default()
+    }))
 }
 
 #[derive(Default)]
@@ -216,21 +220,18 @@ impl Queue {
             total: AtomicU64::new(0),
             phase: Mutex::new(Phase::Waiting),
             answer: Mutex::new(None),
+            answers: Mutex::new(None),
         });
         lock(&self.jobs.list).push(job.clone());
         let (jobs, journals, own) = (self.jobs.clone(), self.journals.clone(), job.clone());
         std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if await_turn(&jobs, &own) {
-                    *lock(&own.phase) = Phase::Running;
-                    own.run(&journals)
-                } else {
-                    Phase::Done(Arc::new(Report {
-                        cancelled: true,
-                        ..Default::default()
-                    }))
-                }
-            }));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    match await_turn(&jobs, &own) {
+                        true => own.run(&journals),
+                        false => cancelled(),
+                    }
+                }));
             let phase = result.unwrap_or_else(|_| Phase::Failed("an internal error".to_owned()));
             *lock(&own.phase) = phase;
             jobs.finished.notify_all();

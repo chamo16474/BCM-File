@@ -10,6 +10,7 @@ mod assets;
 mod browser;
 mod clipboard;
 mod columns;
+mod conflicts;
 mod context;
 mod crash;
 #[cfg(test)]
@@ -60,10 +61,13 @@ mod signal;
 mod sizes;
 mod symbols;
 mod tab;
+mod taskbar;
 mod tasks;
 mod toolbar;
 mod toolbar_editor;
 mod tools;
+#[cfg(test)]
+mod transfer_tests;
 mod typed;
 mod ui;
 mod updates;

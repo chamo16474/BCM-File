@@ -4,6 +4,7 @@
 //! called on the UI thread. Nothing here changes the disk or opens file contents.
 
 pub mod arrange;
+pub mod disk;
 pub mod entry;
 pub mod listing;
 pub mod path;

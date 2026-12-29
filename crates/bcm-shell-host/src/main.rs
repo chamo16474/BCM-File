@@ -18,6 +18,7 @@ mod thumbnail;
 mod unpack;
 
 use std::io::{BufRead, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{TryRecvError, channel};
 
 use bcm_core::provenance;
@@ -67,6 +68,13 @@ fn main() -> windows::core::Result<()> {
         // Ends at the first line that is not our protocol, and with it this process.
         let lines = std::io::stdin().lock().lines().map_while(Result::ok);
         for request in lines.map_while(|line| Request::decode(&line)) {
+            // The app sends the next request only after the end of the last one, so this always
+            // belongs to the request that runs.
+            let stop = request == Request::Stop;
+            STOP.store(stop, Ordering::Relaxed);
+            if stop {
+                continue;
+            }
             if sender.send(request).is_err() {
                 break;
             }
@@ -93,8 +101,15 @@ fn main() -> windows::core::Result<()> {
     }
 }
 
-/// Items handled at once. The app waits for an answer after each batch.
+/// Items handled at once.
 const BATCH: usize = 200;
+
+/// The app wants the request that runs to end after its current item.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+fn is_stopped() -> bool {
+    STOP.load(Ordering::Relaxed)
+}
 
 /// Answers after every batch, so that the app sees progress and knows what was done if this
 /// process ends in the middle.
@@ -106,9 +121,10 @@ fn handle(request: Request) {
         return;
     }
     match request {
+        Request::Stop => return,
         Request::Recycle(paths) => {
-            for some in paths.chunks(BATCH) {
-                recycle::recycle(some).iter().for_each(send);
+            for some in paths.chunks(BATCH).take_while(|_| !is_stopped()) {
+                recycle::recycle(some);
             }
         }
         Request::Restore(pairs) => {

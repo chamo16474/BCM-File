@@ -10,13 +10,13 @@ use gpui::{
 use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
 
-use crate::browser::Browser;
+use crate::browser::{Browser, Overlay};
 use crate::direction::Directed as _;
 use crate::format;
 use crate::language::tr;
 use crate::naming::Naming;
 use crate::operations::{Reply, job_title, limit_text};
-use crate::tasks::Task;
+use crate::tasks::{Counts, Task};
 use crate::ui::button;
 
 const CLOSE: &str = "Close";
@@ -70,6 +70,10 @@ impl Browser {
 
     pub fn render_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.dialog()?;
+        let names = match self.overlay {
+            Overlay::Conflicts => self.render_conflicts(cx),
+            _ => None,
+        };
         let buttons = dialog.buttons.into_iter().zip(&self.dialog_focus);
         let buttons = buttons.enumerate().map(|(index, ((label, reply), focus))| {
             let switch = reply == Reply::ForAll;
@@ -103,6 +107,10 @@ impl Browser {
                     .text_color(cx.theme().muted_foreground)
                     .child(tr(line))
             }))
+            .when(names.is_some(), |content| {
+                content.on_key_down(cx.listener(Self::on_conflict_key))
+            })
+            .children(names)
             .child(div().pt_2().row().flex_wrap().gap_2().children(buttons));
         Some(content.into_any_element())
     }
@@ -110,11 +118,12 @@ impl Browser {
     /// One line per operation, above the bottom edge. `None` if there is nothing to show.
     pub fn render_jobs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let jobs = self.queue.jobs();
-        if jobs.is_empty() && self.tasks.is_empty() {
+        let mut rows: Vec<_> = jobs.iter().map(|job| self.render_job(job, cx)).collect();
+        let tasks = self.tasks.iter().filter(|task| task.is_shown());
+        rows.extend(tasks.map(|task| render_task(task, cx)));
+        if rows.is_empty() {
             return None;
         }
-        let mut rows: Vec<_> = jobs.iter().map(|job| self.render_job(job, cx)).collect();
-        rows.extend(self.tasks.iter().map(|task| render_task(task, cx)));
         Some(
             div()
                 .id("jobs")
@@ -144,22 +153,31 @@ impl Browser {
         let phase = job.phase();
         let (bytes, total) = (job.control.bytes(), job.total_bytes());
         let mut lines = Vec::new();
+        let mut time_left = None;
         let status = match &phase {
             Phase::Waiting => "Waits for another operation on this drive".to_owned(),
-            Phase::Asking(_) => "Waits for your answer".to_owned(),
+            Phase::Choosing(_) | Phase::Asking(_) => "Waits for your answer".to_owned(),
+            Phase::Planning => "Looks at the files".to_owned(),
             Phase::Running if job.control.is_paused() => "Paused".to_owned(),
             Phase::Running if !matches!(job.operation.kind, Kind::Copy | Kind::Move) => {
                 String::new()
             }
             Phase::Running => {
                 let done = format::bytes(bytes);
-                let speed = self.rates.get(&id).map_or(0., |rate| rate.per_second) as u64;
+                let rate = self.rates.get(&id);
+                let speed = rate.map_or(0., |rate| rate.per_second) as u64;
                 match total {
-                    Some(total) => format!(
-                        "{done} of {}, {}/s",
-                        format::bytes(total),
-                        format::bytes(speed)
-                    ),
+                    Some(total) => {
+                        let left = rate.and_then(|rate| {
+                            rate.seconds_left(total.checked_sub(bytes).filter(|left| *left > 0)?)
+                        });
+                        time_left = left.map(|seconds| tr(format::time_left(seconds)));
+                        format!(
+                            "{done} of {}, {}/s",
+                            format::bytes(total),
+                            format::bytes(speed)
+                        )
+                    }
                     None => done,
                 }
             }
@@ -182,7 +200,10 @@ impl Browser {
             _ => 0.,
         };
         let title = tr(job_title(&job.operation)).to_string();
-        let status = tr(status).to_string();
+        let mut status = tr(status).to_string();
+        if let Some(left) = time_left {
+            status = format!("{status}, {left}");
+        }
         let mut buttons = Vec::new();
         if phase.is_over() {
             let close = text_button(("close-job", id as usize), CLOSE.to_owned(), cx);
@@ -268,6 +289,7 @@ fn render_task(task: &Task, cx: &mut Context<Browser>) -> AnyElement {
     let share = share.map(|total| (bytes as f32 / total as f32).min(1.));
     let status = match (paused, task.total) {
         (true, _) => "Paused".to_owned(),
+        (_, Some(total)) if task.counts == Counts::Items => format!("{bytes} of {total}"),
         (_, Some(total)) if total > 0 => {
             format!("{} of {}", format::bytes(bytes), format::bytes(total))
         }
@@ -303,14 +325,14 @@ fn render_task(task: &Task, cx: &mut Context<Browser>) -> AnyElement {
                         .text_color(cx.theme().muted_foreground)
                         .child(status),
                 )
-                .child(
+                .children((task.counts == Counts::Bytes).then(|| {
                     text_button(("pause-task", id), pause.to_owned(), cx).on_click(cx.listener(
                         move |_, _, _, cx| {
                             first.set_paused(!paused);
                             cx.notify();
                         },
-                    )),
-                )
+                    ))
+                }))
                 .child(
                     text_button(("stop-task", id), "Stop".to_owned(), cx).on_click(cx.listener(
                         move |_, _, _, cx| {

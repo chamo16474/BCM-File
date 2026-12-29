@@ -18,13 +18,13 @@ says what is worth the most for its effort. It does not change the order: daily 
 | 6 | Move tabs | missing | 3 | 1 | 1 | 20 | done |
 | 7 | One window for all starts | missing | 4 | 2 | 3 | 18 | done |
 | **B** | **File operations** | | | | | | |
-| 8 | Threads by kind of disk | weak | 4 | 3 | 2 | 28 | |
-| 9 | Look at the free space first | missing | 4 | 4 | 1 | 40 | |
-| 10 | Several large files at once | weak | 4 | 2 | 2 | 24 | |
-| 11 | Progress and Stop for the Recycle Bin | weak | 3 | 3 | 2 | 24 | |
-| 12 | All conflicts in one list | weak | 4 | 2 | 4 | 12 | |
-| 13 | Go on after a crash | missing | 3 | 4 | 4 | 14 | |
-| 14 | Time left, and progress in the taskbar | missing | 4 | 1 | 2 | 20 | |
+| 8 | Threads by kind of disk | weak | 4 | 3 | 2 | 28 | done |
+| 9 | Look at the free space first | missing | 4 | 4 | 1 | 40 | done |
+| 10 | Several large files at once | weak | 4 | 2 | 2 | 24 | done |
+| 11 | Progress and Stop for the Recycle Bin | weak | 3 | 3 | 2 | 24 | done |
+| 12 | All conflicts in one list | weak | 4 | 2 | 4 | 12 | done |
+| 13 | Go on after a crash | missing | 3 | 4 | 4 | 14 | done |
+| 14 | Time left, and progress in the taskbar | missing | 4 | 1 | 2 | 20 | done |
 | **C** | **Proof** | | | | | | |
 | 15 | Tests with real devices | test debt | 3 | 5 | 2 | 32 | needs the owner |
 | 16 | From a click to the finished folder, against Explorer | test debt | 3 | 3 | 3 | 18 | |

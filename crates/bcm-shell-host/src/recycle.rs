@@ -8,7 +8,7 @@
 //! <https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperationprogresssink-predeleteitem>
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -25,18 +25,20 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
+use crate::{is_stopped, send};
+
 /// Moves all items in as few operations as possible, because each one takes Windows about a
-/// second. Answers in the order of `paths`.
-pub fn recycle(paths: &[PathBuf]) -> Vec<Response> {
-    let mut answers: HashMap<&PathBuf, Response> = HashMap::new();
+/// second. Every item is answered as soon as its result is known. If the app stops this, the
+/// items that were not reached stay as they are and have no answer.
+pub fn recycle(paths: &[PathBuf]) {
     let mut items = Vec::new();
     for path in paths {
         match item(path) {
             Ok(item) => items.push((path, item)),
-            Err(message) => drop(answers.insert(path, refused(path, false, message))),
+            Err(message) => send(&refused(path, false, message)),
         }
     }
-    while !items.is_empty() {
+    while !items.is_empty() && !is_stopped() {
         let seen = Rc::new(RefCell::new(Seen::default()));
         let sink: IFileOperationProgressSink = Sink(seen.clone()).into();
         let result = perform(FOFX_RECYCLEONDELETE, |operation| {
@@ -49,37 +51,23 @@ pub fn recycle(paths: &[PathBuf]) -> Vec<Response> {
         let seen = seen.take();
         let before = items.len();
         items.retain(|(path, _)| {
-            // Checked first: a stopped deletion is also reported as a failed one.
-            let answer = if seen.no_bin.as_ref().is_some_and(|p| p.starts_with(path)) {
-                refused(path, true, "it cannot go to the Recycle Bin".to_owned())
-            } else if let Some(result) = seen.finished.get(*path) {
-                match result {
-                    Ok(bin) => Response::Recycled {
-                        original: path.to_path_buf(),
-                        bin: bin.clone(),
-                    },
-                    Err(message) => refused(path, false, message.clone()),
-                }
-            } else {
-                // Not reached, because an earlier item stopped the operation.
-                return true;
-            };
-            answers.insert(path, answer);
-            false
+            if seen.no_bin.as_ref().is_some_and(|p| p.starts_with(path)) {
+                let message = "it cannot go to the Recycle Bin".to_owned();
+                send(&refused(path, true, message));
+                return false;
+            }
+            // The others were not reached, because an earlier item stopped the operation.
+            !seen.finished.contains(*path)
         });
-        if items.len() == before {
+        if items.len() == before && !is_stopped() {
             let message = result
                 .err()
                 .unwrap_or("Windows did not delete it".to_owned());
             for (path, _) in items.drain(..) {
-                answers.insert(path, refused(path, false, message.clone()));
+                send(&refused(path, false, message.clone()));
             }
         }
     }
-    paths
-        .iter()
-        .filter_map(|path| answers.remove(path))
-        .collect()
 }
 
 /// Moves items from their name in the Recycle Bin back to where they were.
@@ -203,8 +191,8 @@ fn refused(path: &Path, no_bin: bool, message: String) -> Response {
 struct Seen {
     /// Stopped the operation, because Windows would have deleted this permanently.
     no_bin: Option<PathBuf>,
-    /// Names in the Recycle Bin, or error messages, by original path.
-    finished: HashMap<PathBuf, std::result::Result<PathBuf, String>>,
+    /// Items that have their answer.
+    finished: HashSet<PathBuf>,
 }
 
 #[implement(IFileOperationProgressSink)]
@@ -212,6 +200,9 @@ struct Sink(Rc<RefCell<Seen>>);
 
 impl IFileOperationProgressSink_Impl for Sink_Impl {
     fn PreDeleteItem(&self, flags: u32, item: Ref<IShellItem>) -> Result<()> {
+        if is_stopped() {
+            return Err(E_ABORT.into());
+        }
         if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
             self.0.borrow_mut().no_bin = name(item.ok()?, SIGDN_FILESYSPATH).ok();
             return Err(E_ABORT.into());
@@ -227,14 +218,27 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         new: Ref<IShellItem>,
     ) -> Result<()> {
         let path = name(item.ok()?, SIGDN_FILESYSPATH)?;
-        let answer = match (result.ok(), new.as_ref()) {
+        let mut seen = self.0.borrow_mut();
+        // A deletion that `PreDeleteItem` has stopped is also reported as a failed one.
+        let stopped = result.is_err() && is_stopped();
+        if stopped || seen.no_bin.as_ref().is_some_and(|p| p.starts_with(&path)) {
+            return Ok(());
+        }
+        let bin = match (result.ok(), new.as_ref()) {
             (Err(error), _) => Err(error.message()),
             (Ok(()), Some(new)) => name(new, SIGDN_DESKTOPABSOLUTEPARSING)
                 .map_err(|error| format!("it is in the Recycle Bin, but: {}", error.message())),
             // Must not happen. If it does, do not claim that the item can be restored.
             (Ok(()), None) => Err("Windows removed it, but not to the Recycle Bin".to_owned()),
         };
-        self.0.borrow_mut().finished.insert(path, answer);
+        send(&match bin {
+            Ok(bin) => Response::Recycled {
+                original: path.clone(),
+                bin,
+            },
+            Err(message) => refused(&path, false, message),
+        });
+        seen.finished.insert(path);
         Ok(())
     }
 

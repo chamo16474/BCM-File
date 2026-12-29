@@ -7,7 +7,7 @@ only when they work and were tested.
 
 ## For the owner: start here
 
-79 of 91 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
+85 of 97 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
 or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 **Only you can do or decide these**
@@ -44,6 +44,30 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
 ## 2026-12-29
+
+### Copying plans first, fits the disk, and goes on after a crash (group B of `docs/plan.md`, decision 0019)
+- **Before the first change** the program looks at everything. If several names are taken, all of them come in one list, with
+  an answer for each or for all. If there is not enough room, it says so before anything is copied.
+- **How many files at once** depends on the disk: one on a hard disk or USB stick, up to 16 small and 4 large ones on an NVMe
+  SSD. Before, it was always 16 small ones and one large one.
+- **After a crash** or a power failure, the program cleans up as before, and then offers to go on. Files that are complete are
+  not copied again. A move deletes an original only after every byte of its copy was compared.
+- **The Recycle Bin** has progress and Stop. The time left is shown, and the button in the taskbar shows the progress.
+- **A second look at the code found two gaps, both fixed with a test:** after a power failure *and* another crash, copies that
+  nobody had compared yet were trusted. And a move that went on could lose extra data (streams) of a file, if the same file
+  without them was at the destination already.
+- **Tested:** a crash at every step of a copy and of a move, then going on until every file has arrived.
+- **Not measured:** the speed with the new numbers. Hard disk, USB stick and network are careful guesses, because there is no
+  such device here. **Only CI can prove** that Stop works with the real Recycle Bin.
+- **Limits:** a large file that was half copied begins again. Answers from before the crash are asked again.
+
+### Daily use (group A of `docs/plan.md`, decision 0018)
+- Items are selected with a frame. Names are changed in the list. Several letters find a name. The window opens where it was.
+- Borders of columns can be dragged, a double click fits a column, and titles and tabs can be moved. A second start opens its
+  folder as a tab in the window that is open (`--new-window` opens another one).
+- **Limits:** with the keyboard, columns can be shown and hidden, but not resized. New files and folders still ask for
+  the name in a dialog.
+- The new texts in Sinhala and Tamil need somebody who speaks them.
 
 ### BCM Files in the default apps of Windows
 - The setup now registers the program under Settings > Apps > Default apps, only for this user. Before, nothing did, so
