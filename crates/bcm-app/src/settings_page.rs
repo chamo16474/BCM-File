@@ -972,6 +972,21 @@ impl Browser {
                 })
         );
 
+        row!(
+            Topic::Work,
+            "\u{e7e8}",
+            "Keep running after the last window is closed",
+            "The next window opens at once, and searching knows every change. An icon beside the clock opens it, or ends the program.",
+            self.switch(
+                "keep-running",
+                settings.keep_running,
+                cx,
+                |this, on, _, _| {
+                    this.settings.keep_running = on;
+                }
+            )
+        );
+
         // ---- Profiles ----
         if wanted(
             Topic::Profiles,

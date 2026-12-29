@@ -113,6 +113,10 @@ impl Service {
         self.0.scanned.load(Ordering::Relaxed)
     }
 
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.0.roots
+    }
+
     /// Whether everything in this folder is in the index.
     pub fn covers(&self, folder: &Path) -> bool {
         self.0.roots.iter().any(|root| folder.starts_with(root))

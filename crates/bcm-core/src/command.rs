@@ -168,6 +168,7 @@ commands! {
     CheckForUpdates, "app.updates", "Check for updates", [];
     ReportProblem, "app.report", "Report a problem", [];
     About, "app.about", "About BCM Files", ["f1"];
+    Quit, "app.quit", "Quit BCM Files", [];
 }
 
 impl Command {

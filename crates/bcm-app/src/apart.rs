@@ -13,6 +13,7 @@ use gpui::{
 };
 use gpui_component::Root;
 
+use crate::background;
 use crate::browser::{Browser, Start};
 use crate::drag::DraggedTab;
 use crate::instance::Calls;
@@ -58,6 +59,7 @@ pub fn open_window(
     };
     cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| Browser::new(opening, window, cx));
+        background::come_back(cx);
         // Root paints an opaque background, which would hide what shines through.
         cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
     })
@@ -77,26 +79,19 @@ pub fn browsers(cx: &App) -> Vec<(WindowHandle<Root>, Entity<Browser>)> {
     known.collect()
 }
 
-/// Does what other starts of the program ask for, in the window that is used now.
+/// Does what other starts of the program ask for, in the window that is used now, or in a new
+/// one if the program goes on without a window.
 pub fn follow_calls(calls: Calls, cx: &App) {
-    /// Only if a call was missed.
-    const LOOK: std::time::Duration = std::time::Duration::from_secs(60);
+    /// Only if a call was missed. Rare, because it also wakes a program without a window.
+    const LOOK: std::time::Duration = std::time::Duration::from_secs(10 * 60);
     cx.spawn(async move |cx| {
         loop {
             calls.signal.wait(LOOK, cx).await;
+            cx.update(background::do_wishes);
             while let Some(start) = calls.next() {
-                cx.update(|cx| {
-                    let Some((window, browser)) = browsers(cx).into_iter().next() else {
-                        return;
-                    };
-                    let done = window.update(cx, |_, window, cx| {
-                        browser.update(cx, |this, cx| this.open_start(start, window, cx));
-                        window.activate_window();
-                    });
-                    if let Err(error) = done {
-                        tracing::warn!("another start: {error}");
-                    }
-                });
+                if let Some(start) = cx.update(|cx| background::show(start, cx)) {
+                    background::open_again(start, cx).await;
+                }
             }
         }
     })

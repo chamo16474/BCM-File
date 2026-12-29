@@ -33,6 +33,7 @@ use gpui_component::input::{InputEvent, InputState};
 use crate::apart::Opening;
 use crate::appearance::{Conditions, Palette};
 use crate::archives::{self, Archives};
+use crate::background::Hidden;
 use crate::columns::MovedBorder;
 use crate::conflicts::Choosing;
 use crate::context::{self, ContextMenu};
@@ -210,6 +211,12 @@ pub struct Browser {
     pub following: bool,
     /// The window closes once all operations have stopped.
     pub quitting: bool,
+    /// Set while the window is only there for what still runs in it.
+    pub hidden: Option<Hidden>,
+    /// The question about closing the window can offer to go on in the background.
+    pub may_stay: bool,
+    /// The program ends with this window, whatever the setting is.
+    pub completely: bool,
     /// Finished jobs that were already dealt with.
     pub reported: HashSet<u64>,
     pub rates: HashMap<u64, Rate>,
@@ -412,6 +419,9 @@ impl Browser {
             no_bin: false,
             following: false,
             quitting: false,
+            hidden: None,
+            may_stay: false,
+            completely: false,
             reported: HashSet::new(),
             rates: HashMap::new(),
             cuts: HashMap::new(),

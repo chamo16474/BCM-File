@@ -19,7 +19,7 @@ impl Fixture<'_> {
         self.root.join(name)
     }
 
-    fn reply(&mut self, reply: Reply) {
+    pub fn reply(&mut self, reply: Reply) {
         let browser = self.browser.clone();
         self.update(|window, cx| browser.update(cx, |this, cx| this.reply(reply, window, cx)));
         self.run_until_parked();

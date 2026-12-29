@@ -10,6 +10,7 @@ mod apart_tests;
 mod appearance;
 mod archives;
 mod assets;
+mod background;
 mod browser;
 mod clipboard;
 mod columns;
@@ -80,6 +81,7 @@ mod transfer_tests;
 mod trash;
 #[cfg(test)]
 mod trash_tests;
+mod tray;
 mod typed;
 mod ui;
 mod updates;
@@ -228,14 +230,7 @@ fn main() -> ExitCode {
     };
     // Beside the journals, where the window looks for them.
     crash::watch(journals.with_file_name("Crashes"));
-    let mut file = SettingsFile::new(path);
-    let (settings, problem) = match file.load() {
-        Ok(settings) => (settings, None),
-        Err(error) => (
-            Settings::default(),
-            Some(format!("Settings not loaded, using defaults. {error}")),
-        ),
-    };
+    let (settings, file, problem) = load_settings(SettingsFile::new(path.clone()));
 
     gpui_platform::application()
         .with_assets(assets::Assets)
@@ -245,6 +240,7 @@ fn main() -> ExitCode {
             ui::bind_keys(&settings, cx);
             let place = placement::restore(settings.session.window.as_ref(), cx);
             if let Some(calls) = calls {
+                background::start(path, journals.clone(), calls.clone(), cx);
                 apart::follow_calls(calls, cx);
             }
             let opening = Opening {
@@ -258,6 +254,17 @@ fn main() -> ExitCode {
             apart::open_window(opening, place, cx).detach_and_log_err(cx);
         });
     ExitCode::SUCCESS
+}
+
+/// Also returns what to tell the user if the file cannot be used.
+fn load_settings(mut file: SettingsFile) -> (Settings, SettingsFile, Option<String>) {
+    match file.load() {
+        Ok(settings) => (settings, file, None),
+        Err(error) => {
+            let problem = format!("Settings not loaded, using defaults. {error}");
+            (Settings::default(), file, Some(problem))
+        }
+    }
 }
 
 /// The component library checks at every start whether its default code font "Consolas" is
