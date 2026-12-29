@@ -161,6 +161,8 @@ impl Browser {
             Command::ViewContent => self.change_view(cx, |view| view.mode = ViewMode::Content),
             Command::ViewGallery => self.change_view(cx, |view| view.mode = ViewMode::Gallery),
             Command::ViewColumns => self.change_view(cx, |view| view.mode = ViewMode::Columns),
+            Command::ViewLarger => self.zoom(true, None, cx),
+            Command::ViewSmaller => self.zoom(false, None, cx),
             Command::ToggleFlat => self.toggle_flat(cx),
             Command::ToggleFolderSizes => self.toggle_folder_sizes(cx),
             Command::SortByName => self.sort_by(SortKey::Name, cx),

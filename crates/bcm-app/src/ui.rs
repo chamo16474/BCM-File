@@ -119,6 +119,8 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::ViewContent => "\u{f168}",
         Command::SortAscending => "\u{e74a}",
         Command::SortDescending => "\u{e74b}",
+        Command::ViewLarger => "\u{e8a3}",
+        Command::ViewSmaller => "\u{e71f}",
         Command::ViewGallery => "\u{e91b}",
         Command::ViewColumns => "\u{ea40}",
         Command::ToggleFlat => "\u{e8a4}",

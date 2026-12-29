@@ -493,3 +493,5 @@ It is in this folder already = එය දැනටමත් මෙම ෆෝල�
 It is only online, and would be downloaded = එය මාර්ගගතව පමණක් ඇති අතර බාගත වනු ඇත
 Two items would get this name = අයිතම දෙකකට මෙම නම ලැබේ
 Something else has this name = වෙනත් දෙයකට මෙම නම ඇත
+Larger items = විශාල අයිතම
+Smaller items = කුඩා අයිතම

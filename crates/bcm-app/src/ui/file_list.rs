@@ -384,7 +384,9 @@ impl Browser {
                         tab.view.mode == ViewMode::Details && !at_home && !in_bin,
                         |list| list.child(self.render_header(pane, window, cx)),
                     )
-                    .child(content),
+                    .child(content)
+                    .relative()
+                    .child(self.catch_wheel(pane, cx)),
             )
             .child(self.render_status(pane, cx))
     }
@@ -466,6 +468,7 @@ impl Browser {
             title,
             sizes::item_height(&self.settings, tab.view.mode),
         );
+        tab.follow_held(&heights, window);
         let scroll = tab.scroll.clone();
         div()
             .flex_1()

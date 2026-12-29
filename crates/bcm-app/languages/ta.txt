@@ -493,3 +493,5 @@ It is in this folder already = இது ஏற்கனவே இந்தக�
 It is only online, and would be downloaded = இது இணையத்தில் மட்டுமே உள்ளது, பதிவிறக்கப்படும்
 Two items would get this name = இரண்டு உருப்படிகளுக்கு இந்தப் பெயர் கிடைக்கும்
 Something else has this name = வேறொன்றுக்கு இந்தப் பெயர் உள்ளது
+Larger items = பெரிய உருப்படிகள்
+Smaller items = சிறிய உருப்படிகள்

@@ -59,6 +59,8 @@ commands! {
     ViewList, "view.list", "List view", ["ctrl-shift-5"];
     ViewTiles, "view.tiles", "Tiles view", [];
     ViewContent, "view.content", "Content view", [];
+    ViewLarger, "view.larger", "Larger items", ["ctrl-=", "ctrl-+"];
+    ViewSmaller, "view.smaller", "Smaller items", ["ctrl--"];
     ViewGallery, "view.gallery", "Gallery view", ["ctrl-shift-1"];
     ViewColumns, "view.columns", "Column view: parent and child folders side by side", ["ctrl-shift-7"];
     ToggleFlat, "view.flat", "Flat view: the files of all subfolders, on or off", ["ctrl-shift-8"];

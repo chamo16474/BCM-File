@@ -76,6 +76,9 @@ mod views;
 mod wallpaper;
 #[cfg(test)]
 mod window_tests;
+mod zoom;
+#[cfg(test)]
+mod zoom_tests;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

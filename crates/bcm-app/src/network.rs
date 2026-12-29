@@ -35,6 +35,8 @@ pub fn works(command: Command) -> bool {
             | Command::ViewContent
             | Command::ViewGallery
             | Command::ViewColumns
+            | Command::ViewLarger
+            | Command::ViewSmaller
             | Command::SortMenu
             | Command::SortByName
             | Command::SortByModified

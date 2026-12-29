@@ -52,6 +52,7 @@ use crate::trash::{self, Trash};
 use crate::typed::Typed;
 use crate::views::Level;
 use crate::wallpaper::Wallpaper;
+use crate::zoom::Wheel;
 
 use visited::Visited;
 
@@ -154,6 +155,8 @@ pub struct Browser {
     pub editing_path: bool,
     pub filtering: bool,
     pub resizing_sidebar: bool,
+    /// Turned with Ctrl, for larger and smaller items.
+    pub wheel: Wheel,
     pub message: Option<SharedString>,
     pub path_input: Entity<InputState>,
     pub filter_input: Entity<InputState>,
@@ -359,6 +362,7 @@ impl Browser {
             editing_path: false,
             filtering: false,
             resizing_sidebar: false,
+            wheel: Wheel::default(),
             message: problem.map(Into::into),
             path_input,
             filter_input,
@@ -763,7 +767,7 @@ impl Browser {
     }
 
     /// Changes how this folder is shown and remembers it for this folder only.
-    fn change_view(
+    pub fn change_view(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut bcm_core::settings::FolderView),

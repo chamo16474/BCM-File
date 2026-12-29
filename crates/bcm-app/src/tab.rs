@@ -27,6 +27,7 @@ use crate::language::tr;
 use crate::motion::{Entrance, Way};
 use crate::remote::{is_remote, text_of};
 use crate::trash::is_bin;
+use crate::zoom::Held;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadState {
@@ -87,6 +88,8 @@ pub struct Tab {
     /// Set if this folder is inside an archive.
     pub archive: Option<Place>,
     pub scroll: VirtualListScrollHandle,
+    /// Stays where it is while the view changes.
+    pub held: Cell<Option<Held>>,
     /// Selected again once listed: a folder we came up from, or the item before a refresh.
     pub reselect: Option<OsString>,
     /// Lists the files of all subfolders instead of the folder itself.
@@ -125,6 +128,7 @@ impl Tab {
             unpacking: Arc::default(),
             archive: None,
             scroll: VirtualListScrollHandle::new(),
+            held: Cell::default(),
             reselect: None,
             flat: false,
             folder_sizes: Arc::default(),

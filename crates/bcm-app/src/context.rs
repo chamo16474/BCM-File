@@ -221,6 +221,7 @@ const VIEWS: &[&[Part]] = &[
         Named("Gallery", Command::ViewGallery),
         Named("Columns", Command::ViewColumns),
     ],
+    &[One(Command::ViewLarger), One(Command::ViewSmaller)],
     &[
         Named("Preview pane", Command::TogglePreview),
         Named("Hidden files", Command::ToggleHidden),
