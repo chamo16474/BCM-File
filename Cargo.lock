@@ -682,6 +682,7 @@ dependencies = [
 name = "bcm-setup"
 version = "0.1.0"
 dependencies = [
+ "bcm-archive",
  "bcm-core",
  "tempfile",
  "windows 0.62.2",

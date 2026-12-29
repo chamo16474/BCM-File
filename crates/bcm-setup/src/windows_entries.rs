@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! What Windows knows about the program: an entry in the start menu, and one in the list of
-//! installed apps. Both only for this user.
+//! What Windows knows about the program: an entry in the start menu, one in the list of installed
+//! apps, and one in the list of default apps. All only for this user.
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -13,7 +13,8 @@ use windows::Win32::System::Com::{
     CoTaskMemFree, IPersistFile, STGM_READ,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
+    FOLDERID_Desktop, IShellLinkW, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+    SHChangeNotify, SHGetKnownFolderPath, ShellLink,
 };
 use windows::core::{HSTRING, Interface, Result};
 use windows_registry::Key;
@@ -23,6 +24,15 @@ use crate::files::PROGRAM;
 const APPS: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 const OWN: &str = "BCM Files";
 pub const SETUP: &str = "bcm-setup.exe";
+
+/// The list of programs that can be chosen under "Default apps".
+const REGISTERED: &str = r"Software\RegisteredApplications";
+const ABOUT: &str = r"Software\BCM Files";
+const ARCHIVE: &str = r"Software\Classes\BCMFiles.Archive.1";
+/// What the program opens like a folder. Windows has no such choice for folders themselves.
+const ENDINGS: [&str; 12] = [
+    ".zip", ".cbz", ".7z", ".cb7", ".rar", ".cbr", ".tar", ".tgz", ".tbz2", ".txz", ".iso", ".cab",
+];
 
 pub fn shortcut() -> Option<PathBuf> {
     let data = PathBuf::from(std::env::var_os("APPDATA")?);
@@ -113,9 +123,98 @@ pub fn remove_from_apps(root: &Key) -> Result<()> {
     }
 }
 
+/// Lets the user choose the program for archives in the settings of Windows. Nothing opens with it
+/// before that. See <https://learn.microsoft.com/windows/win32/shell/default-programs>.
+pub fn offer_as_default(root: &Key, folder: &Path) -> Result<()> {
+    let program = folder.join(PROGRAM).display().to_string();
+    let icon = format!("\"{program}\",0");
+    let archive = root.create(ARCHIVE)?;
+    archive.set_string("", "Archive")?;
+    archive.create("DefaultIcon")?.set_string("", &icon)?;
+    let command = archive.create(r"shell\open\command")?;
+    command.set_string("", format!("\"{program}\" \"%1\""))?;
+
+    let about = format!(r"{ABOUT}\Capabilities");
+    let capabilities = root.create(&about)?;
+    capabilities.set_string("ApplicationName", OWN)?;
+    // Without a description, Windows leaves the program out.
+    capabilities.set_string("ApplicationDescription", "File manager")?;
+    capabilities.set_string("ApplicationIcon", &icon)?;
+    let files = capabilities.create("FileAssociations")?;
+    let class = ARCHIVE.rsplit('\\').next().unwrap_or_default();
+    for ending in ENDINGS {
+        files.set_string(ending, class)?;
+    }
+    root.create(REGISTERED)?.set_string(OWN, about)
+}
+
+pub fn remove_from_defaults(root: &Key) -> Result<()> {
+    if let Ok(list) = root.open(REGISTERED)
+        && list.get_string(OWN).is_ok()
+    {
+        // Opened again, because that was only for reading.
+        root.create(REGISTERED)?.remove_value(OWN)?;
+    }
+    for own in [ABOUT, ARCHIVE] {
+        if root.open(own).is_ok() {
+            root.remove_tree(own)?;
+        }
+    }
+    Ok(())
+}
+
+/// Windows reads its lists again.
+pub fn tell_windows() {
+    // SAFETY: this event has no items.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_archives_that_the_program_opens_are_offered() {
+        for ending in ENDINGS {
+            let name = format!("a{ending}");
+            assert!(
+                bcm_archive::Format::of(Path::new(&name)).is_some(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "writes to the registry, so it runs only in CI"]
+    fn the_offer_is_made_and_taken_back_completely() {
+        assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
+        const PLACE: &str = r"Software\BCM Files setup test";
+        let root = windows_registry::CURRENT_USER.create(PLACE).unwrap();
+        remove_from_defaults(&root).unwrap();
+        root.create(REGISTERED)
+            .unwrap()
+            .set_string("Other", "x")
+            .unwrap();
+        // The second time is an update.
+        for folder in [r"C:\old", r"C:\new one"] {
+            offer_as_default(&root, Path::new(folder)).unwrap();
+        }
+        let about = root.open(REGISTERED).unwrap().get_string(OWN).unwrap();
+        let capabilities = root.open(about).unwrap();
+        let about = capabilities.get_string("ApplicationDescription");
+        assert!(!about.unwrap().is_empty());
+        let class = capabilities.open("FileAssociations").unwrap();
+        let class = class.get_string(".zip").unwrap();
+        let command = format!(r"Software\Classes\{class}\shell\open\command");
+        let command = root.open(command).unwrap().get_string("").unwrap();
+        assert_eq!(command, r#""C:\new one\bcm-files.exe" "%1""#);
+
+        remove_from_defaults(&root).unwrap();
+        assert!(root.open(ABOUT).is_err() && root.open(ARCHIVE).is_err());
+        let list = root.open(REGISTERED).unwrap();
+        assert!(list.get_string(OWN).is_err() && list.get_string("Other").is_ok());
+        windows_registry::CURRENT_USER.remove_tree(PLACE).unwrap();
+    }
 
     #[test]
     fn shortcuts_lead_to_their_program() {

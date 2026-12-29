@@ -104,9 +104,12 @@ fn install(choice: &Choice, progress: &dyn Fn(u32)) -> Result<(), String> {
                 windows_entries::make_shortcut(&shortcut, folder)?;
             }
         }
-        windows_entries::add_to_apps(CURRENT_USER, folder, bytes)
+        windows_entries::add_to_apps(CURRENT_USER, folder, bytes)?;
+        windows_entries::offer_as_default(CURRENT_USER, folder)
     };
-    entries().map_err(|error| format!("The files are installed, but: {}", error.message()))
+    let result = entries();
+    windows_entries::tell_windows();
+    result.map_err(|error| format!("The files are installed, but: {}", error.message()))
 }
 
 /// A running program cannot remove itself, so a copy of it does the work.
@@ -155,7 +158,10 @@ fn uninstall(folder: &Path) -> Result<bool, String> {
     if let Some(shortcut) = windows_entries::shortcut() {
         let _ = std::fs::remove_file(shortcut);
     }
-    windows_entries::remove_from_apps(CURRENT_USER).map_err(|error| error.message())?;
+    let offer = windows_entries::remove_from_defaults(CURRENT_USER);
+    windows_entries::tell_windows();
+    let apps = windows_entries::remove_from_apps(CURRENT_USER);
+    offer.and(apps).map_err(|error| error.message())?;
     Ok(empty)
 }
 

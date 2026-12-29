@@ -6,6 +6,7 @@ function Assert($what, $ok) { if (-not $ok) { throw "failed: $what" } else { "ok
 $setup = (Get-Item target\package\*-setup.exe).FullName
 $folder = "$env:LOCALAPPDATA\Programs\BCM Files"
 $app = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BCM Files'
+$defaults = 'HKCU:\Software\RegisteredApplications'
 $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\BCM Files.lnk"
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'BCM Files.lnk'
 foreach ($round in 'install', 'update') {
@@ -21,6 +22,10 @@ $target = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop).TargetP
 Assert 'so does the desktop, also after an update' ($target -eq "$folder\bcm-files.exe")
 $entry = Get-ItemProperty $app
 Assert 'the list of apps knows it' ($entry.DisplayName -eq 'BCM Files' -and $entry.EstimatedSize -gt 1000)
+$offer = (Get-ItemProperty $defaults).'BCM Files'
+$class = (Get-ItemProperty "HKCU:\$offer\FileAssociations").'.zip'
+$command = (Get-Item "HKCU:\Software\Classes\$class\shell\open\command").GetValue('')
+Assert 'the default apps know it' ($command -eq "`"$folder\bcm-files.exe`" `"%1`"")
 $about = Start-Process "$folder\bcm-files.exe" '--version' -PassThru -Wait
 Assert 'the program starts' ($about.ExitCode -eq 0)
 
@@ -29,6 +34,7 @@ $null = $entry.UninstallString -match '^"(.+)" (.+)$'
 Start-Process $Matches[1] "$($Matches[2]) /silent" -Wait
 for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep -Milliseconds 500 }
 Assert 'the entry is gone' (-not (Test-Path $app))
+Assert 'the default apps have forgotten it' (-not ((Get-Item $defaults).GetValue('BCM Files') -or (Test-Path "HKCU:\Software\Classes\$class") -or (Test-Path "HKCU:\$offer")))
 Assert 'the folder is gone' (-not (Test-Path $folder))
 Assert 'the start menu is clean' (-not (Test-Path $link))
 Assert 'the desktop is clean' (-not (Test-Path $desktop))

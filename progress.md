@@ -45,6 +45,14 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-29
 
+### BCM Files in the default apps of Windows
+- The setup now registers the program under Settings > Apps > Default apps, only for this user. Before, nothing did, so
+  Windows could not list it. It can be chosen there for archives, such as ZIP, 7z, RAR and ISO, which it opens like folders.
+  Nothing opens with it before somebody chooses it, and removing the program takes the entries out.
+- Windows has no such choice for folders. For folders and Win+E, the command in the program is still the way.
+- **Proven only by CI, when it runs:** the entries themselves. The registry was not touched on this computer. That a ZIP file
+  given by Windows opens like a folder was tried here.
+
 ### A window that is see-through also where Windows does not blur
 - Settings > Appearance > Window material has a new choice, **Clear**. It shows what is behind the window, without blur.
 - **Why:** on the PC of the owner, Windows shows a plain color instead of Acrylic. Measured with colored stripes behind the
