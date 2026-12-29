@@ -34,6 +34,7 @@ use crate::apart::Opening;
 use crate::appearance::{Conditions, Palette};
 use crate::archives::{self, Archives};
 use crate::columns::MovedBorder;
+use crate::conflicts::Choosing;
 use crate::context::{self, ContextMenu};
 use crate::drag::Source;
 use crate::form::Form;
@@ -51,6 +52,7 @@ use crate::search::{self, Finder};
 use crate::settings_page::SettingsPage;
 use crate::spring::Spring;
 use crate::tab::{Pick, Tab};
+use crate::taskbar::Taskbar;
 use crate::tasks::Task;
 use crate::trash::{self, Trash};
 use crate::typed::Typed;
@@ -85,6 +87,8 @@ pub enum Overlay {
     Delete,
     /// A question of the job with this ID.
     Question(u64),
+    /// All names that are taken, before the job of `choosing` begins.
+    Conflicts,
     /// Asks before stopping running operations.
     Quit,
     /// The right-click menu.
@@ -228,7 +232,9 @@ pub struct Browser {
     pub pending: Option<Operation>,
     /// The next answer counts for all later questions of the same operation.
     pub for_all: bool,
-    pub dialog_focus: [FocusHandle; 5],
+    pub dialog_focus: [FocusHandle; 6],
+    /// The answers that the user is about to give.
+    pub choosing: Option<Choosing>,
     /// The other folders of the column view.
     pub levels: HashMap<PathBuf, Level>,
     pub finder: Finder,
@@ -241,6 +247,7 @@ pub struct Browser {
     pub confirmation: Option<Confirmation>,
     pub form: Option<Form>,
     pub tasks: Vec<Task>,
+    pub taskbar: Taskbar,
     pub marks: Marks,
     /// By the folder that is shown.
     pub git: HashMap<PathBuf, Repository>,
@@ -419,6 +426,7 @@ impl Browser {
             pending: None,
             for_all: false,
             dialog_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            choosing: None,
             levels: HashMap::new(),
             finder: Finder::new(search_input, journals.with_file_name("Search")),
             preview: Preview::new(),
@@ -429,6 +437,7 @@ impl Browser {
             confirmation: None,
             form: None,
             tasks: Vec::new(),
+            taskbar: Taskbar::default(),
             marks: Marks::default(),
             git: HashMap::new(),
             latest_marks: Arc::default(),
@@ -464,7 +473,7 @@ impl Browser {
         this.follow_windows(window, cx);
         this.focus_list(window, cx);
         if !beside {
-            this.clean_up_after_crash(journals, cx);
+            this.clean_up_after_crash(journals, window, cx);
         }
         this.start_index(cx);
         this.warm_menu(cx);
@@ -578,8 +587,8 @@ impl Browser {
     }
 
     /// Removes unfinished copies and puts replaced files back, if the last run was ended.
-    fn clean_up_after_crash(&self, journals: PathBuf, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+    fn clean_up_after_crash(&self, journals: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
             let work = async move {
                 if let Some(data) = journals.parent() {
                     archives::clean_opened(data);
@@ -587,12 +596,13 @@ impl Browser {
                 bcm_ops::journal::recover(&journals)
             };
             let result = cx.background_executor().spawn(work).await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(done) if done == Default::default() => return,
                     Ok(done) => {
                         tracing::warn!("cleaned up after an interrupted operation: {done:?}");
                         this.message = Some(describe(&done).into());
+                        this.offer_to_go_on(done.unfinished, window, cx);
                     }
                     Err(error) => {
                         this.message = Some(format!("Clean-up failed: {error}").into());
@@ -717,7 +727,7 @@ impl Browser {
             cx.notify();
             return;
         }
-        if matches!(self.overlay, Overlay::Question(_)) {
+        if matches!(self.overlay, Overlay::Question(_) | Overlay::Conflicts) {
             // Only an answer lets the operation continue.
             return;
         }

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    /// Ends the request that runs, after the item that it is busy with. Has no answer of its own.
+    Stop,
     /// Moves items to the Recycle Bin. Never deletes anything permanently.
     Recycle(Vec<PathBuf>),
     /// Moves items out of the Recycle Bin: where they are now, and where they were.
@@ -146,6 +148,14 @@ pub struct Refusal {
 }
 
 impl Request {
+    /// True if it stops between two items when it is told to.
+    pub fn can_stop(&self) -> bool {
+        matches!(
+            self,
+            Self::Recycle(_) | Self::Restore(_) | Self::RemoveFromBin(_)
+        )
+    }
+
     /// The file whose content is needed for the answer. Such a request would download a file
     /// that is only online.
     pub fn reads(&self) -> Option<&Path> {
@@ -160,6 +170,7 @@ impl Request {
 
     pub fn encode(&self) -> String {
         let (mut line, paths): (_, Vec<&PathBuf>) = match self {
+            Self::Stop => return "stop".to_owned(),
             Self::Recycle(paths) => ("recycle".to_owned(), paths.iter().collect()),
             Self::Restore(pairs) => (
                 "restore".to_owned(),
@@ -255,6 +266,7 @@ impl Request {
         }
         let mut paths = words.map(path).collect::<Option<Vec<_>>>()?;
         match word {
+            "stop" if paths.is_empty() => Some(Self::Stop),
             "recycle" => Some(Self::Recycle(paths)),
             "bin" if paths.is_empty() => Some(Self::Bin),
             // Without this, a damaged line with paths could empty everything.
@@ -509,6 +521,7 @@ mod tests {
             Request::Thumbnail(odd.clone(), 256),
             Request::StoredThumbnail(odd.clone(), 256),
             Request::Page(odd.clone(), 3, 900),
+            Request::Stop,
             Request::Network(NetworkAction::Map, PathBuf::new()),
             Request::Network(NetworkAction::Reconnect, "Z:".into()),
             Request::Network(NetworkAction::Disconnect, "Z:".into()),

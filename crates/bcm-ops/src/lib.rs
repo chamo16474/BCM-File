@@ -14,6 +14,7 @@ pub mod git;
 pub mod hash;
 pub mod items;
 pub mod journal;
+pub mod plan;
 pub mod queue;
 pub mod rules;
 pub mod sizes;
@@ -24,5 +25,8 @@ mod verify;
 pub mod win;
 
 pub use control::Control;
-pub use engine::{Change, Choice, Conflict, Kind, Operation, Options, Problem, Report, Step, run};
-pub use queue::{Job, Phase, Question, Queue};
+pub use engine::{
+    Change, Choice, Conflict, Kind, Operation, Options, Problem, Report, Resume, Step, run,
+};
+pub use plan::{Plan, Question};
+pub use queue::{Job, Phase, Queue};

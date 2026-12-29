@@ -83,7 +83,8 @@ impl ShellClient {
         self.call_until(request, on_answer, || false)
     }
 
-    /// Like `call`, but ends the host when `stop` says so.
+    /// Like `call`, but stops when `stop` says so. Some requests can end by themselves then, so
+    /// that it is known what was done. For the others, the host is ended.
     pub fn call_until(
         &mut self,
         request: &Request,
@@ -102,11 +103,17 @@ impl ShellClient {
         writeln!(host.stdin, "{}", request.encode()).map_err(|_| HostError::Crashed)?;
         let mut failure = None;
         let mut heard = Instant::now();
+        let mut told = false;
         loop {
             let left = self.timeout.saturating_sub(heard.elapsed());
             let answer = host.responses.recv_timeout(left.min(LOOK));
-            if stop() {
-                return Err(HostError::Stopped);
+            if !told && stop() {
+                if !request.can_stop() {
+                    return Err(HostError::Stopped);
+                }
+                let line = Request::Stop.encode();
+                writeln!(host.stdin, "{line}").map_err(|_| HostError::Crashed)?;
+                told = true;
             }
             if answer.is_ok() {
                 heard = Instant::now();
@@ -200,6 +207,33 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A script stands in for the host. It answers for one item, and for the second one only
+    /// after it was told to stop.
+    #[test]
+    fn recycling_is_stopped_between_two_items() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("host.cmd");
+        let (a, b) = (PathBuf::from("a"), PathBuf::from("b"));
+        let answer = |path: &PathBuf| Response::Restored(path.clone()).encode();
+        let script = format!(
+            "@set /p first=\r\n@echo {}\r\n@set /p second=\r\n@if \"%second%\"==\"stop\" echo \
+             {}\r\n@echo done\r\n@set /p third=\r\n",
+            answer(&a),
+            answer(&b)
+        );
+        std::fs::write(&program, script).unwrap();
+        let mut client = ShellClient::new(program, Duration::from_secs(20));
+        let seen = std::cell::RefCell::new(Vec::new());
+        let result = client.call_until(
+            &Request::Recycle(Vec::new()),
+            |answer| seen.borrow_mut().push(answer),
+            || !seen.borrow().is_empty(),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen.take(), [Response::Restored(a), Response::Restored(b)]);
+        assert!(client.host.is_some());
+    }
 
     /// `cmd` stands in for the host and `ping` for a program opened from the menu.
     #[test]

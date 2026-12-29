@@ -117,6 +117,57 @@ fn a_name_that_is_taken_is_asked_about(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn two_names_that_are_taken_are_asked_about_together(cx: &mut TestAppContext) {
+    let settings = Settings {
+        rules: vec![Rule {
+            endings: "txt".into(),
+            action: Action::Move("Old".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let files = ["a.txt", "b.txt", "c.txt", "Old/a.txt", "Old/b.txt"];
+    let mut window = open_with(cx, &files, settings);
+    let from = window.root.join("from");
+    window.run(Command::OrganizeFolder);
+    window.wait("the preview", |browser| steps(browser) == 3);
+    window.click("organize");
+    yes(&mut window);
+    window.wait("the list", |browser| browser.overlay == Overlay::Conflicts);
+    let asked = window.read(|browser| {
+        let jobs = browser.queue.jobs();
+        let bcm_ops::Phase::Choosing(plan) = jobs[0].phase() else {
+            panic!("it does not wait for answers");
+        };
+        plan.questions.clone()
+    });
+    let taken: Vec<_> = asked.iter().map(|question| &question.existing).collect();
+    assert_eq!(taken, [&from.join("Old/a.txt"), &from.join("Old/b.txt")]);
+    // Nothing has moved yet, not even the file that is in nobody's way.
+    assert!(from.join("c.txt").exists());
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |this, cx| {
+            this.reply(Reply::ForEach(bcm_ops::Choice::KeepBoth), window, cx);
+            this.reply(Reply::Begin, window, cx);
+        });
+    });
+    window.wait("the end", |browser| {
+        browser.message.as_deref() == Some("Tidied up 3 items.")
+    });
+    let read = |name: &str| fs::read_to_string(from.join("Old").join(name)).unwrap();
+    assert_eq!(
+        [read("a.txt"), read("b.txt")],
+        ["text of Old/a.txt", "text of Old/b.txt"]
+    );
+    assert_eq!(
+        [read("a (2).txt"), read("b (2).txt")],
+        ["text of a.txt", "text of b.txt"]
+    );
+    assert_eq!(read("c.txt"), "text of c.txt");
+}
+
+#[gpui::test]
 fn folders_of_windows_are_left_alone(cx: &mut TestAppContext) {
     let mut window = open(cx, &["a.txt"]);
     window.go(std::env::var_os("SystemRoot").unwrap().into());

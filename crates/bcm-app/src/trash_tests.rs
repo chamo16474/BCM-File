@@ -51,7 +51,7 @@ impl Source for Fake {
         &self,
         request: &Request,
         on_answer: &mut dyn FnMut(Response),
-        _: &dyn Fn() -> bool,
+        stop: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let mut items = self.items.lock().unwrap();
         match request {
@@ -67,7 +67,7 @@ impl Source for Fake {
                 });
             }
             Request::Restore(pairs) => {
-                for (from, to) in pairs {
+                for (from, to) in pairs.iter().take_while(|_| !stop()) {
                     self.inside(from);
                     self.inside(to);
                     // As the real one does.
@@ -85,7 +85,7 @@ impl Source for Fake {
                 }
             }
             Request::RemoveFromBin(paths) => {
-                for path in paths {
+                for path in paths.iter().take_while(|_| !stop()) {
                     self.inside(path);
                     fs::remove_file(path).unwrap();
                     items.retain(|item| item.bin != *path);

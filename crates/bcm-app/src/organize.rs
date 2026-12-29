@@ -12,7 +12,7 @@ use std::sync::Arc;
 use bcm_core::rules::{Action as Act, Rule};
 use bcm_fs::entry::{Entry, now_and_midnight};
 use bcm_ops::rules::{self, Does, Step, Work};
-use bcm_ops::{Phase, Report};
+use bcm_ops::{Control, Phase, Report};
 use gpui::{AnyElement, Context, Role, Window, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 
@@ -417,7 +417,7 @@ impl Browser {
             }
             if !stopped && !recycle.is_empty() {
                 let request = bcm_shell_host::Request::Recycle(recycle);
-                let work = async move { ask_shell(&shell, &request) };
+                let work = async move { ask_shell(&shell, &request, &Control::default()) };
                 let outcome = cx.background_executor().spawn(work).await;
                 let error = outcome.error.as_ref();
                 // Without a Recycle Bin they stay. A rule never deletes for good.

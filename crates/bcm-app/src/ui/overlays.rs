@@ -38,9 +38,11 @@ impl Browser {
             Overlay::Name => self.render_name(cx),
             Overlay::Form => self.render_form(cx)?,
             Overlay::Page => self.render_page(cx)?,
-            Overlay::Delete | Overlay::Question(_) | Overlay::Quit | Overlay::Confirm => {
-                self.render_dialog(cx)?
-            }
+            Overlay::Delete
+            | Overlay::Question(_)
+            | Overlay::Conflicts
+            | Overlay::Quit
+            | Overlay::Confirm => self.render_dialog(cx)?,
             Overlay::About => div()
                 .p_6()
                 .flex()
@@ -64,7 +66,7 @@ impl Browser {
         };
         let wide_form =
             self.overlay == Overlay::Form && self.form.as_ref().is_some_and(|form| form.is_wide());
-        let large = wide_form || self.overlay == Overlay::Search;
+        let large = wide_form || matches!(self.overlay, Overlay::Search | Overlay::Conflicts);
         let settings = self.overlay == Overlay::Settings;
         let page = self.overlay == Overlay::Page;
         let top = if page || self.overlay == Overlay::Settings {

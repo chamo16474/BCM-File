@@ -11,6 +11,7 @@ use std::sync::Arc;
 use bcm_core::command::Command;
 use bcm_fs::arrange::{Arrangement, Key, arrange};
 use bcm_fs::entry::Entry;
+use bcm_ops::Control;
 use bcm_shell_host::{BinItem, Refusal, Request, Response};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Role,
@@ -30,6 +31,7 @@ use crate::operations::items_text;
 use crate::pages::{cell, row, tool};
 use crate::symbols::{name_of_file, symbol};
 use crate::tab::{Pick, name_of};
+use crate::tasks::Counts;
 use crate::ui::icon;
 
 /// A server name cannot contain a colon, so this is never the path of a real folder.
@@ -294,13 +296,19 @@ struct Restored {
     /// Something is at their place now.
     taken: Vec<BinItem>,
     error: Option<String>,
+    stopped: bool,
 }
 
 fn taken(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
 
-fn put_back(source: &dyn Source, pairs: Vec<(PathBuf, PathBuf)>, done: &mut Restored) {
+fn put_back(
+    source: &dyn Source,
+    pairs: Vec<(PathBuf, PathBuf)>,
+    control: &Control,
+    done: &mut Restored,
+) {
     if pairs.is_empty() {
         return;
     }
@@ -308,14 +316,19 @@ fn put_back(source: &dyn Source, pairs: Vec<(PathBuf, PathBuf)>, done: &mut Rest
     for folder in pairs.iter().filter_map(|(_, to)| to.parent()) {
         let _ = std::fs::create_dir_all(folder);
     }
-    let mut on_answer = |answer| match answer {
-        Response::Restored(path) => done.back.push(path),
-        Response::Refused(refusal) => done.refused.push(refusal),
-        _ => {}
+    let mut on_answer = |answer| {
+        match answer {
+            Response::Restored(path) => done.back.push(path),
+            Response::Refused(refusal) => done.refused.push(refusal),
+            _ => return,
+        }
+        control.advance(1);
     };
-    // Not stopped in the middle: then nobody would know what is back.
-    let result = source.call(&Request::Restore(pairs), &mut on_answer, &|| false);
+    // The host stops between two batches, so it is always known what is back.
+    let stop = || control.is_cancelled();
+    let result = source.call(&Request::Restore(pairs), &mut on_answer, &stop);
     done.error = result.err();
+    done.stopped = control.is_cancelled();
 }
 
 impl Browser {
@@ -428,16 +441,17 @@ impl Browser {
             return;
         };
         let source = self.trash.source.clone();
-        self.run_task(
+        self.run_counted(
             format!("Restoring {}", items_text(chosen.len())),
-            None,
+            Some(chosen.len() as u64),
+            Counts::Items,
             window,
             cx,
-            move |_| {
+            move |control| {
                 let mut done = Restored::default();
                 let (free, taken) = split(chosen, taken);
                 let pairs = free.into_iter().map(|item| (item.bin, item.original));
-                put_back(&*source, pairs.collect(), &mut done);
+                put_back(&*source, pairs.collect(), control, &mut done);
                 done.taken = taken;
                 done
             },
@@ -448,7 +462,12 @@ impl Browser {
     fn restored(&mut self, done: Restored, window: &mut Window, cx: &mut Context<Self>) {
         let count = done.back.len();
         let problem = problem_text("Not restored", &done.refused, done.error.as_ref());
-        let text = (count > 0).then(|| format!("Restored {}.", items_text(count)));
+        let text = match (done.stopped, count) {
+            (true, 0) => Some("Stopped. Nothing was changed.".to_owned()),
+            (true, _) => Some(format!("Stopped. Restored {}.", items_text(count))),
+            (false, 0) => None,
+            (false, _) => Some(format!("Restored {}.", items_text(count))),
+        };
         self.message = problem.or(text).map(Into::into);
         let action = Action {
             restored: done.back,
@@ -459,7 +478,7 @@ impl Browser {
         self.refresh(&folders, cx);
         self.read_bin(cx);
         let taken = done.taken;
-        let Some(first) = taken.first() else {
+        let Some(first) = taken.first().filter(|_| !done.stopped) else {
             return;
         };
         let title = match taken.len() {
@@ -477,14 +496,15 @@ impl Browser {
         lines.push("What is there stays as it is. The restored items get a new name.".into());
         self.confirm(title, lines, "Keep both", window, cx, |this, window, cx| {
             let source = this.trash.source.clone();
-            this.run_task(
+            this.run_counted(
                 format!("Restoring {}", items_text(taken.len())),
-                None,
+                Some(taken.len() as u64),
+                Counts::Items,
                 window,
                 cx,
-                move |_| {
+                move |control| {
                     let mut done = Restored::default();
-                    put_back(&*source, beside(&taken, self::taken), &mut done);
+                    put_back(&*source, beside(&taken, self::taken), control, &mut done);
                     done
                 },
                 Self::restored,
@@ -507,26 +527,34 @@ impl Browser {
         self.confirm(title, lines, yes, window, cx, move |this, window, cx| {
             let source = this.trash.source.clone();
             let paths: Vec<PathBuf> = chosen.into_iter().map(|item| item.bin).collect();
-            this.run_task(
+            this.run_counted(
                 format!("Deleting {}", items_text(paths.len())),
-                None,
+                Some(paths.len() as u64),
+                Counts::Items,
                 window,
                 cx,
                 move |control| {
                     let (mut removed, mut refused) = (0, Vec::new());
-                    let mut on_answer = |answer| match answer {
-                        Response::Removed(_) => removed += 1,
-                        Response::Refused(refusal) => refused.push(refusal),
-                        _ => {}
+                    let mut on_answer = |answer| {
+                        match answer {
+                            Response::Removed(_) => removed += 1,
+                            Response::Refused(refusal) => refused.push(refusal),
+                            _ => return,
+                        }
+                        control.advance(1);
                     };
                     let request = Request::RemoveFromBin(paths);
                     let stop = || control.is_cancelled();
                     let result = source.call(&request, &mut on_answer, &stop);
-                    (removed, refused, result.err())
+                    (removed, refused, result.err(), control.is_cancelled())
                 },
-                |this, (removed, refused, error), _, cx| {
+                |this, (removed, refused, error, stopped), _, cx| {
                     let problem = problem_text("Not deleted", &refused, error.as_ref());
-                    let done = format!("Permanently deleted {}.", items_text(removed));
+                    let count = items_text(removed);
+                    let done = match stopped {
+                        true => format!("Stopped. Permanently deleted {count}."),
+                        false => format!("Permanently deleted {count}."),
+                    };
                     this.message = Some(problem.unwrap_or(done).into());
                     this.read_bin(cx);
                 },
@@ -905,6 +933,40 @@ mod tests {
             size,
             folder: false,
         }
+    }
+
+    /// Is told to stop after its first answer, as if the user pressed the button then.
+    struct Stopped(Arc<Control>);
+
+    impl Source for Stopped {
+        fn call(
+            &self,
+            request: &Request,
+            on_answer: &mut dyn FnMut(Response),
+            stop: &dyn Fn() -> bool,
+        ) -> Result<(), String> {
+            let Request::Restore(pairs) = request else {
+                panic!("only restoring is tried here");
+            };
+            for (_, to) in pairs.iter().take_while(|_| !stop()) {
+                on_answer(Response::Restored(to.clone()));
+                self.0.cancel();
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn what_was_restored_before_stopping_is_known() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = |name: &str| folder.path().join("back").join(name);
+        let pairs = vec![("1".into(), place("a")), ("2".into(), place("b"))];
+        let control = Arc::new(Control::default());
+        let mut done = Restored::default();
+        put_back(&Stopped(control.clone()), pairs, &control, &mut done);
+        assert_eq!(done.back, [place("a")]);
+        assert!(done.stopped && done.error.is_none());
+        assert_eq!(control.bytes(), 1);
     }
 
     #[test]

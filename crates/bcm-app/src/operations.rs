@@ -17,15 +17,18 @@ use bcm_ops::{Change, Choice, Control, Job, Kind, Operation, Phase, Report};
 use bcm_shell_host::{HostError, NetworkAction, Request};
 use gpui::{ClipboardItem, Context, Window};
 
+use crate::appearance::handle_of;
 use crate::archives::Place;
 use crate::browser::{Browser, Overlay, POLL_LOADING, lock};
 use crate::clipboard::{self, Files};
+use crate::conflicts::Choosing;
 use crate::context;
 use crate::format;
 use crate::history::Action;
 use crate::network::is_whole_share;
 use crate::remote;
 use crate::tab::name_of;
+use crate::taskbar::Mark;
 use crate::trash::is_bin;
 
 const FOLLOW: Duration = Duration::from_millis(100);
@@ -47,6 +50,12 @@ pub struct Copied {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reply {
     Answer(Choice),
+    /// One answer for all names that are taken.
+    ForEach(Choice),
+    ReplaceOlder,
+    /// Begins with the answers of the list.
+    Begin,
+    StopJob,
     /// Switches "do this for all" on or off.
     ForAll,
     Delete,
@@ -76,9 +85,18 @@ pub struct Confirmation {
 
 /// Measures the speed of a job between two looks at it.
 pub struct Rate {
+    since: Instant,
     at: Instant,
     bytes: u64,
     pub per_second: f64,
+}
+
+impl Rate {
+    /// How many seconds the rest will take. `None` until the speed says something.
+    pub fn seconds_left(&self, bytes: u64) -> Option<u64> {
+        let known = self.per_second >= 1. && self.since.elapsed() >= Duration::from_secs(3);
+        known.then_some((bytes as f64 / self.per_second) as u64)
+    }
 }
 
 impl Browser {
@@ -94,6 +112,36 @@ impl Browser {
         self.follow_jobs(window, cx);
         cx.notify();
         job
+    }
+
+    /// Asks whether operations that a crash has interrupted should go on. Without that,
+    /// everything stays as it is: finished files are complete, and the others have not moved.
+    pub fn offer_to_go_on(
+        &mut self,
+        unfinished: Vec<Operation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if unfinished.is_empty() || self.overlay != Overlay::None {
+            return;
+        }
+        let mut lines: Vec<String> = unfinished.iter().take(5).map(job_title).collect();
+        if unfinished.len() > lines.len() {
+            lines.push(format!("and {} more", unfinished.len() - lines.len()));
+        }
+        lines.push("Files that are finished are not copied again.".to_owned());
+        self.confirm(
+            "Go on with what was interrupted?".to_owned(),
+            lines,
+            "Go on",
+            window,
+            cx,
+            move |this, window, cx| {
+                for operation in unfinished {
+                    this.add_operation(operation, window, cx);
+                }
+            },
+        );
     }
 
     /// Copies or moves, where one side may be a folder inside an archive.
@@ -186,7 +234,9 @@ impl Browser {
     }
 
     pub fn look_at_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.overlay, Overlay::Question(_)) && self.dialog().is_none() {
+        let asks = matches!(self.overlay, Overlay::Question(_) | Overlay::Conflicts);
+        if asks && self.dialog().is_none() {
+            self.choosing = None;
             self.close_overlay(window, cx);
         }
         for job in self.queue.jobs() {
@@ -198,13 +248,22 @@ impl Browser {
                         self.offer_admin(job.id, &job.operation, &report, window, cx);
                     }
                 }
+                Phase::Choosing(plan) if self.overlay == Overlay::None && !self.quitting => {
+                    self.choosing = Some(Choosing::new(job.id, plan));
+                    self.open_dialog(Overlay::Conflicts, window, cx);
+                }
                 Phase::Asking(_) if self.overlay == Overlay::None && !self.quitting => {
                     self.for_all = false;
                     self.open_dialog(Overlay::Question(job.id), window, cx);
                 }
-                Phase::Waiting | Phase::Running | Phase::Asking(_) => {
+                Phase::Waiting
+                | Phase::Planning
+                | Phase::Choosing(_)
+                | Phase::Running
+                | Phase::Asking(_) => {
                     let (now, bytes) = (Instant::now(), job.control.bytes());
                     let rate = self.rates.entry(job.id).or_insert(Rate {
+                        since: now,
                         at: now,
                         bytes,
                         per_second: 0.,
@@ -224,7 +283,28 @@ impl Browser {
                 Phase::Failed(_) => {}
             }
         }
+        self.mark_taskbar(window);
         cx.notify();
+    }
+
+    /// Shows on the taskbar how far everything is that runs.
+    pub fn mark_taskbar(&mut self, window: &Window) {
+        let jobs = self.queue.jobs();
+        let running = jobs.iter().filter_map(|job| {
+            let phase = job.phase();
+            let held =
+                job.control.is_paused() || matches!(phase, Phase::Choosing(_) | Phase::Asking(_));
+            (!phase.is_over()).then(|| (job.control.bytes(), job.total_bytes(), held))
+        });
+        let tasks = self.tasks.iter().filter(|task| task.is_shown());
+        let tasks = tasks.map(|task| {
+            let control = &task.control;
+            (control.bytes(), task.total, control.is_paused())
+        });
+        let mark = Mark::of(&running.chain(tasks).collect::<Vec<_>>());
+        if let Ok(window) = handle_of(window) {
+            self.taskbar.show(window, mark);
+        }
     }
 
     fn finished(&mut self, job: &Job, report: &Report, cx: &mut Context<Self>) {
@@ -690,6 +770,11 @@ impl Browser {
                     buttons,
                 }
             }
+            Overlay::Conflicts => {
+                let choosing = self.choosing.as_ref()?;
+                let jobs = self.queue.jobs();
+                choosing.dialog(jobs.iter().find(|job| job.id == choosing.job)?)?
+            }
             Overlay::Confirm => {
                 let question = self.confirmation.as_ref()?;
                 Dialog {
@@ -712,9 +797,14 @@ impl Browser {
 
     pub fn reply(&mut self, reply: Reply, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
-        if reply == Reply::ForAll {
-            self.for_all = !self.for_all;
-            return;
+        match (reply, &mut self.choosing) {
+            (Reply::ForAll, _) => {
+                self.for_all = !self.for_all;
+                return;
+            }
+            (Reply::ForEach(choice), Some(choosing)) => return choosing.set_all(|_| choice),
+            (Reply::ReplaceOlder, Some(choosing)) => return choosing.replace_older(),
+            _ => {}
         }
         let overlay = self.overlay;
         self.close_overlay(window, cx);
@@ -724,6 +814,16 @@ impl Browser {
                     && let Some(job) = self.queue.jobs().iter().find(|job| job.id == id)
                 {
                     job.answer(choice, self.for_all);
+                }
+            }
+            Reply::Begin | Reply::StopJob => {
+                if let Some(choosing) = self.choosing.take()
+                    && let Some(job) = self.queue.jobs().iter().find(|job| job.id == choosing.job)
+                {
+                    match reply {
+                        Reply::Begin => job.begin(choosing.answers),
+                        _ => job.control.cancel(),
+                    }
                 }
             }
             Reply::Delete => {
@@ -747,7 +847,7 @@ impl Browser {
                 // Closes the window once the jobs have cleaned up.
                 self.follow_jobs(window, cx);
             }
-            Reply::Close | Reply::ForAll => {
+            Reply::Close | Reply::ForAll | Reply::ForEach(_) | Reply::ReplaceOlder => {
                 self.pending = None;
                 self.confirmation = None;
             }

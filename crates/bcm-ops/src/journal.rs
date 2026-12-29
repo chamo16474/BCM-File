@@ -12,13 +12,19 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime};
 
 use bcm_core::file_header;
 use bcm_fs::listing::{Cancel, list};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 
+use crate::engine::{Kind, Operation, Resume};
 use crate::win;
 
-const VERSION: u32 = 1;
+/// 2: with what the operation was about, so that it can go on.
+const VERSION: u32 = 2;
+/// The same without that.
+const OLD: u32 = 1;
 const EXTENSION: &str = "bcmj";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +35,8 @@ enum Record {
     Backup(PathBuf, PathBuf),
     /// The replacement for this backup is in place, so the backup is no longer needed.
     Replaced(PathBuf),
+    /// What the user wanted. Comes first.
+    Begun(Operation),
 }
 
 pub struct Journal {
@@ -48,6 +56,8 @@ pub struct Recovered {
     pub kept: Vec<PathBuf>,
     /// Unfinished copies that were removed.
     pub removed: usize,
+    /// Can go on now. Everything they have finished is complete.
+    pub unfinished: Vec<Operation>,
     /// Could not be handled now. Their journal is kept, so the next start tries again.
     pub failed: Vec<PathBuf>,
 }
@@ -75,6 +85,22 @@ impl Journal {
             next: 0,
             folder: None,
         })
+    }
+
+    /// Like `create`, and notes what the operation is about.
+    pub(crate) fn begin(folder: &Path, operation: &Operation) -> io::Result<Self> {
+        let mut journal = Self::create(folder)?;
+        // A copy beside its original has a new name, which a second run would not find.
+        let beside = operation
+            .sources
+            .iter()
+            .any(|source| source.parent() == Some(&operation.destination));
+        // Rules have a target for each file, which is not noted. They make a new plan next time.
+        let known = operation.targets.is_empty() && !beside;
+        if matches!(operation.kind, Kind::Copy | Kind::Move) && known {
+            journal.write(&Record::Begun(operation.clone()))?;
+        }
+        Ok(journal)
     }
 
     /// A name in `folder` for an unfinished file.
@@ -146,23 +172,55 @@ pub fn recover(folder: &Path) -> io::Result<Recovered> {
         let Ok(mut file) = opened else {
             continue;
         };
+        let written = file.metadata().and_then(|about| about.modified()).ok();
         // A problem with one journal must not stop the others.
         if file.read_to_end(&mut bytes).is_err() {
             result.failed.push(path);
             continue;
         }
         drop(file);
-        if bytes.len() >= file_header::LEN && file_header::decode(&bytes) != Some(VERSION) {
+        let version = file_header::decode(&bytes);
+        if bytes.len() >= file_header::LEN && !matches!(version, Some(OLD | VERSION)) {
             // Not ours, or from a newer version that knows how to handle it.
             continue;
         }
         let failed_before = result.failed.len();
-        undo_unfinished(id, &records(&bytes), &mut result);
-        if result.failed.len() == failed_before && std::fs::remove_file(&path).is_err() {
+        let records = records(&bytes);
+        undo_unfinished(id, &records, &mut result);
+        if result.failed.len() != failed_before {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_err() {
             result.failed.push(path);
+        } else if let Some(Record::Begun(operation)) = records.first() {
+            result.unfinished.push(Operation {
+                // Copies from before a start of Windows stay in doubt until one run has gone
+                // through all of them.
+                resume: match operation.resume {
+                    Some(Resume::Compare) => operation.resume,
+                    _ => Some(resume_after(written, SystemTime::now(), up_time())),
+                },
+                ..operation.clone()
+            });
         }
     }
     Ok(result)
+}
+
+fn up_time() -> Duration {
+    // SAFETY: no arguments.
+    Duration::from_millis(unsafe { GetTickCount64() })
+}
+
+/// Whether Windows was started after the journal was written. In doubt it was.
+fn resume_after(written: Option<SystemTime>, now: SystemTime, up: Duration) -> Resume {
+    /// The clock of the computer can be set while it runs.
+    const DOUBT: Duration = Duration::from_secs(300);
+    let started = now.checked_sub(up).and_then(|time| time.checked_add(DOUBT));
+    match (written, started) {
+        (Some(written), Some(started)) if written > started && written <= now => Resume::Trust,
+        _ => Resume::Compare,
+    }
 }
 
 fn undo_unfinished(id: &str, records: &[Record], result: &mut Recovered) {
@@ -192,7 +250,7 @@ fn undo_unfinished(id: &str, records: &[Record], result: &mut Recovered) {
                     result.kept.push(backup.clone());
                 }
             }
-            Record::Replaced(_) => {}
+            Record::Replaced(_) | Record::Begun(_) => {}
         }
     }
 }
@@ -226,12 +284,22 @@ fn prefix(id: &str) -> String {
 }
 
 fn encode(record: &Record) -> Vec<u8> {
-    let (kind, paths): (u8, Vec<&Path>) = match record {
-        Record::Folder(folder) => (1, vec![folder]),
-        Record::Backup(original, backup) => (2, vec![original, backup]),
-        Record::Replaced(backup) => (3, vec![backup]),
+    let (mut out, paths): (_, Vec<&Path>) = match record {
+        Record::Folder(folder) => (vec![1], vec![folder]),
+        Record::Backup(original, backup) => (vec![2], vec![original, backup]),
+        Record::Replaced(backup) => (vec![3], vec![backup]),
+        Record::Begun(operation) => {
+            let moves = u8::from(operation.kind == Kind::Move);
+            let compare = u8::from(operation.resume == Some(Resume::Compare));
+            let sources = operation.sources.iter().map(PathBuf::as_path);
+            (
+                vec![4, moves, u8::from(operation.verify), compare],
+                std::iter::once(operation.destination.as_path())
+                    .chain(sources)
+                    .collect(),
+            )
+        }
     };
-    let mut out = vec![kind];
     for path in paths {
         let units: Vec<u16> = path.as_os_str().encode_wide().collect();
         out.extend((units.len() as u32).to_le_bytes());
@@ -242,6 +310,11 @@ fn encode(record: &Record) -> Vec<u8> {
 
 fn decode(content: &[u8]) -> Option<Record> {
     let (kind, mut rest) = content.split_first()?;
+    let mut flags = [0; 3];
+    if *kind == 4 {
+        let (head, after) = rest.split_first_chunk::<3>()?;
+        (flags, rest) = (*head, after);
+    }
     let mut path = || {
         let (length, after) = rest.split_first_chunk::<4>()?;
         let length = u32::from_le_bytes(*length) as usize;
@@ -259,6 +332,20 @@ fn decode(content: &[u8]) -> Option<Record> {
         1 => Record::Folder(path()?),
         2 => Record::Backup(path()?, path()?),
         3 => Record::Replaced(path()?),
+        4 => {
+            let kind = match flags[0] {
+                0 => Kind::Copy,
+                1 => Kind::Move,
+                _ => return None,
+            };
+            let destination = path()?;
+            // The checksum was right, so these are all.
+            let sources = std::iter::from_fn(path).collect();
+            let mut operation = Operation::new(kind, sources, destination);
+            operation.verify = flags[1] == 1;
+            operation.resume = (flags[2] == 1).then_some(Resume::Compare);
+            Record::Begun(operation)
+        }
         _ => return None,
     })
 }
@@ -301,7 +388,12 @@ mod tests {
     fn records_survive_and_a_cut_off_end_is_ignored() {
         // The lone surrogate is a valid Windows name, but not valid Unicode.
         let odd = PathBuf::from(OsString::from_wide(&[67, 58, 92, 0xD800, 0x0DC1]));
+        let sources = vec![odd.clone(), r"C:\c".into()];
+        let mut operation = Operation::new(Kind::Move, sources, r"D:\to".into());
+        operation.verify = true;
+        operation.resume = Some(Resume::Compare);
         let all = [
+            Record::Begun(operation),
             Record::Folder(odd.clone()),
             Record::Backup(odd.clone(), r"C:\b".into()),
             Record::Replaced(r"C:\b".into()),
@@ -348,6 +440,76 @@ mod tests {
         // Now it works, and there is nothing left to do.
         assert_eq!(recover(&journals).unwrap(), Recovered::default());
         assert_eq!(std::fs::read_dir(&journals).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn copies_are_trusted_only_if_windows_has_not_ended_since() {
+        let minutes = |count: u64| Duration::from_secs(count * 60);
+        let now = SystemTime::now();
+        let ago = |count| Some(now - minutes(count));
+        assert_eq!(resume_after(ago(10), now, minutes(60)), Resume::Trust);
+        // Before the start of Windows, too close to it, or not known.
+        for written in [ago(70), ago(58), None, Some(now + minutes(9))] {
+            assert_eq!(resume_after(written, now, minutes(60)), Resume::Compare);
+        }
+    }
+
+    #[test]
+    fn copies_in_doubt_stay_in_doubt_after_a_second_crash() {
+        let folder = tempfile::tempdir().unwrap();
+        for (before, after) in [
+            (None, Resume::Trust),
+            (Some(Resume::Trust), Resume::Trust),
+            (Some(Resume::Compare), Resume::Compare),
+        ] {
+            let sources = vec![folder.path().join("a")];
+            let mut operation = Operation::new(Kind::Copy, sources, folder.path().join("to"));
+            operation.resume = before;
+            let written = Journal::begin(folder.path(), &operation).unwrap();
+            drop(written);
+            let unfinished = recover(folder.path()).unwrap().unfinished;
+            // Windows may have started only minutes ago, and then nothing is trusted.
+            let expected = match up_time() > Duration::from_secs(600) {
+                true => after,
+                false => Resume::Compare,
+            };
+            assert_eq!(unfinished.len(), 1);
+            assert_eq!(unfinished[0].resume, Some(expected), "{before:?}");
+        }
+    }
+
+    #[test]
+    fn rules_are_cleaned_up_but_not_offered_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let journals = folder.path().join("journal");
+        // Not beside each other, so this is only about the targets.
+        let sources = vec![folder.path().join("from/a")];
+        let mut operation = Operation::new(Kind::Move, sources, folder.path().join("to"));
+        operation.targets = vec![folder.path().join("to/b")];
+        let mut journal = Journal::begin(&journals, &operation).unwrap();
+        let part = journal.temporary(folder.path()).unwrap();
+        std::fs::write(&part, "x").unwrap();
+        drop(journal);
+        let recovered = recover(&journals).unwrap();
+        assert_eq!((recovered.removed, recovered.unfinished.len()), (1, 0));
+        assert!(!part.exists());
+    }
+
+    #[test]
+    fn journals_of_the_version_before_are_cleaned_up_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let journals = folder.path().join("journal");
+        let mut journal = Journal::create(&journals).unwrap();
+        let part = journal.temporary(folder.path()).unwrap();
+        std::fs::write(&part, "x").unwrap();
+        let path = journal.path.clone();
+        drop(journal);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[..file_header::LEN].copy_from_slice(&file_header::encode(OLD));
+        std::fs::write(&path, bytes).unwrap();
+        let recovered = recover(&journals).unwrap();
+        assert_eq!((recovered.removed, recovered.unfinished.len()), (1, 0));
+        assert!(!part.exists() && !path.exists());
     }
 
     #[test]

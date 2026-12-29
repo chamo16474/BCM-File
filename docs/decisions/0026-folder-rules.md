@@ -45,6 +45,9 @@
 ## Consequences
 - Undo first takes files out of the Recycle Bin and then moves the others back. New folders that are empty then go to the
   Recycle Bin.
+- After a crash, unfinished copies are cleaned up as always, but tidying up is not offered again as other copies and moves
+  are (ADR 0019), because the journal does not note a target for each file. Starting the rules again makes a new preview
+  with what is left.
 - The idea of a preview with a line for each file is also in RustyFiles (MIT). No code was taken from it.
 
 ## Action items

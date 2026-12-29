@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use bcm_fs::disk::Disk;
 use bcm_fs::listing::{Cancel, ListError, list};
+use bcm_fs::path::root;
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_LOCK_VIOLATION,
     ERROR_NOT_SAME_DEVICE, ERROR_PRIVILEGE_NOT_HELD, ERROR_REQUEST_ABORTED,
@@ -33,7 +35,18 @@ pub enum Kind {
     Undo,
 }
 
-#[derive(Clone, Debug)]
+/// How a second run of an interrupted operation treats a file that is there already, with the
+/// size and date of its source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resume {
+    /// It is the finished copy: files get their final name only when they are complete.
+    Trust,
+    /// Windows has ended as well, and may not have written everything to the disk before that.
+    /// So the content is compared.
+    Compare,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Operation {
     pub kind: Kind,
     pub sources: Vec<PathBuf>,
@@ -45,6 +58,8 @@ pub struct Operation {
     pub undo: Vec<Change>,
     /// Reads every copy again and compares it with its original.
     pub verify: bool,
+    /// Set if this goes on with an operation that was interrupted.
+    pub resume: Option<Resume>,
 }
 
 impl Operation {
@@ -56,6 +71,7 @@ impl Operation {
             targets: Vec::new(),
             undo: Vec::new(),
             verify: false,
+            resume: None,
         }
     }
 
@@ -67,6 +83,7 @@ impl Operation {
             targets: Vec::new(),
             undo: changes,
             verify: false,
+            resume: None,
         }
     }
 }
@@ -80,7 +97,7 @@ pub struct Details {
 }
 
 impl Details {
-    fn of(item: &Item) -> Self {
+    pub(crate) fn of(item: &Item) -> Self {
         Self {
             size: item.identity.size,
             modified: item.identity.modified,
@@ -183,6 +200,8 @@ pub struct Options<'a> {
     pub before_name: Option<&'a (dyn Fn(&Path) + Sync)>,
     /// Asks Windows which programs use a file that cannot be opened.
     pub name_programs: bool,
+    /// Treats every drive as one of this kind.
+    pub disk: Option<Disk>,
 }
 
 pub(crate) enum Failure {
@@ -262,6 +281,8 @@ enum Settled {
     /// The user has agreed to lose exactly this file.
     Replace(Identity),
     Skip,
+    /// The run that was interrupted has copied it.
+    Done,
 }
 
 /// What became of a file with content.
@@ -274,10 +295,8 @@ enum Copied {
     InPlace,
 }
 
-/// Files up to this size are copied several at a time. For larger ones that would only make
-/// a hard disk jump back and forth.
+/// Files up to this size cost more time for their names and dates than for their content.
 const SMALL: u64 = 1 << 20;
-const THREADS: usize = 16;
 /// How many files of a folder are prepared together.
 const BATCH: usize = 256;
 /// The same for a copy, which prepares the files of several folders together. Windows adds
@@ -285,6 +304,37 @@ const BATCH: usize = 256;
 const HELD: usize = 1024;
 /// A file can change while it waits for a long copy before it, so not too much waits.
 const HELD_BYTES: u64 = 256 << 20;
+/// How many files are copied at the same time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AtOnce {
+    small: usize,
+    large: usize,
+}
+
+impl AtOnce {
+    fn on(disk: Disk) -> Self {
+        let (small, large) = match disk {
+            // Two files at once make the head of a hard disk jump between them, and a USB stick
+            // has to sort out what belongs together.
+            Disk::Hard | Disk::Flash => (1, 1),
+            Disk::Unknown => (2, 1),
+            // Every step waits for the answer of the server, and meanwhile others can go on.
+            Disk::Network => (8, 2),
+            Disk::Ssd => (8, 4),
+            Disk::Nvme => (16, 4),
+        };
+        Self { small, large }
+    }
+
+    /// The slower side decides.
+    fn both(self, other: Self) -> Self {
+        Self {
+            small: self.small.min(other.small),
+            large: self.large.min(other.large),
+        }
+    }
+}
+
 /// How often it is asked again about a file that changes before it can be replaced.
 const MOST_CHANGES: u32 = 5;
 
@@ -298,6 +348,7 @@ struct Filled {
 
 pub(crate) struct Run<'a> {
     verify: bool,
+    resume: Option<Resume>,
     kind: Kind,
     journal: Journal,
     control: &'a Control,
@@ -309,6 +360,8 @@ pub(crate) struct Run<'a> {
     held_names: HashSet<String>,
     held_bytes: u64,
     filled: Vec<Filled>,
+    /// What is known about the drives and servers so far.
+    disks: HashMap<Option<OsString>, AtOnce>,
     /// A temporary file or an old version could not be removed or put back.
     left_behind: bool,
 }
@@ -324,12 +377,13 @@ pub fn run(
 ) -> io::Result<Report> {
     let mut run = Run {
         verify: operation.verify,
+        resume: operation.resume,
         // Undoing a move is a move.
         kind: match operation.kind {
             Kind::Undo => Kind::Move,
             kind => kind,
         },
-        journal: Journal::create(journals)?,
+        journal: Journal::begin(journals, operation)?,
         control,
         ask,
         options,
@@ -338,6 +392,7 @@ pub fn run(
         held_names: HashSet::new(),
         held_bytes: 0,
         filled: Vec::new(),
+        disks: HashMap::new(),
         left_behind: false,
     };
     if operation.kind == Kind::Undo {
@@ -417,6 +472,14 @@ impl Run<'_> {
     // ---- Copy and move ----
 
     fn transfer_top(&mut self, source: &Path, folder: &Path, name: &OsStr) -> Outcome<()> {
+        if self.resume.is_some()
+            && self.kind == Kind::Move
+            && win::is_gone(source)
+            && win::exists(&folder.join(name))
+        {
+            // It was moved before the interruption.
+            return Ok(());
+        }
         let item = Item::look(source)?;
         if item.is_dir() && !item.link {
             // Compares file numbers, so another spelling of the path is found too.
@@ -430,7 +493,20 @@ impl Run<'_> {
                 return fail("a folder cannot be copied or moved into itself");
             }
         }
-        self.transfer(source, &folder.join(name))
+        let target = folder.join(name);
+        if self.kind != Kind::Move {
+            return self.transfer(source, &target);
+        }
+        if item.is_dir() {
+            // A file that waits could be inside this folder.
+            self.copy_held()?;
+        }
+        drop(item);
+        // Several files of a selection go to another drive at the same time.
+        match self.prepare(source, &target)? {
+            Some(job) => self.hold(job),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn transfer(&mut self, source: &Path, target: &Path) -> Outcome<()> {
@@ -448,11 +524,29 @@ impl Run<'_> {
     fn hold(&mut self, job: Job) -> Outcome<()> {
         self.held_bytes += job.item.identity.size;
         self.held_names.insert(name_key(&job.target));
+        let large = match self.held_bytes >= HELD_BYTES {
+            true => self.at_once(std::slice::from_ref(&job)).large,
+            false => 0,
+        };
         self.held.push(job);
-        if self.held.len() >= HELD || self.held_bytes >= HELD_BYTES {
+        // Files that are all copied at once do not wait for each other, whatever their size.
+        if self.held.len() >= HELD || (large > 0 && self.held.len() >= large) {
             self.copy_held()?;
         }
         Ok(())
+    }
+
+    /// How many of these files may be copied at the same time.
+    fn at_once(&mut self, jobs: &[Job]) -> AtOnce {
+        let mut result = AtOnce::on(self.options.disk.unwrap_or(Disk::Nvme));
+        if self.options.disk.is_some() {
+            return result;
+        }
+        for path in jobs.iter().flat_map(|job| [&job.source, &job.target]) {
+            let disk = self.disks.entry(root(path));
+            result = result.both(*disk.or_insert_with(|| AtOnce::on(Disk::of(path))));
+        }
+        result
     }
 
     /// Copies all files that wait, and then finishes their folders. Fails only if cancelled.
@@ -570,6 +664,13 @@ impl Run<'_> {
             Settled::Free => None,
             Settled::Replace(existing) => Some(existing),
             Settled::Skip => return Ok(None),
+            Settled::Done => {
+                self.control.advance(item.identity.size);
+                if self.kind == Kind::Move && self.remove_source(source, &item, &target) {
+                    self.moved(source, &target);
+                }
+                return Ok(None);
+            }
         };
         Ok(Some(Job {
             source: source.to_owned(),
@@ -711,7 +812,8 @@ impl Run<'_> {
                 Err(error @ (PlaceError::Windows(_) | PlaceError::Changed)) => {
                     changed += u32::from(matches!(error, PlaceError::Changed));
                     match self.settle(source, item, &mut target) {
-                        Ok(Settled::Skip) => break Ok(false),
+                        // The next run finds the source of a move, and compares again.
+                        Ok(Settled::Skip | Settled::Done) => break Ok(false),
                         Ok(Settled::Free) => replace = None,
                         Ok(Settled::Replace(existing)) => replace = Some(existing),
                         Err(failure) => break Err(failure),
@@ -734,28 +836,59 @@ impl Run<'_> {
             self.report.changes.push(Change::Created(target));
             return Ok(());
         }
-        if !rename {
-            // Opening fails while another program writes to it, and the details show whether
-            // one did since the copy began.
-            let deleted = Item::open(source)
-                .map_err(|error| error.message())
-                .and_then(|now| {
-                    if now.identity == item.identity {
-                        now.delete().map_err(|error| error.message())
-                    } else {
-                        Err("it changed during the copy".to_owned())
-                    }
-                });
-            if let Err(message) = deleted {
-                self.report.changes.push(Change::Created(target));
-                let message = format!("copied, but the original was kept: {message}");
-                self.warn(source, message);
-                return Ok(());
-            }
-            self.step(Step::SourceDeleted);
+        if !rename && !self.remove_source(source, item, &target) {
+            return Ok(());
         }
         self.moved(source, &target);
         Ok(())
+    }
+
+    /// The last step of a move to another drive, after the copy is complete. Returns false if
+    /// the original had to stay.
+    fn remove_source(&mut self, source: &Path, item: &Item, target: &Path) -> bool {
+        // Opening fails while another program writes to it, and the details show whether one
+        // did since the copy began.
+        let deleted = Item::open(source)
+            .map_err(|error| error.message())
+            .and_then(|now| {
+                if now.identity == item.identity {
+                    now.delete().map_err(|error| error.message())
+                } else {
+                    Err("it changed during the copy".to_owned())
+                }
+            });
+        if let Err(message) = deleted {
+            self.report.changes.push(Change::Created(target.to_owned()));
+            let message = format!("copied, but the original was kept: {message}");
+            self.warn(source, message);
+            return false;
+        }
+        self.step(Step::SourceDeleted);
+        true
+    }
+
+    /// True if the interrupted run has made `existing` from `source`.
+    fn is_done(&self, source: &Path, item: &Item, target: &Path, existing: &Item) -> Outcome<bool> {
+        let Some(resume) = self.resume else {
+            return Ok(false);
+        };
+        let files = [item, existing];
+        if files.iter().any(|one| one.is_dir() || one.link)
+            || Details::of(item) != Details::of(existing)
+        {
+            return Ok(false);
+        }
+        // The original is only deleted after a look at every byte of its copy.
+        if resume == Resume::Trust && self.kind == Kind::Copy {
+            return Ok(true);
+        }
+        match same_content(source, target, self.control)? {
+            // Deleting the original must not lose its extra data either.
+            Some(same) => {
+                Ok(same && (self.kind != Kind::Move || lost_streams(source, target).is_none()))
+            }
+            None => Err(Failure::Cancelled),
+        }
     }
 
     /// Decides what to do if `target` exists, and changes it to a free name for "keep both".
@@ -772,6 +905,9 @@ impl Run<'_> {
             }
             *target = free_name(target);
             return Ok(Settled::Free);
+        }
+        if self.is_done(source, item, target, &existing)? {
+            return Ok(Settled::Done);
         }
         let identity = existing.identity;
         let can_replace = !existing.is_dir() && !existing.link && !item.link;
@@ -811,6 +947,7 @@ impl Run<'_> {
                 self.journal.temporary(folder).map(Some)
             });
         }
+        let at_once = self.at_once(jobs);
         let (control, verify) = (self.control, self.verify);
         let before_name = self.options.before_name;
         // Before a source is deleted, its copy must be on the disk. The originals of a copy
@@ -832,30 +969,31 @@ impl Run<'_> {
         };
         let (mut small, large): (Vec<_>, Vec<_>) =
             (0..jobs.len()).partition(|&index| jobs[index].item.identity.size <= SMALL);
-        // The first file of every folder, then the second of every folder, and so on.
-        let mut counts = HashMap::new();
-        small.sort_by_cached_key(|&index| {
-            let count = counts.entry(jobs[index].target.parent()).or_insert(0);
-            *count += 1;
-            *count
-        });
+        if at_once.small > 1 {
+            // The first file of every folder, then the second of every folder, and so on.
+            let mut counts = HashMap::new();
+            small.sort_by_cached_key(|&index| {
+                let count = counts.entry(jobs[index].target.parent()).or_insert(0);
+                *count += 1;
+                *count
+            });
+        }
         // The warnings, and whether the file has its final name already.
         type Result = Outcome<(Vec<String>, bool)>;
         let results: Vec<OnceLock<Result>> = jobs.iter().map(|_| OnceLock::new()).collect();
-        let next = AtomicUsize::new(0);
-        let copy_small = || {
-            while let Some(&index) = small.get(next.fetch_add(1, Ordering::Relaxed)) {
-                let _ = results[index].set(work(index));
-            }
-        };
-        std::thread::scope(|scope| {
-            for _ in 1..THREADS.min(small.len()) {
-                scope.spawn(copy_small);
-            }
-            copy_small();
-        });
-        for index in large {
-            let _ = results[index].set(work(index));
+        for (files, threads) in [(small, at_once.small), (large, at_once.large)] {
+            let next = AtomicUsize::new(0);
+            let copy_some = || {
+                while let Some(&index) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let _ = results[index].set(work(index));
+                }
+            };
+            std::thread::scope(|scope| {
+                for _ in 1..threads.min(files.len()) {
+                    scope.spawn(copy_some);
+                }
+                copy_some();
+            });
         }
         let mut finished = Vec::with_capacity(jobs.len());
         for ((job, part), result) in jobs.iter().zip(parts).zip(results) {
@@ -1104,6 +1242,17 @@ impl Identity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_slower_side_decides_how_many_files_are_copied_at_once() {
+        let nvme = AtOnce::on(Disk::Nvme);
+        assert!(nvme.small > 1 && nvme.large > 1);
+        for one in [Disk::Hard, Disk::Flash] {
+            let one = AtOnce::on(one);
+            assert_eq!((one.small, one.large), (1, 1));
+            assert_eq!((nvme.both(one), one.both(nvme)), (one, one));
+        }
+    }
 
     #[test]
     fn a_folder_in_itself_is_found_by_its_path() {

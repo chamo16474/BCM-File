@@ -57,6 +57,18 @@ pub fn bytes(size: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// In steps that do not jump back and forth at every look.
+pub fn time_left(seconds: u64) -> String {
+    match seconds {
+        0..50 => format!("about {} s left", (seconds / 10 + 1) * 10),
+        50..3570 => format!("about {} min left", (seconds + 30) / 60),
+        _ => {
+            let minutes = (seconds + 30) / 60;
+            format!("about {} h {} min left", minutes / 60, minutes % 60)
+        }
+    }
+}
+
 /// With commas, such as 1,234,567.
 pub fn grouped(number: u64) -> String {
     let digits = number.to_string();
@@ -120,6 +132,20 @@ mod tests {
             (1_234_567, "1,234,567"),
         ] {
             assert_eq!(grouped(number), text);
+        }
+    }
+
+    #[test]
+    fn the_time_left_is_rounded() {
+        for (seconds, text) in [
+            (0, "about 10 s left"),
+            (49, "about 50 s left"),
+            (50, "about 1 min left"),
+            (3569, "about 59 min left"),
+            (3570, "about 1 h 0 min left"),
+            (9000, "about 2 h 30 min left"),
+        ] {
+            assert_eq!(time_left(seconds), text);
         }
     }
 

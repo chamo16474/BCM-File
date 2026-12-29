@@ -259,7 +259,7 @@ fn remove_backdrop(window: &Window) -> std::result::Result<(), String> {
     result.map_err(|e| e.message())
 }
 
-fn handle_of(window: &Window) -> std::result::Result<HWND, String> {
+pub fn handle_of(window: &Window) -> std::result::Result<HWND, String> {
     let handle = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
     match handle.as_raw() {
         RawWindowHandle::Win32(handle) => Ok(HWND(handle.hwnd.get() as *mut _)),

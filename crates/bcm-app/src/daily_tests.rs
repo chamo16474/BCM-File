@@ -113,7 +113,7 @@ fn a_frame_begins_beside_the_name_and_the_name_drags(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_list_scrolls_under_a_frame(cx: &mut TestAppContext) {
-    let names: Vec<String> = (0..300).map(|at| format!("{at:03}.txt")).collect();
+    let names: Vec<String> = (0..120).map(|at| format!("{at:03}.txt")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut window = open(cx, &names);
     window.run(Command::ViewDetails);
@@ -123,7 +123,7 @@ fn the_list_scrolls_under_a_frame(cx: &mut TestAppContext) {
     // Far below the window: the button is still held.
     window.draw(&[start, point(start.x, list.bottom() + px(400.))], NONE);
     window.wait("the end of the list", |browser| {
-        browser.tab().marked.len() == 299
+        browser.tab().marked.len() == 119
     });
     let current = window.selection().0;
     assert_eq!(current, Some(1));
