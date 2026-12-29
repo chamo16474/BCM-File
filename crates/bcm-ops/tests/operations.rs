@@ -2,6 +2,8 @@
 
 //! Everything here happens inside new temporary folders. `Sandbox` refuses other paths.
 
+mod common;
+
 use std::cell::Cell;
 use std::fs;
 use std::os::windows::fs::OpenOptionsExt;
@@ -923,7 +925,9 @@ fn a_journal_that_stays_does_not_hide_what_was_done() {
         on_step: Some(&protect),
         ..Default::default()
     };
-    let report = sandbox.run(Kind::Copy, "from/x.txt", Choice::Cancel, &options);
+    let report = common::without_privileges(|| {
+        sandbox.run(Kind::Copy, "from/x.txt", Choice::Cancel, &options)
+    });
     icacls(&journals, &["/remove:d", "*S-1-1-0", "/T"]);
     assert_eq!(report.changes, [Change::Created(sandbox.path("to/x.txt"))]);
     assert_eq!(report.warnings.len(), 1);

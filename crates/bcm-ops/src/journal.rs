@@ -294,6 +294,9 @@ fn checksum(bytes: &[u8]) -> u32 {
 mod tests {
     use super::*;
 
+    #[path = "../../../tests/common/mod.rs"]
+    mod common;
+
     #[test]
     fn records_survive_and_a_cut_off_end_is_ignored() {
         // The lone surrogate is a valid Windows name, but not valid Unicode.
@@ -337,7 +340,7 @@ mod tests {
         };
         // Nobody (S-1-1-0 is everyone) may delete the journals.
         icacls(&["/deny", "*S-1-1-0:(OI)(CI)(DE,DC)"]);
-        let recovered = recover(&journals);
+        let recovered = common::without_privileges(|| recover(&journals));
         icacls(&["/remove:d", "*S-1-1-0", "/T"]);
         let recovered = recovered.unwrap();
         assert_eq!((recovered.removed, recovered.failed.len()), (2, 2));
