@@ -481,6 +481,11 @@ impl Browser {
             .filter(|tab| tab.path == folder)
             .find_map(|tab| tab.archive.clone())
             .or_else(|| {
+                // The files were dragged out of it, and another folder opened on the way.
+                let from = self.dragged_from.as_ref()?;
+                from.archive.clone().filter(|_| from.folder == folder)
+            })
+            .or_else(|| {
                 // A closed archive in the list, on which something was dropped.
                 Format::of(folder).map(|_| Place {
                     file: folder.to_owned(),

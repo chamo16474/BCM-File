@@ -59,6 +59,9 @@ mod search;
 mod settings_page;
 mod signal;
 mod sizes;
+mod spring;
+#[cfg(test)]
+mod spring_tests;
 mod symbols;
 mod tab;
 mod tasks;

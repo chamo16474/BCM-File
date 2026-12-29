@@ -24,6 +24,7 @@ use crate::home::{bar, drive_symbol, fullness, home, is_home};
 use crate::language::tr;
 use crate::remote::is_remote;
 use crate::sizes;
+use crate::spring::Target;
 use crate::symbols::{of_known, symbol};
 use crate::tab::name_of;
 use crate::trash::{bin, is_bin};
@@ -314,6 +315,7 @@ impl Browser {
         });
         let here = self.tab().path == place.path;
         let (open, toggle, menu) = (place.path.clone(), place.path.clone(), place.path.clone());
+        let target = Target::Folder(None, place.path.clone());
         let (inside, outside) = (place.path.clone(), place.path);
         let arrow = place.expanded.map(|expanded| {
             let turned = self.motion.arrow(&toggle, window, cx);
@@ -390,6 +392,7 @@ impl Browser {
                 this.focus_list(window, cx);
             }))
             .relative()
+            .child(self.spring_over(target, cx))
             .children(line)
             .children(arrow)
             .child(symbol(place.symbol, sizes::sidebar_icon(&self.settings)))

@@ -32,6 +32,7 @@ use crate::marks::{dot, signs};
 use crate::remote::is_remote;
 use crate::repository::letter_color;
 use crate::sizes;
+use crate::spring::Target;
 use crate::symbols::symbol;
 use crate::tab::{LoadState, Pick};
 use crate::trash::is_bin;
@@ -703,6 +704,8 @@ impl Browser {
             })
             .when(entry.is_dir(), |item| {
                 let (inside, outside) = (tab.path.join(&entry.name), tab.path.join(&entry.name));
+                let target = Target::Folder(Some(pane), inside.clone());
+                let item = item.relative().child(self.spring_over(target, cx));
                 item.drag_over::<Dragged>(move |style, _, _, _| style.bg(active))
                     .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(active))
                     .on_drop(cx.listener(move |this, _: &Dragged, window, cx| {

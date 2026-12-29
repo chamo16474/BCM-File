@@ -33,6 +33,7 @@ use gpui_component::input::{InputEvent, InputState};
 use crate::appearance::{Conditions, Palette};
 use crate::archives::{self, Archives};
 use crate::context::{self, ContextMenu};
+use crate::drag::Source;
 use crate::form::Form;
 use crate::history::{self, History, Shell};
 use crate::home::home;
@@ -46,6 +47,7 @@ use crate::remote::Remote;
 use crate::repository::Repository;
 use crate::search::{self, Finder};
 use crate::settings_page::SettingsPage;
+use crate::spring::Spring;
 use crate::tab::{Pick, Tab};
 use crate::tasks::Task;
 use crate::trash::{self, Trash};
@@ -188,6 +190,8 @@ pub struct Browser {
     pub acting_on_file: bool,
     /// What is being dragged inside the window.
     pub dragged: Vec<PathBuf>,
+    pub dragged_from: Option<Source>,
+    pub spring: Spring,
     pub history: History,
     /// The items to be deleted cannot go to the Recycle Bin.
     pub no_bin: bool,
@@ -386,6 +390,8 @@ impl Browser {
             acting_elsewhere: false,
             acting_on_file: false,
             dragged: Vec::new(),
+            dragged_from: None,
+            spring: Spring::default(),
             history: History::default(),
             no_bin: false,
             following: false,
@@ -686,6 +692,13 @@ impl Browser {
 
     /// Closes whatever is open on top: overlay, path editor, then filter.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Whatever is dragged stays where it was.
+        if cx.stop_active_drag(window) {
+            self.dragged.clear();
+            self.spring.release();
+            cx.notify();
+            return;
+        }
         if matches!(self.overlay, Overlay::Question(_)) {
             // Only an answer lets the operation continue.
             return;

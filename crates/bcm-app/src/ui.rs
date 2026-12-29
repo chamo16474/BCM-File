@@ -16,7 +16,7 @@ use bcm_core::settings::{Place as ToolPlace, Settings};
 use bcm_fs::entry::Entry;
 use bcm_fs::shares;
 use gpui::{
-    Action, AnyElement, App, Context, Div, KeyBinding, MouseButton, MouseMoveEvent,
+    Action, AnyElement, App, Context, Div, ExternalPaths, KeyBinding, MouseButton, MouseMoveEvent,
     NavigationDirection, Role, SharedString, Stateful, Window, actions, canvas, div, prelude::*,
     px, transparent_black,
 };
@@ -26,9 +26,11 @@ use gpui_component::{ActiveTheme, TitleBar};
 
 use crate::browser::{Browser, Overlay};
 use crate::direction::{Directed as _, from_start};
+use crate::drag::Dragged;
 use crate::home::{home, is_home};
 use crate::language::tr;
 use crate::motion::{Felt, Glow};
+use crate::spring::Target;
 use crate::symbols::symbol;
 use crate::tab::name_of;
 use crate::trash::is_bin;
@@ -300,6 +302,7 @@ impl Browser {
                         // Reached through "Up" and "Edit path", to keep the Tab order short.
                         .tab_stop(false)
                         .px_1()
+                        .child(self.spring_over(Target::Folder(None, path.clone()), cx))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.navigate(path.clone(), window, cx);
@@ -390,6 +393,7 @@ impl Browser {
                     })
                     .when(!active, |tab| tab.hover(move |style| style.bg(hover)))
                     .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx))
+                    .debug_selector(move || format!("tab-{pane}-{index}"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_tab(pane, index, window, cx);
                     }))
@@ -419,7 +423,8 @@ impl Browser {
                         )
                         .absolute()
                         .inset_0(),
-                    );
+                    )
+                    .child(self.spring_over(Target::Tab(tab.id), cx));
                 [gap_before(index), Some(title.into_any_element())]
             });
         let tabs = div()
@@ -583,6 +588,8 @@ impl Render for Browser {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|this, _, window, cx| this.run(Command::Forward, window, cx)),
             )
+            .on_drag_move(cx.listener(Self::follow_files::<Dragged>))
+            .on_drag_move(cx.listener(Self::follow_files::<ExternalPaths>))
             .on_drag_move(cx.listener(Self::on_drag_move))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
