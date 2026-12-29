@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bcm_core::command::Command;
 use bcm_core::settings::{FileIcons, ViewMode};
@@ -19,32 +19,35 @@ use bcm_fs::{places, walk};
 use bcm_ops::sizes::total;
 use bcm_shell_host::{Request, Response};
 use gpui::{
-    AnyElement, ClipboardItem, Context, FontWeight, ImageSource, ObjectFit, Pixels, RenderImage,
-    Role, SharedString, UniformListScrollHandle, Window, div, img, prelude::*, px, relative,
-    uniform_list,
+    AnyElement, App, ClipboardItem, Context, FontWeight, ImageSource, ObjectFit, Pixels,
+    RenderImage, Role, SharedString, UniformListScrollHandle, Window, div, img, prelude::*, px,
+    relative, uniform_list,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::text::TextView;
 use gpui_component::tooltip::Tooltip;
 
-use crate::browser::{Browser, Overlay, lock};
+use crate::browser::{Browser, Overlay, WAIT, lock};
 use crate::context::menu_client;
 use crate::direction::Directed as _;
 use crate::format;
 use crate::history::Shell;
 use crate::home::is_home;
 use crate::language::tr;
+use crate::motion::{self, CALM};
 use crate::operations::items_text;
 use crate::picture::{self, Content, Key, Studio, Want, Way};
 use crate::remote::is_remote;
+use crate::signal::Signal;
 use crate::tab::{LoadState, Pick};
 use crate::ui::{button, command_icon, icon};
 use crate::{sizes, symbols};
 
 /// The selection has to stay for a moment, so that moving through a list reads nothing.
 const REST: Duration = Duration::from_millis(70);
-const LOOK: Duration = Duration::from_millis(15);
+/// A folder has to stay for longer until it is added up, because that keeps the disk busy.
+const STAY: Duration = Duration::from_millis(500);
 /// Larger than the pane, for the quick preview and for screens with a high resolution.
 const LARGEST: u32 = 1920;
 /// Thumbnails and icons that are kept, and how much memory they may take.
@@ -158,10 +161,14 @@ struct Look {
 }
 
 impl Look {
-    fn run(self, tell: &Sender<News>) {
+    fn run(self, tell: &Sender<News>, ready: &Signal) {
         let path = &self.key.path;
         // The receiver is gone if something else was selected meanwhile.
-        let say = |news| tell.send(news).is_ok() && !self.cancel.is_cancelled();
+        let say = |news| {
+            let heard = tell.send(news).is_ok();
+            ready.ring();
+            heard && !self.cancel.is_cancelled()
+        };
         if self.is_open {
             match Entry::of_folder(path) {
                 Ok(folder) => {
@@ -183,6 +190,9 @@ impl Look {
             }
             // Opening a drive must not read all of it.
             if self.is_open && path.parent().is_none() {
+                return;
+            }
+            if !self.stays() {
                 return;
             }
             if let Some(size) = total(path, 2, || self.cancel.is_cancelled()) {
@@ -211,18 +221,35 @@ impl Look {
         }
         say(News::Facts(facts));
     }
+
+    /// Waits a little. Returns false if something else is shown then.
+    fn stays(&self) -> bool {
+        const STEPS: u32 = 20;
+        (0..STEPS).all(|_| {
+            std::thread::sleep(STAY / STEPS);
+            !self.cancel.is_cancelled()
+        })
+    }
 }
 
 enum Slot {
     Waiting,
     None,
-    Ready(Arc<RenderImage>),
+    Ready(Picture),
+}
+
+/// A finished thumbnail.
+#[derive(Clone)]
+pub struct Picture {
+    image: Arc<RenderImage>,
+    /// When it took the place of the icon.
+    since: Instant,
 }
 
 impl Slot {
     fn bytes(&self) -> usize {
         match self {
-            Self::Ready(image) => image.as_bytes(0).map_or(0, <[u8]>::len),
+            Self::Ready(picture) => picture.image.as_bytes(0).map_or(0, <[u8]>::len),
             Self::Waiting | Self::None => 0,
         }
     }
@@ -236,30 +263,34 @@ pub struct Thumbnails {
     local: Studio,
     /// A share that hangs must not hold up the local drives.
     network: Studio,
+    /// Rings when one is finished.
+    ready: Signal,
     following: bool,
     frame: u64,
 }
 
 impl Thumbnails {
     pub fn new() -> Self {
+        let ready = Signal::default();
         Self {
             slots: HashMap::new(),
             now: 0,
             waiting: 0,
-            local: Studio::new(4),
-            network: Studio::new(1),
+            local: Studio::new(4, ready.clone()),
+            network: Studio::new(1, ready.clone()),
+            ready,
             following: false,
             frame: 0,
         }
     }
 
     /// The thumbnail, if it is ready. Orders it otherwise.
-    pub fn get(&mut self, key: Key, way: Way, network: bool) -> Option<Arc<RenderImage>> {
+    fn get(&mut self, key: Key, way: Way, network: bool) -> Option<Picture> {
         self.now += 1;
         if let Some((slot, used)) = self.slots.get_mut(&key) {
             *used = self.now;
             return match slot {
-                Slot::Ready(image) => Some(image.clone()),
+                Slot::Ready(picture) => Some(picture.clone()),
                 Slot::Waiting | Slot::None => None,
             };
         }
@@ -279,7 +310,7 @@ impl Thumbnails {
     }
 
     /// Takes over finished ones. Returns whether there are any, and the pictures to release.
-    fn collect(&mut self) -> (bool, Vec<Arc<RenderImage>>) {
+    fn collect(&mut self, now: Instant) -> (bool, Vec<Arc<RenderImage>>) {
         let mut news = false;
         for studio in [&self.local, &self.network] {
             let (done, dropped) = studio.collect();
@@ -287,7 +318,9 @@ impl Thumbnails {
             news |= !done.is_empty() || !dropped.is_empty();
             for (key, picture) in done {
                 if let Some((slot, _)) = self.slots.get_mut(&key) {
-                    *slot = picture.map_or(Slot::None, Slot::Ready);
+                    *slot = picture.map_or(Slot::None, |image| {
+                        Slot::Ready(Picture { image, since: now })
+                    });
                 }
             }
             // Ordered again if they are still on the screen.
@@ -310,8 +343,8 @@ impl Thumbnails {
                 if at < ALWAYS || (at < KEPT && kept <= MOST_BYTES) {
                     continue;
                 }
-                if let Some((Slot::Ready(image), _)) = self.slots.remove(&key) {
-                    unused.push(image);
+                if let Some((Slot::Ready(picture), _)) = self.slots.remove(&key) {
+                    unused.push(picture.image);
                 }
             }
         }
@@ -328,7 +361,7 @@ impl Thumbnails {
         };
         let old = self.slots.extract_if(|key, (slot, _)| done(key, slot));
         old.filter_map(|(_, (slot, _))| match slot {
-            Slot::Ready(image) => Some(image),
+            Slot::Ready(picture) => Some(picture.image),
             _ => None,
         })
         .collect()
@@ -342,7 +375,7 @@ fn has_content(entry: &Entry) -> bool {
 
 impl Browser {
     /// The picture of a file in the grid, if it is ready.
-    pub fn thumbnail(&self, folder: &Path, entry: &Entry, size: f32) -> Option<Arc<RenderImage>> {
+    pub fn thumbnail(&self, folder: &Path, entry: &Entry, size: f32) -> Option<Picture> {
         // Sharp on a screen with twice the points, up to a size that is still quick to make.
         let pixels = match size as u32 {
             ..=96 => picture::THUMBNAIL_SIZE,
@@ -353,7 +386,7 @@ impl Browser {
         shown.then(|| self.picture_of(folder, entry, pixels))?
     }
 
-    fn picture_of(&self, folder: &Path, entry: &Entry, pixels: u32) -> Option<Arc<RenderImage>> {
+    fn picture_of(&self, folder: &Path, entry: &Entry, pixels: u32) -> Option<Picture> {
         // Windows knows nothing about files on a server that only this program reaches.
         if !has_content(entry) || is_remote(folder) || self.archive_at(folder).is_some() {
             return None;
@@ -368,7 +401,7 @@ impl Browser {
     }
 
     /// The icon of the program that opens this file, if it is ready. Reads no file.
-    fn program_icon(&self, entry: &Entry, pixels: u32) -> Option<Arc<RenderImage>> {
+    fn program_icon(&self, entry: &Entry, pixels: u32) -> Option<Picture> {
         // Programs and shortcuts are not opened by another program.
         if entry.is_dir() || picture::way(entry) == Way::Icon {
             return None;
@@ -384,7 +417,9 @@ impl Browser {
         let image = picture::render_image(8, 8, vec![255; 8 * 8 * 4]).unwrap();
         let key = Key::of_type(ending).sized(pixels);
         let mut thumbnails = self.thumbnails.borrow_mut();
-        thumbnails.slots.insert(key, (Slot::Ready(image), u64::MAX));
+        let since = Instant::now();
+        let picture = Slot::Ready(Picture { image, since });
+        thumbnails.slots.insert(key, (picture, u64::MAX));
     }
 
     pub fn forget_program_icons(&mut self) {
@@ -395,17 +430,8 @@ impl Browser {
     /// The icon of a file or folder in any list, as the settings want it. Until the icon of
     /// the program is ready, and where there is none, the drawn picture stands there.
     pub fn item_symbol(&self, folder: &Path, entry: &Entry, size: f32) -> AnyElement {
-        // Twice the size is sharp on every usual screen.
-        let pixels = (size * 2.).ceil() as u32;
-        let image = match self.settings.file_icons {
-            FileIcons::Drawn => None,
-            FileIcons::Programs if picture::way(entry) == Way::Icon => {
-                self.picture_of(folder, entry, pixels)
-            }
-            FileIcons::Programs => self.program_icon(entry, pixels),
-        };
-        match image {
-            Some(image) => img(ImageSource::Render(image))
+        match self.windows_symbol(folder, entry, size) {
+            Some(picture) => img(ImageSource::Render(picture.image))
                 .debug_selector(|| format!("program-{}", entry.name.to_string_lossy()))
                 .flex_none()
                 .size(px(size))
@@ -417,12 +443,47 @@ impl Browser {
         }
     }
 
+    /// The icon that Windows has, if the settings want it and it is ready.
+    fn windows_symbol(&self, folder: &Path, entry: &Entry, size: f32) -> Option<Picture> {
+        // Twice the size is sharp on every usual screen.
+        let pixels = (size * 2.).ceil() as u32;
+        match self.settings.file_icons {
+            FileIcons::Drawn => None,
+            FileIcons::Programs if picture::way(entry) == Way::Icon => {
+                self.picture_of(folder, entry, pixels)
+            }
+            FileIcons::Programs => self.program_icon(entry, pixels),
+        }
+    }
+
     /// What the grid shows: the content with the icon of the program in its corner, or
-    /// only an icon.
-    pub fn grid_picture(&self, folder: &Path, entry: &Entry, size: f32) -> AnyElement {
-        let Some(image) = self.thumbnail(folder, entry, size) else {
-            return self.item_symbol(folder, entry, (size * 0.75).round());
+    /// only an icon. `on_name` is for pictures that stand on the name of the item. The others are
+    /// centered.
+    pub fn grid_picture(
+        &self,
+        folder: &Path,
+        entry: &Entry,
+        size: f32,
+        on_name: bool,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let symbol = || {
+            let size = sizes::symbol(size, on_name);
+            let is_drawn = self.windows_symbol(folder, entry, size).is_none();
+            // The free edge below what is drawn would be a second gap above the name.
+            let edge = match on_name && is_drawn {
+                true => size * symbols::edge_below(entry),
+                false => 0.,
+            };
+            let symbol = self.item_symbol(folder, entry, size);
+            div().flex_none().mb(px(-edge)).child(symbol)
         };
+        let Some(Picture { image, since }) = self.thumbnail(folder, entry, size) else {
+            return symbol().into_any_element();
+        };
+        // Not again when it is scrolled into view later.
+        let done = motion::progress(Some(since), CALM, window, cx);
         let sides = image.size(0);
         let sides = (sides.width.0 as f32, sides.height.0 as f32);
         // Small pictures are not enlarged.
@@ -436,20 +497,34 @@ impl Browser {
             .relative()
             .row()
             .flex_none()
-            .items_center()
+            .map(|place| match on_name {
+                true => place.items_end(),
+                false => place.items_center(),
+            })
             .justify_center()
             // The corner is that of the picture. Beside a tiny one, the icon needs some room.
             .w(px(width.max(badge * 1.6)))
             .h(px(height.max(badge * 1.6)))
+            // The icon goes while the picture comes.
+            .children((done < 1.).then(|| {
+                let place = div().absolute().inset_0().row().justify_center();
+                let place = match on_name {
+                    true => place.items_end(),
+                    false => place.items_center(),
+                };
+                place.opacity(1. - done).child(symbol())
+            }))
             .child(
                 img(ImageSource::Render(image))
+                    .opacity(done)
                     .debug_selector(|| format!("thumbnail-{}", entry.name.to_string_lossy()))
                     .w(px(width))
                     .h(px(height))
                     .rounded(px(4.)),
             )
             .children(program.map(|program| {
-                img(ImageSource::Render(program))
+                img(ImageSource::Render(program.image))
+                    .opacity(done)
                     .debug_selector(|| format!("badge-{}", entry.name.to_string_lossy()))
                     .absolute()
                     .bottom(px(-3.))
@@ -467,12 +542,14 @@ impl Browser {
         if thumbnails.waiting == 0 || std::mem::replace(&mut thumbnails.following, true) {
             return;
         }
+        let ready = thumbnails.ready.clone();
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(LOOK).await;
+                ready.wait(WAIT, cx).await;
                 let more = this.update(cx, |this, cx| {
                     let mut thumbnails = this.thumbnails.borrow_mut();
-                    let (news, unused) = thumbnails.collect();
+                    let now = cx.background_executor().now();
+                    let (news, unused) = thumbnails.collect(now);
                     thumbnails.following = thumbnails.waiting > 0;
                     let more = thumbnails.following;
                     drop(thumbnails);
@@ -652,12 +729,14 @@ impl Browser {
                         .px_3()
                         .py_1()
                         .border_color(border)
-                        .on_click(cx.listener(
-                            |this, _, _, cx| match this.preview.download.take() {
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            // The button goes away, and the keys would go with it.
+                            this.focus_list(window, cx);
+                            match this.preview.download.take() {
                                 Some(_) => cx.notify(),
                                 None => this.download_for_preview(cx),
-                            },
-                        ))
+                            }
+                        }))
                         .child(tr(label)),
                 )
                 .into_any_element(),
@@ -720,9 +799,17 @@ impl Browser {
                 return;
             }
             let (tell, hear) = channel();
-            std::thread::spawn(move || look.run(&tell));
+            let ready = Signal::default();
+            let end = ready.at_end();
+            let ring = ready.clone();
+            std::thread::spawn(move || {
+                // Rings after the sender is gone, so that the wait ends too.
+                let _end = end;
+                let tell = tell;
+                look.run(&tell, &ring);
+            });
             loop {
-                cx.background_executor().timer(LOOK).await;
+                ready.wait(WAIT, cx).await;
                 let go_on = this.update(cx, |this, cx| {
                     if !is_current(this) {
                         return false;

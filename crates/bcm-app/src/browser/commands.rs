@@ -9,7 +9,7 @@ use bcm_core::settings::{Column, SortKey, ThemeChoice, ViewMode};
 use bcm_ops::Kind;
 use bcm_ops::cloud::Keep;
 use bcm_shell_host::{NetworkAction, Request};
-use gpui::{Context, Window};
+use gpui::{Context, ScrollStrategy, Window};
 
 use crate::home::{home, is_home};
 use crate::language::tr;
@@ -42,6 +42,7 @@ impl Browser {
             Command::CommandPalette => {
                 self.overlay = Overlay::Palette;
                 self.palette_selected = 0;
+                self.palette_scroll.scroll_to_item(0, ScrollStrategy::Top);
                 self.palette_input.update(cx, |input, cx| {
                     input.set_value("", window, cx);
                     input.focus(window, cx);

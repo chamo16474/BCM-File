@@ -28,6 +28,7 @@ use crate::context::menu_client;
 use crate::history::Shell;
 use crate::media;
 use crate::office::{self, is_office};
+use crate::signal::Signal;
 
 /// A damaged or hostile picture can claim any size.
 const MOST_MEMORY: u64 = 256 << 20;
@@ -423,6 +424,8 @@ struct Line {
 /// Makes thumbnails on its own threads. They end when it is dropped.
 pub struct Studio {
     line: Arc<(Mutex<Line>, Condvar)>,
+    /// Rings when a thumbnail is finished.
+    ready: Signal,
     threads: usize,
     started: bool,
 }
@@ -433,9 +436,10 @@ const REST: Duration = Duration::from_secs(60);
 pub const THUMBNAIL_SIZE: u32 = 192;
 
 impl Studio {
-    pub fn new(threads: usize) -> Self {
+    pub fn new(threads: usize, ready: Signal) -> Self {
         Self {
             line: Arc::default(),
+            ready,
             threads,
             started: false,
         }
@@ -444,8 +448,8 @@ impl Studio {
     pub fn order(&mut self, want: Want) {
         if !std::mem::replace(&mut self.started, true) {
             for _ in 0..self.threads {
-                let line = self.line.clone();
-                std::thread::spawn(move || work(&line));
+                let (line, ready) = (self.line.clone(), self.ready.clone());
+                std::thread::spawn(move || work(&line, &ready));
             }
         }
         let mut line = lock(&self.line.0);
@@ -453,6 +457,7 @@ impl Studio {
         if line.waiting.len() > MOST_WAITING {
             let old = line.waiting.remove(0);
             line.dropped.push(old.key);
+            self.ready.ring();
         }
         self.line.1.notify_one();
     }
@@ -474,7 +479,7 @@ impl Drop for Studio {
     }
 }
 
-fn work(line: &(Mutex<Line>, Condvar)) {
+fn work(line: &(Mutex<Line>, Condvar), ready: &Signal) {
     // Its own process, so that one slow file holds up only this thread. It starts when it is
     // needed first.
     let shell: Shell = Arc::new(Mutex::new(menu_client()));
@@ -497,6 +502,7 @@ fn work(line: &(Mutex<Line>, Condvar)) {
         let make = std::panic::AssertUnwindSafe(|| thumbnail(&want, want.key.pixels, &shell));
         let picture = std::panic::catch_unwind(make).unwrap_or_default();
         lock(&line.0).done.push((want.key, picture));
+        ready.ring();
     }
 }
 

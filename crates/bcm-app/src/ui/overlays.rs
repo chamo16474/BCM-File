@@ -2,7 +2,13 @@
 
 //! Draws what opens above the window: dialogs, the large preview and the command palette.
 
-use gpui::{AnyElement, Context, Hsla, MouseButton, Role, Window, div, prelude::*, px, relative};
+use std::ops::Range;
+
+use bcm_core::command::Command;
+use gpui::{
+    AnyElement, Context, Div, Hsla, MouseButton, Role, Stateful, Window, div, prelude::*, px,
+    relative, uniform_list,
+};
 use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
 
@@ -10,6 +16,7 @@ use crate::browser::{Browser, Overlay};
 use crate::direction::Directed as _;
 use crate::format;
 use crate::language::tr;
+use crate::motion::Appearing as _;
 use crate::symbols::symbol;
 
 use super::{button, command_icon, icon};
@@ -20,10 +27,11 @@ impl Browser {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let done = self.motion.overlay(window, cx);
         let content = match self.overlay {
             Overlay::None => return None,
             Overlay::Menu => return self.render_menu(window, cx),
-            Overlay::Preview => return Some(self.render_quick_preview(cx)),
+            Overlay::Preview => return Some(self.render_quick_preview(done, cx)),
             Overlay::Palette => self.render_palette(cx),
             Overlay::Search => self.render_search(cx),
             Overlay::Settings => self.render_settings(window, cx),
@@ -75,7 +83,7 @@ impl Browser {
                 .occlude()
                 .bg(Hsla {
                     // The settings show their effect on the window at once.
-                    a: if settings { 0.1 } else { 0.25 },
+                    a: if settings { 0.1 } else { 0.25 } * done,
                     ..gpui::black()
                 })
                 .child(
@@ -115,6 +123,7 @@ impl Browser {
                         .border_color(cx.theme().border)
                         .bg(cx.theme().popover)
                         .shadow_lg()
+                        .appearing(done, true)
                         .on_mouse_down_out(
                             cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
                         )
@@ -124,7 +133,7 @@ impl Browser {
         )
     }
 
-    fn render_quick_preview(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_quick_preview(&self, done: f32, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("quick-preview")
             .absolute()
@@ -132,7 +141,7 @@ impl Browser {
             .p(relative(0.05))
             .occlude()
             .bg(Hsla {
-                a: 0.35,
+                a: 0.35 * done,
                 ..gpui::black()
             })
             .on_mouse_down(
@@ -148,6 +157,7 @@ impl Browser {
                     .bg(cx.theme().background)
                     .shadow_lg()
                     .overflow_hidden()
+                    .appearing(done, true)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(self.render_preview(true, cx)),
             )
@@ -155,64 +165,22 @@ impl Browser {
     }
 
     fn render_palette(&self, cx: &mut Context<Self>) -> AnyElement {
+        const ROW: f32 = 34.;
+        const EDGE: f32 = 8.;
         let commands = self.palette_matches(cx);
-        let (hover, active, muted) = (
-            cx.theme().list_hover,
-            cx.theme().list_active,
-            cx.theme().muted_foreground,
+        let count = commands.len();
+        // Only the visible ones are drawn, because every frame draws them anew.
+        let rows = uniform_list(
+            "commands",
+            count,
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+                let rows = range.filter_map(|index| {
+                    let command = *commands.get(index)?;
+                    Some(this.render_command(index, count, command, cx).h(px(ROW)))
+                });
+                rows.collect::<Vec<_>>()
+            }),
         );
-        let empty = commands.is_empty();
-        let rows = commands.into_iter().enumerate().map(|(index, command)| {
-            div()
-                .id(("command", index))
-                .role(Role::ListBoxOption)
-                .aria_label(tr(command.title()))
-                .aria_selected(index == self.palette_selected)
-                .when(index == self.palette_selected, |row| {
-                    row.aria_active_descendant()
-                })
-                .row()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .h(px(34.))
-                .px_2()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .when(index == self.palette_selected, |row| row.bg(active))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dismiss(window, cx);
-                    this.run(command, window, cx);
-                }))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(20.))
-                        .children(command_icon(command).map(icon)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(tr(command.title())),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_sm()
-                        .text_color(match index == self.palette_selected {
-                            true => cx.theme().foreground,
-                            false => muted,
-                        })
-                        .child({
-                            let keys = self.settings.keys(command);
-                            let keys = keys.iter().map(|keys| format::keys(keys));
-                            keys.collect::<Vec<_>>().join(", ")
-                        }),
-                )
-        });
         div()
             .flex()
             .flex_col()
@@ -223,27 +191,88 @@ impl Browser {
                     .p_2()
                     .child(Input::new(&self.palette_input)),
             )
+            .child(match count {
+                0 => div()
+                    .px_4()
+                    .pt_2()
+                    .pb_4()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr("No matching command"))
+                    .into_any_element(),
+                _ => div()
+                    .id("command-list")
+                    .role(Role::ListBox)
+                    .min_h_0()
+                    .h(px(ROW * count as f32 + EDGE))
+                    .px_2()
+                    .pb(px(EDGE))
+                    .child(rows.track_scroll(&self.palette_scroll).size_full())
+                    .into_any_element(),
+            })
+            .into_any_element()
+    }
+
+    fn render_command(
+        &self,
+        index: usize,
+        count: usize,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (hover, active, muted) = (
+            cx.theme().list_hover,
+            cx.theme().list_active,
+            cx.theme().muted_foreground,
+        );
+        div()
+            .id(("command", index))
+            .role(Role::ListBoxOption)
+            .aria_label(tr(command.title()))
+            .aria_selected(index == self.palette_selected)
+            .aria_position_in_set(index + 1)
+            .aria_size_of_set(count)
+            .when(index == self.palette_selected, |row| {
+                row.aria_active_descendant()
+            })
+            .row()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .when(index == self.palette_selected, |row| row.bg(active))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dismiss(window, cx);
+                this.run(command, window, cx);
+            }))
             .child(
                 div()
-                    .id("commands")
-                    .role(Role::ListBox)
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .px_2()
-                    .pb_2()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.palette_scroll)
-                    .children(rows)
-                    .when(empty, |list| {
-                        list.child(
-                            div()
-                                .p_2()
-                                .text_color(muted)
-                                .child(tr("No matching command")),
-                        )
+                    .flex_none()
+                    .w(px(20.))
+                    .children(command_icon(command).map(icon)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(tr(command.title())),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_sm()
+                    .text_color(match index == self.palette_selected {
+                        true => cx.theme().foreground,
+                        false => muted,
+                    })
+                    .child({
+                        let keys = self.settings.keys(command);
+                        let keys = keys.iter().map(|keys| format::keys(keys));
+                        keys.collect::<Vec<_>>().join(", ")
                     }),
             )
-            .into_any_element()
     }
 }

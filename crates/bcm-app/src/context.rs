@@ -17,8 +17,9 @@ use bcm_fs::shares::is_server;
 use bcm_ops::split::first_part;
 use bcm_shell_host::{MenuItem, Picture, Request, Response, ShellClient};
 use gpui::{
-    AnyElement, Context, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels,
-    Point, RenderImage, Role, ScrollHandle, Window, deferred, div, img, point, prelude::*, px,
+    AnyElement, Context, Div, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit,
+    Pixels, Point, RenderImage, Role, ScrollHandle, Stateful, Window, deferred, div, img, point,
+    prelude::*, px,
 };
 use gpui_component::ActiveTheme;
 
@@ -29,6 +30,7 @@ use crate::history;
 use crate::home::is_home;
 use crate::language::tr;
 use crate::media::Media;
+use crate::motion::Appearing as _;
 use crate::network;
 use crate::operations::Naming;
 use crate::picture::render_image;
@@ -1195,6 +1197,7 @@ impl Browser {
         let x = crate::direction::from_start(menu.position.x, px(size.0));
         let x = f32::from(x).min(size.0 - WIDTH - MARGIN);
         let mut place = (x.max(MARGIN), menu.y);
+        let done = self.motion.overlay(window, cx);
         let mut panels = Vec::new();
         for level in 0..=menu.open.len() {
             let Some(nodes) = menu.level(level) else {
@@ -1218,7 +1221,8 @@ impl Browser {
                 place = (x, y);
                 height = fits;
             }
-            panels.push(self.render_panel(menu, level, place, height, cx));
+            let panel = self.render_panel(menu, level, place, height, cx);
+            panels.push(panel.appearing(done, false).into_any_element());
         }
         let close = || cx.listener(|this, _: &MouseDownEvent, window, cx| this.dismiss(window, cx));
         Some(
@@ -1250,7 +1254,7 @@ impl Browser {
         (x, y): (f32, f32),
         height: f32,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let theme = cx.theme();
         let primary = theme.primary;
         let (hover, active, muted, border, background) = (
@@ -1438,7 +1442,6 @@ impl Browser {
             .children(buttons)
             .children(rows)
             .children(note)
-            .into_any_element()
     }
 }
 

@@ -159,6 +159,12 @@ pub fn cell(settings: &Settings, mode: ViewMode) -> Cell {
     }
 }
 
+/// The icon of an item without a picture, in the place of a picture. On a name it has the same
+/// free space above it as a photo, which is wider than high. Beside a text it stays calm.
+pub fn symbol(picture: f32, on_name: bool) -> f32 {
+    (picture * if on_name { 0.9 } else { 0.75 }).round()
+}
+
 /// The icon of the program in the corner of a picture.
 pub fn badge(picture: f32) -> f32 {
     (picture * 0.28).round().clamp(16., 56.)

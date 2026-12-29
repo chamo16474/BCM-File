@@ -8,15 +8,16 @@ use bcm_core::command::Command;
 use bcm_fs::places::LINUX;
 use gpui::{
     AnyElement, App, Context, ExternalPaths, KeyDownEvent, MouseButton, MouseDownEvent, Role,
-    SharedString, Window, div, prelude::*, px, transparent_black,
+    SharedString, Transformation, Window, div, prelude::*, px, radians, svg, transparent_black,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
 use gpui_component::tooltip::Tooltip;
 
+use crate::assets::ARROW;
 use crate::browser::{Browser, PlaceMark};
 use crate::context::About;
-use crate::direction::{self, Directed as _, onward};
+use crate::direction::{self, Directed as _};
 use crate::drag::Dragged;
 use crate::format;
 use crate::home::{bar, drive_symbol, fullness, home, is_home};
@@ -26,7 +27,7 @@ use crate::sizes;
 use crate::symbols::{of_known, symbol};
 use crate::tab::name_of;
 
-use super::{DOWN, icon};
+use super::icon;
 
 const RECENT_SHOWN: usize = 5;
 
@@ -221,7 +222,8 @@ impl Browser {
                 section = place.section;
                 items.push(heading(section, cx));
             }
-            items.push(self.render_place(place, position, focused && position == current, cx));
+            let focused = focused && position == current;
+            items.push(self.render_place(place, position, focused, window, cx));
         }
 
         div()
@@ -259,6 +261,7 @@ impl Browser {
         place: Place,
         position: usize,
         focused: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -272,7 +275,7 @@ impl Browser {
             full_path += &format!("  ({free})");
         }
         let full_path = SharedString::from(full_path);
-        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let (muted, danger, text) = (theme.muted_foreground, theme.danger, theme.foreground);
         let line = place.used.as_ref().map(|(used, full, ..)| {
             bar(*used, *full, cx)
                 .absolute()
@@ -297,6 +300,13 @@ impl Browser {
         let (open, toggle, menu) = (place.path.clone(), place.path.clone(), place.path.clone());
         let (inside, outside) = (place.path.clone(), place.path);
         let arrow = place.expanded.map(|expanded| {
+            let turned = self.motion.arrow(&toggle, window, cx);
+            let open = if expanded { turned } else { 1. - turned };
+            // An open branch points down, and a closed one to where the reading goes on.
+            let angle = match direction::is_right_to_left() {
+                true => 180. - 90. * open,
+                false => 90. * open,
+            };
             div()
                 .id("arrow")
                 .flex_none()
@@ -310,7 +320,13 @@ impl Browser {
                     cx.stop_propagation();
                     this.toggle_tree(toggle.clone(), cx);
                 }))
-                .child(icon(if expanded { DOWN } else { onward() }).text_size(px(9.)))
+                .child(
+                    svg()
+                        .path(ARROW)
+                        .size(px(13.))
+                        .text_color(text)
+                        .with_transformation(Transformation::rotate(radians(angle.to_radians()))),
+                )
         });
         div()
             .id((place.section, place.index))

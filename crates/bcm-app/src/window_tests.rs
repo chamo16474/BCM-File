@@ -2319,3 +2319,45 @@ fn a_plugin_suggests_names_that_are_shown_first(cx: &mut TestAppContext) {
     window.run(Command::Undo);
     window.wait_for_file(&from.join("my_one.txt"), true);
 }
+
+#[gpui::test]
+fn what_stands_on_a_name_has_no_gap_and_the_rest_is_centered(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["box/", "note.txt"]);
+    // One pane is wide enough for all of them side by side.
+    window.run(Command::ToggleDualPane);
+    let folder = window.root.join("from");
+    let low = image::RgbImage::from_pixel(512, 16, image::Rgb([0u8, 200, 0]));
+    low.save(folder.join("a.png")).unwrap();
+    let square = image::RgbImage::from_pixel(512, 512, image::Rgb([0u8, 0, 200]));
+    square.save(folder.join("b.png")).unwrap();
+    let show = |window: &mut Fixture, command: Command, size: f32| {
+        window.run(command);
+        window.wait("the thumbnails", |browser| {
+            ["a.png", "b.png"].iter().all(|name| {
+                let entry = position(browser, name).and_then(|at| browser.tab().entry(at));
+                entry.is_some_and(|entry| browser.thumbnail(&folder, entry, size).is_some())
+            })
+        });
+        window.update(|window, _| window.refresh());
+        window.run_until_parked();
+        let mut place = |name| window.debug_bounds(name).unwrap();
+        (place("thumbnail-a.png"), place("thumbnail-b.png"))
+    };
+    let (low, square) = show(&mut window, Command::ViewExtraLarge, 256.);
+    assert_eq!(low.bottom(), square.bottom());
+    // What is drawn of a folder and of a page ends there too, and has less air above it.
+    for (name, edge) in [("symbol-box", 6.), ("symbol-note.txt", 3.)] {
+        let symbol = window.debug_bounds(name).unwrap();
+        let drawn = symbol.bottom() - symbol.size.height * (edge / 48.);
+        assert!((drawn - square.bottom()).abs() < px(1.), "{name}");
+        assert!(symbol.size.height > square.size.height * 0.85, "{name}");
+    }
+    let (low, square) = show(&mut window, Command::ViewTiles, 48.);
+    assert!((low.center().y - square.center().y).abs() <= px(1.));
+
+    // Every button of the first row and of the toolbar has its icon.
+    for command in [Command::Back, Command::Up, Command::Search, Command::Copy] {
+        let name: &'static str = format!("icon-{}", command.id()).leak();
+        assert!(window.debug_bounds(name).is_some(), "{name}");
+    }
+}

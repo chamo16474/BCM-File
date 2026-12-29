@@ -300,6 +300,11 @@ pub fn symbol(name: &str, size: f32) -> Img {
         .size(px(size))
 }
 
+/// How much is free below the drawing of a folder or a page, as a part of its size.
+pub fn edge_below(entry: &Entry) -> f32 {
+    if entry.is_dir() { 6. / 48. } else { 3. / 48. }
+}
+
 pub fn name_of(entry: &Entry) -> String {
     match entry.is_dir() {
         true => "folder".to_owned(),

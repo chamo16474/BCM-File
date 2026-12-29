@@ -22,11 +22,12 @@ use gpui_component::ActiveTheme;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement;
 
-use crate::browser::{Browser, Overlay, lock};
+use crate::browser::{Browser, Overlay, WAIT, lock};
 use crate::context::About;
 use crate::direction::Directed as _;
 use crate::format;
 use crate::launch;
+use crate::signal::Signal;
 use crate::tab::name_of;
 use crate::ui::{button, icon};
 
@@ -304,18 +305,20 @@ impl Browser {
             }
             let stop = cancel.clone();
             // Not on the shared threads: a slow share would keep them busy.
+            let ready = Signal::default();
+            let end = ready.at_end();
             std::thread::spawn(move || {
+                let _end = end;
                 search(&query, folder.as_deref(), service.as_deref(), &stop, &place);
                 lock(&place).done = true;
             });
             let mut first = true;
             loop {
-                let pause = if first && from_index {
-                    Duration::from_millis(4)
-                } else {
-                    LOOK
-                };
-                cx.background_executor().timer(pause).await;
+                // The index answers at once, and then for the last time.
+                match from_index {
+                    true => ready.wait(WAIT, cx).await,
+                    false => ready.wait(LOOK, cx).await,
+                }
                 if cancel.is_cancelled() {
                     return;
                 }

@@ -7,6 +7,7 @@ mod commands;
 mod loading;
 mod look;
 mod navigation;
+mod visited;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -25,7 +26,7 @@ use bcm_ops::journal::Recovered;
 use bcm_ops::{Operation, Queue};
 use gpui::{
     AnyWindowHandle, AppContext as _, Bounds, Context, Entity, FocusHandle, Pixels, RenderImage,
-    ScrollHandle, SharedString, Subscription, UniformListScrollHandle, Window, px,
+    ScrollHandle, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -36,6 +37,7 @@ use crate::form::Form;
 use crate::history::{self, History, Shell};
 use crate::home::home;
 use crate::language::tr;
+use crate::motion::Motion;
 use crate::operations::{Confirmation, Copied, Naming, Rate};
 use crate::pages::Page;
 use crate::preview::{Preview, Thumbnails};
@@ -48,10 +50,14 @@ use crate::tasks::Task;
 use crate::views::Level;
 use crate::wallpaper::Wallpaper;
 
+use visited::Visited;
+
 pub use commands::works_in_archives;
 
 /// After this time a silent location is shown as not responding.
 const SLOW: Duration = Duration::from_secs(5);
+/// A thread rings when it has something. This is for the case that it never does.
+pub const WAIT: Duration = Duration::from_millis(500);
 pub const POLL_LOADING: Duration = Duration::from_millis(8);
 pub const MOST_PANES: usize = 4;
 
@@ -124,6 +130,8 @@ pub struct Browser {
     pub workers: Arc<Workers>,
     pub panes: Vec<Pane>,
     pub active_pane: usize,
+    visited: Visited,
+    pub motion: Motion,
     next_id: u64,
     pub drives: Vec<Drive>,
     pub accounts: Vec<CloudAccount>,
@@ -152,7 +160,7 @@ pub struct Browser {
     pub tree_scroll: ScrollHandle,
     pub about_focus: FocusHandle,
     pub palette_input: Entity<InputState>,
-    pub palette_scroll: ScrollHandle,
+    pub palette_scroll: UniformListScrollHandle,
     pub queue: Queue,
     pub shell: Shell,
     /// Its own process, because third-party extensions run there.
@@ -235,6 +243,16 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Ends all movements with every key, before the key does anything.
+fn settle_with_keys(window: &Window, cx: &mut Context<Browser>) -> Subscription {
+    let (this, own) = (cx.weak_entity(), window.window_handle());
+    cx.intercept_keystrokes(move |_, window, cx| {
+        if window.window_handle() == own {
+            let _ = this.update(cx, |this, _| this.settle());
+        }
+    })
+}
+
 const PATH_HINT: &str = "Type a folder path";
 const FILTER_HINT: &str = "Filter this folder";
 const PLACES_HINT: &str = "Filter places";
@@ -290,6 +308,7 @@ impl Browser {
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.apply_theme(window, cx);
             }),
+            settle_with_keys(window, cx),
         ];
         let page = SettingsPage::new(&settings, window, cx);
         let mut this = Self {
@@ -299,6 +318,8 @@ impl Browser {
             workers: Arc::new(Workers::new(SLOW)),
             panes: Vec::new(),
             active_pane: 0,
+            visited: Visited::default(),
+            motion: Motion::default(),
             next_id: 0,
             drives: Vec::new(),
             accounts: Vec::new(),
@@ -324,7 +345,7 @@ impl Browser {
             tree_scroll: ScrollHandle::new(),
             about_focus: cx.focus_handle().tab_stop(true),
             palette_input,
-            palette_scroll: ScrollHandle::new(),
+            palette_scroll: UniformListScrollHandle::new(),
             queue: Queue::new(journals.clone()),
             shell: Arc::new(Mutex::new(history::shell_client())),
             menu_shell: Arc::new(Mutex::new(context::menu_client())),
@@ -604,6 +625,7 @@ impl Browser {
         match event {
             InputEvent::Change => {
                 self.palette_selected = 0;
+                self.palette_scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
@@ -622,7 +644,8 @@ impl Browser {
         if count > 0 {
             let next = self.palette_selected as isize + step;
             self.palette_selected = next.rem_euclid(count as isize) as usize;
-            self.palette_scroll.scroll_to_item(self.palette_selected);
+            self.palette_scroll
+                .scroll_to_item(self.palette_selected, ScrollStrategy::Nearest);
             cx.notify();
         }
     }

@@ -25,7 +25,8 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 **Please test, because it needs a person or your devices**
 - Drag files to File Explorer and back. Type Sinhala into a text field. Use a second screen with another scaling.
 - Switch `Z:` off and on while the program shows it.
-- A OneDrive folder with files that are only online: browsing must not download them.
+- A OneDrive folder with files that are only online: browsing must not download them, and pictures that Windows already
+  knows should appear.
 - Move files to a USB drive. Unplug one during a copy that does not matter.
 - Something that needs an administrator, such as a new folder in `C:\Program Files`.
 - "Connect to a server..." with a server or NAS of yours, with its password question.
@@ -43,6 +44,25 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
 ## 2026-12-29
+
+### Five wishes of the owner, and a third review
+- **A click on nothing** in a folder selects nothing, so the folder itself is meant, as in File Explorer. The preview pane
+  is then about the folder. The gallery always keeps one item. Dragging a frame around items does not exist yet.
+- **This PC** is above Recent in the sidebar.
+- **Free space:** headings are 36 pixels high in every view, and items share the width of the list. Icons and flat
+  pictures stand on their name.
+- **Speed:** the window is woken when something is ready, instead of looking for it now and then. The last 30 folders
+  appear at once and are read again behind that. In debug builds, a folder with 10,000 items opened in about 45 ms instead
+  of about 65 ms. No gain was measured for scrolling. Switching tabs and opening menus were not faster, perhaps a little slower.
+- **Movement:** short ones (100-140 ms) for folders, tabs, menus, dialogs, arrows, buttons and thumbnails. None if "Animation
+  effects" is off in Windows, or in battery saver. This changes a rule, see decision 0017.
+- **Files that are only online** show the thumbnail that Windows already has, or else their icon, and a button that downloads
+  the file for the preview. Nothing is downloaded without that button (decision 0016).
+- **Corrected by the review:** after "Up", the folder that we came from could be out of sight; folders sorted by size jumped
+  after "Back"; the keyboard did nothing after a download for the preview; and a list stayed old for good if its drive was busy
+  for more than 5 seconds at the wrong moment. Each has a test that fails without the correction.
+- 395 tests pass here. **Not tested:** a real file of OneDrive that is only online, the movements on a real screen, and speed
+  in a release build. Eight new lines in Sinhala and Tamil need somebody who speaks them.
 
 ### Second review: 8 errors corrected
 - **Could lose data:** saving the settings removed a file of the user such as `settings.lock`, if there was one beside them;

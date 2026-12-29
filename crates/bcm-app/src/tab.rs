@@ -23,6 +23,7 @@ use crate::archives::Place;
 use crate::group::{Order, Rows, Shown};
 use crate::home::is_home;
 use crate::language::tr;
+use crate::motion::{Entrance, Way};
 use crate::remote::{is_remote, text_of};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +57,8 @@ pub struct Tab {
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
     pub entries: Arc<Vec<Entry>>,
+    /// The entries are all of the folder, as it was when it was read.
+    pub complete: bool,
     /// The filtered, sorted and grouped items.
     pub shown: Shown,
     /// The number of items side by side when last drawn.
@@ -86,6 +89,11 @@ pub struct Tab {
     pub flat: bool,
     /// What is in the folders of the list, as far as it was measured.
     pub folder_sizes: Arc<HashMap<OsString, u64>>,
+    /// How the content comes in, until it is there.
+    pub entrance: Cell<Option<Entrance>>,
+    to_reveal: Cell<bool>,
+    /// The width of its title when last drawn.
+    pub title_width: Rc<Cell<Pixels>>,
 }
 
 impl Tab {
@@ -97,6 +105,7 @@ impl Tab {
             back: Vec::new(),
             forward: Vec::new(),
             entries: Arc::default(),
+            complete: false,
             shown: Shown::default(),
             row_length: Cell::new(1),
             heights: RefCell::default(),
@@ -114,6 +123,9 @@ impl Tab {
             reselect: None,
             flat: false,
             folder_sizes: Arc::default(),
+            entrance: Cell::default(),
+            to_reveal: Cell::default(),
+            title_width: Rc::default(),
         }
     }
 
@@ -126,7 +138,7 @@ impl Tab {
             let old = std::mem::replace(&mut self.path, path);
             self.back.push(old);
             self.forward.clear();
-            self.moved(settings);
+            self.moved(Way::Onward, settings);
         }
     }
 
@@ -136,7 +148,7 @@ impl Tab {
             return false;
         };
         self.forward.push(std::mem::replace(&mut self.path, path));
-        self.moved(settings);
+        self.moved(Way::Back, settings);
         true
     }
 
@@ -145,7 +157,7 @@ impl Tab {
             return false;
         };
         self.back.push(std::mem::replace(&mut self.path, path));
-        self.moved(settings);
+        self.moved(Way::Onward, settings);
         true
     }
 
@@ -156,6 +168,7 @@ impl Tab {
         let child = self.path.file_name().or(shares::share_name(&self.path));
         let child = child.map(|name| name.to_owned());
         self.go(parent, settings);
+        self.entrance.set(Some(Entrance::new(Way::Up)));
         self.reselect = child;
         true
     }
@@ -168,20 +181,23 @@ impl Tab {
         !self.forward.is_empty()
     }
 
-    fn moved(&mut self, settings: &Settings) {
+    fn moved(&mut self, way: Way, settings: &Settings) {
         self.view = view_of(settings, &self.path);
+        self.entrance.set(Some(Entrance::new(way)));
         self.clear();
     }
 
     /// Forgets what was listed.
     pub fn clear(&mut self) {
         self.entries = Arc::default();
+        self.complete = false;
         self.archive = None;
         self.shown = Shown::default();
         self.heights.take();
         self.selected = None;
         self.marked.clear();
         self.reselect = None;
+        self.to_reveal.set(false);
         self.filter.clear();
         self.flat = false;
         self.folder_sizes = Arc::default();
@@ -253,9 +269,17 @@ impl Tab {
             .collect()
     }
 
-    /// Scrolls until the item is visible.
-    pub fn reveal(&self, position: usize) {
-        if position < self.shown.order.len() {
+    /// The selected item has to be visible in the next frame.
+    pub fn reveal(&self) {
+        self.to_reveal.set(true);
+    }
+
+    /// Scrolls to the selected item if that is wanted. Only for drawing: before it, nobody knows
+    /// how many items stand side by side.
+    pub fn follow_reveal(&self) {
+        if self.to_reveal.take()
+            && let Some(position) = self.selected
+        {
             let row = Rows::new(&self.shown, self.row_length.get()).row_of(position);
             // Above the first items is only their title, which would stay out of sight.
             let first = row == 1 && !self.shown.groups.is_empty();
@@ -336,6 +360,10 @@ impl Tab {
             if is_marked {
                 self.marked.insert(position);
             }
+        }
+        if self.selected.is_some() {
+            // From now on the user decides.
+            self.reselect = None;
         }
     }
 }

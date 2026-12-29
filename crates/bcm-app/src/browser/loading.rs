@@ -18,9 +18,10 @@ use crate::archives::{self, Place};
 use crate::group::{Order, Shown};
 use crate::home::is_home;
 use crate::remote;
+use crate::signal::Signal;
 use crate::tab::LoadState;
 
-use super::{Browser, Overlay, POLL_LOADING, SLOW, lock};
+use super::{Browser, Overlay, SLOW, WAIT, lock};
 
 const POLL_CHANGES: Duration = Duration::from_millis(500);
 /// Files in the flat view.
@@ -31,6 +32,8 @@ const NETWORK_REFRESH: Duration = Duration::from_secs(30);
 /// What the listing thread has found so far.
 #[derive(Default)]
 struct Progress {
+    /// Rings for the first entries and at the end.
+    news: Signal,
     entries: Vec<Entry>,
     watcher: Option<Watcher>,
     archive: Option<Place>,
@@ -42,8 +45,8 @@ struct Progress {
 }
 
 impl Browser {
-    /// Lists a tab's folder on the thread of its drive or share. The UI never waits: it
-    /// looks at the progress between frames, and shows the first rows before the end.
+    /// Lists a tab's folder on the thread of its drive or share. The UI never waits: it is
+    /// woken for the first rows and at the end. A folder that was shown lately appears at once.
     pub fn load(&mut self, id: u64, cx: &mut Context<Self>) {
         self.next_id += 1;
         let generation = self.next_id;
@@ -66,6 +69,11 @@ impl Browser {
             return;
         }
         tab.state = LoadState::Loading;
+        self.show_known(id);
+        let Some(tab) = self.tab_by_id(id) else {
+            return;
+        };
+        // Also by the sizes of folders that are known again now.
         let how = tab.arrangement(&settings);
         let network = {
             let (path, flat) = (tab.path.clone(), tab.flat);
@@ -80,6 +88,8 @@ impl Browser {
             return;
         };
 
+        // A refresh keeps the old rows until the new ones are complete.
+        let is_refresh = !tab.entries.is_empty();
         let progress = Arc::new(Mutex::new(Progress::default()));
         let changed = Arc::new(AtomicBool::new(false));
         let job = {
@@ -87,7 +97,9 @@ impl Browser {
             let (progress, changed) = (progress.clone(), changed.clone());
             let (archives, unpacking) = (archives, tab.unpacking.clone());
             let flat = tab.flat;
+            let news = lock(&progress).news.clone();
             move || {
+                let _end = news.at_end();
                 if cancel.is_cancelled() {
                     return;
                 }
@@ -145,7 +157,14 @@ impl Browser {
                     Ok(watcher) => lock(&progress).watcher = Some(watcher),
                     Err(error) => tracing::debug!("not watching: {error}"),
                 }
-                let add = |batch: Vec<Entry>| lock(&progress).entries.extend(batch);
+                let add = |batch: Vec<Entry>| {
+                    let mut progress = lock(&progress);
+                    let first = progress.entries.is_empty();
+                    progress.entries.extend(batch);
+                    if first {
+                        news.ring();
+                    }
+                };
                 let result = match flat {
                     true => files_below(&path, MOST_FLAT, &cancel, add).map(|complete| {
                         if !complete {
@@ -163,10 +182,21 @@ impl Browser {
         if let Err(error) = workers.submit(&tab.path, job) {
             tab.state = LoadState::Failed(error.to_string());
             cx.notify();
+            // A drive can also be busy only for a while. Nothing else would ask again.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SLOW).await;
+                let _ = this.update(cx, |this, cx| {
+                    let tab = this.tab_by_id(id);
+                    if tab.is_some_and(|tab| tab.generation == generation) {
+                        this.load(id, cx);
+                    }
+                });
+            })
+            .detach();
             return;
         }
         cx.spawn(async move |this, cx| {
-            let shown = Self::follow(&this, cx, id, generation, &progress, how).await;
+            let shown = Self::follow(&this, cx, id, generation, &progress, how, is_refresh).await;
             if shown.is_some() {
                 Self::await_change(&this, cx, id, generation, &changed, network).await;
             }
@@ -183,23 +213,19 @@ impl Browser {
         generation: u64,
         progress: &Mutex<Progress>,
         how: Order,
+        is_refresh: bool,
     ) -> Option<()> {
+        let mut shows_rows = is_refresh;
+        let news = lock(progress).news.clone();
         let started = Instant::now();
-        let mut first_shown = false;
         loop {
-            // Check a silent server less often.
-            let pause = if started.elapsed() > SLOW {
-                POLL_CHANGES
-            } else {
-                POLL_LOADING
-            };
-            cx.background_executor().timer(pause).await;
+            news.wait(WAIT, cx).await;
             let (batch, watcher, done, archive, locked, note) = {
                 let mut progress = lock(progress);
                 let done = progress.done.take();
                 let batch = if done.is_some() {
                     std::mem::take(&mut progress.entries)
-                } else if first_shown {
+                } else if shows_rows {
                     Vec::new()
                 } else {
                     progress.entries.clone()
@@ -247,11 +273,14 @@ impl Browser {
                 let tab = this.tab_by_id(id)?;
                 match done {
                     Some(Ok(())) => {
+                        // The user may have scrolled away from the selection since then.
+                        let is_new = !is_refresh || tab.reselect.is_some();
                         tab.show(entries, shown);
                         tab.reselect = None;
+                        tab.complete = true;
                         tab.state = LoadState::Ready;
-                        if let Some(selected) = tab.selected {
-                            tab.reveal(selected);
+                        if is_new {
+                            tab.reveal();
                         }
                         let folder = tab.path.clone();
                         this.look_at_git(folder, cx);
@@ -259,16 +288,21 @@ impl Browser {
                         // The sort order or filter may have changed during the listing.
                         if changed {
                             this.rearrange(id, cx);
+                        } else {
+                            this.keep_known(id);
                         }
                     }
                     Some(Err(error)) => {
                         tab.show(Arc::default(), Shown::default());
+                        tab.complete = false;
                         tab.state = LoadState::Failed(error);
+                        let folder = tab.path.clone();
+                        this.visited.forget(&folder);
                     }
-                    // A refresh keeps the old rows until the new ones are complete.
                     None if !entries.is_empty() && tab.entries.is_empty() => {
                         tab.show(entries, shown);
-                        first_shown = true;
+                        tab.reveal();
+                        shows_rows = true;
                     }
                     None if started.elapsed() > SLOW && tab.state == LoadState::Loading => {
                         tab.state = LoadState::Slow;
@@ -282,6 +316,23 @@ impl Browser {
             if finished {
                 return Some(());
             }
+        }
+    }
+
+    /// Shows what was in the folder the last time, until it is read again.
+    fn show_known(&mut self, id: u64) {
+        let mut tabs = self.panes.iter_mut().flat_map(|pane| &mut pane.tabs);
+        if let Some(tab) = tabs.find(|tab| tab.id == id)
+            && self.visited.show(tab, &self.settings)
+        {
+            tab.reveal();
+        }
+    }
+
+    fn keep_known(&mut self, id: u64) {
+        let mut tabs = self.panes.iter().flat_map(|pane| &pane.tabs);
+        if let Some(tab) = tabs.find(|tab| tab.id == id) {
+            self.visited.keep(tab, &self.settings);
         }
     }
 
@@ -351,6 +402,7 @@ impl Browser {
                     && tab.arrangement(&settings) == wanted
                 {
                     tab.show(entries, shown);
+                    this.keep_known(id);
                     cx.notify();
                 }
             });
@@ -368,5 +420,53 @@ impl Browser {
         for id in ids {
             self.rearrange(id, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::motion_tests::is_in_view;
+    use crate::window_tests::open;
+
+    #[gpui::test]
+    fn the_folder_we_come_from_stays_in_view_while_the_list_grows(cx: &mut TestAppContext) {
+        let mut window = open(cx, &["a.txt"]);
+        let folders = |numbers: std::ops::Range<usize>| -> Vec<Entry> {
+            let name = |at| format!("d{at:03}").into();
+            numbers.map(|at| Entry::folder(name(at))).collect()
+        };
+        let progress = Arc::new(Mutex::new(Progress::default()));
+        lock(&progress).entries = folders(100..200);
+        let (browser, found) = (window.browser.clone(), progress.clone());
+        window.update(|_, cx| {
+            browser.update(cx, |this, cx| {
+                this.next_id += 1;
+                let (generation, settings) = (this.next_id, this.settings.clone());
+                let tab = this.tab_mut();
+                tab.clear();
+                tab.generation = generation;
+                tab.state = LoadState::Loading;
+                tab.reselect = Some("d150".into());
+                let (id, how) = (tab.id, tab.arrangement(&settings));
+                cx.spawn(async move |this, cx| {
+                    Browser::follow(&this, cx, id, generation, &found, how, false).await;
+                })
+                .detach();
+            });
+        });
+        window.wait("the first part", |browser| {
+            browser.tab().selected_name() == Some("d150".into())
+        });
+        assert!(is_in_view(&mut window, "d150"));
+        // The rest comes before it, which moves it down.
+        lock(&progress).entries.extend(folders(0..100));
+        lock(&progress).done = Some(Ok(()));
+        window.wait("the rest", |browser| {
+            browser.tab().state == LoadState::Ready
+        });
+        assert!(is_in_view(&mut window, "d150"));
     }
 }

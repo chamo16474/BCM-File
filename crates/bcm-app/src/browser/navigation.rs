@@ -16,11 +16,13 @@ use gpui::{Context, MouseDownEvent, ScrollStrategy, Window};
 
 use crate::home::{drive_label, is_home};
 use crate::launch;
+use crate::motion::{Entrance, Way};
 use crate::remote;
+use crate::signal::Signal;
 use crate::tab::{Pick, Tab};
 use crate::vault;
 
-use super::{Browser, POLL_LOADING, SLOW, TreeRow, lock};
+use super::{Browser, SLOW, TreeRow, WAIT, lock};
 
 impl Browser {
     pub(super) fn find_places(&mut self, cx: &mut Context<Self>) {
@@ -109,6 +111,7 @@ impl Browser {
 
     pub fn toggle_tree(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         cx.notify();
+        self.motion.turn(&path, cx);
         if self.expanded.remove(&path) {
             return;
         }
@@ -118,9 +121,12 @@ impl Browser {
             ..Default::default()
         };
         let result = Arc::new(Mutex::new(None));
+        let ready = Signal::default();
         let job = {
             let (path, result, remote) = (path.clone(), result.clone(), self.remote.clone());
+            let end = ready.at_end();
             move || {
+                let _end = end;
                 let mut folders = Vec::new();
                 let add = |batch: Vec<Entry>| {
                     folders.extend(batch.into_iter().filter(Entry::is_dir));
@@ -148,7 +154,7 @@ impl Browser {
         cx.spawn(async move |this, cx| {
             let started = Instant::now();
             let names: Result<Vec<String>, String> = loop {
-                cx.background_executor().timer(POLL_LOADING).await;
+                ready.wait(WAIT, cx).await;
                 if let Some(names) = lock(&result).take() {
                     break names;
                 }
@@ -197,6 +203,8 @@ impl Browser {
         let pane = &mut self.panes[self.active_pane];
         pane.active += 1;
         pane.tabs.insert(pane.active, tab);
+        self.motion.open_tab(id, cx);
+        self.show_beside(cx);
         self.load(id, cx);
         self.save(cx);
     }
@@ -217,11 +225,18 @@ impl Browser {
             }
             self.panes.remove(pane);
             self.active_pane = 0;
+            self.motion.close_pane();
         } else {
+            let shown = self.panes[pane].active;
+            let closed = self.panes[pane].tabs.remove(tab);
+            self.motion
+                .close_tab(pane, tab, closed.title_width.get(), cx);
             let pane = &mut self.panes[pane];
-            pane.tabs.remove(tab);
             if pane.active > tab || pane.active == pane.tabs.len() {
                 pane.active -= 1;
+            }
+            if shown == tab {
+                self.show_beside(cx);
             }
         }
         self.show_tab(window, cx);
@@ -234,9 +249,21 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let is_new = self.panes[pane].active != tab;
         self.active_pane = pane;
         self.panes[pane].active = tab;
+        if is_new {
+            self.show_beside(cx);
+        }
         self.show_tab(window, cx);
+    }
+
+    /// Another tab of the active pane is shown now.
+    fn show_beside(&mut self, cx: &Context<Self>) {
+        let tab = self.tab();
+        tab.entrance.set(Some(Entrance::new(Way::Beside)));
+        let id = tab.id;
+        self.motion.switch_tab(id, cx);
     }
 
     /// Runs after another tab or pane became active.
@@ -287,10 +314,7 @@ impl Browser {
 
     pub fn select_and_show(&mut self, position: usize, pick: Pick, cx: &mut Context<Self>) {
         self.select(position, pick, cx);
-        let tab = self.tab();
-        if let Some(selected) = tab.selected {
-            tab.reveal(selected);
-        }
+        self.tab().reveal();
     }
 
     pub fn open_item(&mut self, position: usize, window: &mut Window, cx: &mut Context<Self>) {

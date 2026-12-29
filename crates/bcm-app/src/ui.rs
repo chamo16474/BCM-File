@@ -17,8 +17,8 @@ use bcm_fs::entry::Entry;
 use bcm_fs::shares;
 use gpui::{
     Action, AnyElement, App, Context, Div, KeyBinding, MouseButton, MouseMoveEvent,
-    NavigationDirection, Role, SharedString, Stateful, Window, actions, div, prelude::*, px,
-    transparent_black,
+    NavigationDirection, Role, SharedString, Stateful, Window, actions, canvas, div, prelude::*,
+    px, transparent_black,
 };
 use gpui_component::input::Input;
 use gpui_component::tooltip::Tooltip;
@@ -28,6 +28,7 @@ use crate::browser::{Browser, Overlay};
 use crate::direction::{Directed as _, from_start};
 use crate::home::{home, is_home};
 use crate::language::tr;
+use crate::motion::{Felt, Glow};
 use crate::symbols::symbol;
 use crate::tab::name_of;
 
@@ -217,8 +218,20 @@ pub fn button(
     label: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
+    feeling_button(id, label, Felt::default(), cx)
+}
+
+/// Tells its content how much the mouse is felt.
+pub fn feeling_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    felt: Felt,
+    cx: &App,
+) -> Stateful<Div> {
+    const ROUND: f32 = 6.;
     let label = label.into();
-    let (hover, ring) = (cx.theme().list_hover, cx.theme().ring);
+    let theme = cx.theme();
+    let (hover, ring, muted) = (theme.list_hover, theme.ring, theme.muted_foreground);
     let selector = label.clone();
     let label = tr(label);
     div()
@@ -234,10 +247,14 @@ pub fn button(
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
+        .rounded(px(ROUND))
         .cursor_pointer()
-        .hover(move |style| style.bg(hover))
+        .relative()
+        // The glow draws the color. This only asks for a frame when the mouse comes or goes.
+        .hover(|style| style)
+        .active(move |style| style.bg(hover).text_color(muted))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .child(Glow::new(hover, px(ROUND), felt))
 }
 
 /// Home, and every folder from the drive or server down to `path`, with its name.
@@ -311,8 +328,20 @@ impl Browser {
             .into_any_element()
     }
 
-    fn render_tabs(&self, pane: usize, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tabs(
+        &self,
+        pane: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let active_tab = self.panes[pane].active;
+        // The tabs behind a closed one glide into its place.
+        let gap = self.motion.gap(pane, window, cx);
+        let gap_before = |index: usize| {
+            let gap = gap.filter(|(at, _)| *at == index);
+            gap.map(|(_, width)| div().flex_none().w(width).into_any_element())
+        };
+        let count = self.panes[pane].tabs.len();
         let tabs = self.panes[pane]
             .tabs
             .iter()
@@ -323,7 +352,10 @@ impl Browser {
                 let (hover, background, ring) = (theme.list_hover, self.sheet(cx), theme.ring);
                 let picture = if is_home(&tab.path) { "home" } else { "folder" };
                 let full_path: SharedString = tab.path.to_string_lossy().into_owned().into();
-                div()
+                let opened = self.motion.opened(tab.id, window, cx);
+                let switched = self.motion.switched(tab.id, window, cx);
+                let width = tab.title_width.clone();
+                let title = div()
                     .id(("tab", tab.id as usize))
                     .role(Role::Tab)
                     .aria_label(tab.title())
@@ -341,7 +373,11 @@ impl Browser {
                     .px_2()
                     .rounded_t(px(6.))
                     .cursor_pointer()
-                    .when(active, |tab| tab.bg(background))
+                    .when(active, |tab| tab.bg(background.opacity(switched)))
+                    .relative()
+                    .when(opened < 1., |tab| {
+                        tab.opacity(opened).top(px(6. * (1. - opened)))
+                    })
                     .when(!active, |tab| tab.hover(move |style| style.bg(hover)))
                     .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -366,6 +402,15 @@ impl Browser {
                             }))
                             .child(icon(CLOSE).text_size(px(9.))),
                     )
+                    .child(
+                        canvas(
+                            move |bounds, _, _| width.set(bounds.size.width),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
+                [gap_before(index), Some(title.into_any_element())]
             });
         let tabs = div()
             .id(("tabs", pane))
@@ -376,7 +421,8 @@ impl Browser {
             .min_w_0()
             .px_1()
             .overflow_x_scroll()
-            .children(tabs)
+            .children(tabs.flatten().flatten())
+            .children(gap_before(count))
             .child(
                 button(("new-tab", pane), "New tab", cx)
                     .size(px(32.))
@@ -426,6 +472,7 @@ impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_selection(window, cx);
         self.follow_levels(cx);
+        self.motion.follow_overlay(self.overlay, cx);
         let mut rows: Vec<Div> = Vec::new();
         for pane in 0..self.panes.len() {
             let drawn = self.render_pane(pane, window, cx).into_any_element();

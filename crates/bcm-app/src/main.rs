@@ -30,6 +30,9 @@ mod layout;
 mod layout_tests;
 mod marks;
 mod media;
+mod motion;
+#[cfg(test)]
+mod motion_tests;
 mod network;
 #[cfg(test)]
 mod network_tests;
@@ -46,6 +49,7 @@ mod remote_tests;
 mod repository;
 mod search;
 mod settings_page;
+mod signal;
 mod sizes;
 mod symbols;
 mod tab;

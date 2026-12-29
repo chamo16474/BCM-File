@@ -22,10 +22,11 @@ use gpui::{
 use gpui_component::ActiveTheme;
 use gpui_component::scroll::ScrollableElement;
 
-use crate::browser::{Browser, lock};
+use crate::browser::{Browser, WAIT, lock};
 use crate::direction::{Directed as _, onward};
 use crate::format;
 use crate::remote::is_remote;
+use crate::signal::Signal;
 use crate::sizes::{self, row_height};
 use crate::tab::{Pick, Tab};
 use crate::ui::{empty_space, icon};
@@ -34,7 +35,6 @@ use crate::ui::{empty_space, icon};
 const LEVEL: f32 = 230.;
 /// Parent folders that are kept ready.
 const PARENTS: usize = 6;
-const LOOK: Duration = Duration::from_millis(30);
 const LOOK_AT_SIZES: Duration = Duration::from_millis(200);
 /// Threads that add up folders. More would slow the rest of the computer down.
 const THREADS: usize = 3;
@@ -223,12 +223,15 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let result = Arc::new(Mutex::new(None));
+        let ready = Signal::default();
+        let end = ready.at_end();
         let (folder, place) = (path.clone(), result.clone());
         let how = Arrangement {
             show_hidden: version.1,
             ..Default::default()
         };
         let job = move || {
+            let _end = end;
             if cancel.is_cancelled() {
                 return;
             }
@@ -242,7 +245,7 @@ impl Browser {
         }
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(LOOK).await;
+                ready.wait(WAIT, cx).await;
                 let entries = lock(&result).take();
                 let go_on = this.update(cx, |this, cx| {
                     let level = this.levels.get_mut(&path)?;
@@ -445,7 +448,7 @@ impl Browser {
         let first = selected
             .saturating_sub(fit / 2)
             .min(count.saturating_sub(fit));
-        let strip = self.render_row(pane, first..(first + fit).min(count), &[], cx);
+        let strip = self.render_row(pane, first..(first + fit).min(count), &[], window, cx);
         self.follow_thumbnails(cx);
         let entry = tab.entry(selected);
         let large = entry.map(|entry| match pane == self.active_pane {

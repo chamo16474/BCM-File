@@ -61,6 +61,7 @@ impl Browser {
             appearance::set_backdrop(window, wanted, base);
         }
         self.follow_wallpaper(cx);
+        cx.set_reduce_motion(!self.conditions.allow_motion());
         cx.notify();
     }
 
@@ -93,8 +94,8 @@ impl Browser {
         }
     }
 
-    /// Notices new drives, and changes to the accent color, transparency, contrast and battery
-    /// saver.
+    /// Notices new drives, and changes to the accent color, transparency, contrast, animation
+    /// effects and battery saver.
     pub(super) fn follow_windows(&self, window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             loop {

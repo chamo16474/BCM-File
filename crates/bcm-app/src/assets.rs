@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! The pictures of the buttons in the title bar. The component library asks for them by these
+//! The pictures of the buttons in the title bar, and an arrow that can turn. The component library asks for them by these
 //! names and shows an empty button if nobody has them. Files and folders are in `symbols`.
 
 use std::borrow::Cow;
@@ -20,7 +20,11 @@ macro_rules! picture {
     };
 }
 
-const PICTURES: [(&str, &str); 4] = [
+/// Points to the right.
+pub const ARROW: &str = "icons/arrow.svg";
+
+const PICTURES: [(&str, &str); 5] = [
+    (ARROW, picture!(r#"<path d="M6 3.5l4.5 4.5L6 12.5"/>"#)),
     (
         "icons/window-minimize.svg",
         picture!(r#"<path d="M3 8h10"/>"#),

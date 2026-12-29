@@ -301,8 +301,8 @@ fn a_hundred_thousand_items_in_groups_cost_nothing_per_frame(cx: &mut TestAppCon
     for step in 1..=40 {
         let started = Instant::now();
         change(&mut window, |browser| {
-            browser.tab_mut().pick(step * COUNT / 40, Pick::Only);
-            browser.tab().reveal(step * COUNT / 40 - 1);
+            browser.tab_mut().pick(step * COUNT / 40 - 1, Pick::Only);
+            browser.tab().reveal();
         });
         worst = worst.max(started.elapsed());
     }

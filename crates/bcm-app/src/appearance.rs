@@ -62,6 +62,8 @@ pub struct Conditions {
     pub transparency: bool,
     pub high_contrast: bool,
     pub battery_saver: bool,
+    /// "Animation effects" in the settings of Windows.
+    pub animations: bool,
 }
 
 impl Conditions {
@@ -77,7 +79,13 @@ impl Conditions {
             transparency: transparency_enabled(),
             high_contrast: high_contrast_on(),
             battery_saver: battery_saver_on(),
+            animations: animations_on(),
         }
+    }
+
+    /// Whether anything in the window may move.
+    pub fn allow_motion(self) -> bool {
+        self.animations && !self.battery_saver
     }
 
     /// Why nothing may shine through, in words for the settings.
@@ -346,7 +354,37 @@ fn high_contrast_on() -> bool {
     result.is_ok() && info.dwFlags.contains(HCF_HIGHCONTRASTON)
 }
 
+// Tests see the final state at once, whatever this computer has set, unless they want to see
+// something move.
+#[cfg(test)]
+thread_local! {
+    pub static MOTION_IN_TESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn animations_on() -> bool {
+    MOTION_IN_TESTS.get()
+}
+
+#[cfg(not(test))]
+fn animations_on() -> bool {
+    let mut on = BOOL::from(true);
+    // SAFETY: this query writes one BOOL, and `on` is one.
+    let result = unsafe {
+        SystemParametersInfoW(
+            windows::Win32::UI::WindowsAndMessaging::SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    result.is_err() || on.as_bool()
+}
+
 fn battery_saver_on() -> bool {
+    if cfg!(test) {
+        return false;
+    }
     let mut status = SYSTEM_POWER_STATUS::default();
     // SAFETY: `status` is a valid out pointer.
     let result = unsafe { GetSystemPowerStatus(&mut status) };
@@ -405,8 +443,10 @@ mod tests {
             transparency: true,
             high_contrast: false,
             battery_saver: false,
+            animations: true,
         };
         assert!(good.allow_glass());
+        assert!(good.allow_motion());
         for bad in [
             Conditions {
                 build: 19_045,
@@ -427,6 +467,28 @@ mod tests {
         ] {
             assert!(!bad.allow_glass(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn nothing_moves_without_animation_effects_or_with_the_battery_saver() {
+        let good = Conditions {
+            accent: None,
+            build: GLASS_MIN_BUILD,
+            transparency: false,
+            high_contrast: false,
+            battery_saver: false,
+            animations: true,
+        };
+        assert!(good.allow_motion(), "glass and motion are two things");
+        let off = Conditions {
+            animations: false,
+            ..good
+        };
+        let saving = Conditions {
+            battery_saver: true,
+            ..good
+        };
+        assert!(!off.allow_motion() && !saving.allow_motion());
     }
 
     type Rgb = [f64; 3];

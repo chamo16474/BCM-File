@@ -20,6 +20,7 @@ use crate::tab::name_of;
 use crate::ui::button;
 
 /// What is known about the repository of a folder.
+#[derive(PartialEq)]
 pub struct Repository {
     root: PathBuf,
     branch: String,
@@ -105,11 +106,13 @@ impl Browser {
             });
             let found = work.await;
             let _ = this.update(cx, |this, cx| {
-                match found {
-                    Some(found) => drop(this.git.insert(folder, found)),
-                    None if this.git.remove(&folder).is_none() => return,
-                    None => {}
+                if this.git.get(&folder) == found.as_ref() {
+                    return;
                 }
+                match found {
+                    Some(found) => this.git.insert(folder, found),
+                    None => this.git.remove(&folder),
+                };
                 cx.notify();
             });
         })

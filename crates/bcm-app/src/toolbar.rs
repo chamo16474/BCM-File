@@ -8,17 +8,18 @@ use bcm_core::category::Category;
 use bcm_core::command::Command;
 use bcm_core::settings::{CustomButton, SEPARATOR, SortKey, ToolSize, ViewMode};
 use bcm_fs::shares::is_server;
-use gpui::{AnyElement, App, Context, Div, Stateful, Window, canvas, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Div, Stateful, Window, canvas, div, point, prelude::*, px};
 use gpui_component::ActiveTheme;
 
 use crate::browser::Browser;
-use crate::direction::Directed as _;
+use crate::direction::{Directed as _, is_right_to_left};
 use crate::format;
 use crate::home::{is_home, works_at_home};
 use crate::language::tr;
 use crate::launch;
+use crate::motion::{Felt, Nudge};
 use crate::network;
-use crate::ui::{DOWN, button, command_icon, icon};
+use crate::ui::{DOWN, button, command_icon, feeling_button, icon};
 
 /// Always visible, so that nobody can lose the way back to the settings.
 const NAVIGATION: [Command; 4] = [
@@ -154,12 +155,31 @@ impl Browser {
         }
         let (enabled, on) = (self.is_enabled(command), self.is_on(command));
         let glyph = command_icon(command);
-        self.tool_button(command.id(), label, cx)
+        let felt = Felt::default();
+        let button = feeling_button(command.id(), label, felt.clone(), cx);
+        // The arrows go a little to where they lead.
+        let way = match command {
+            Command::Back if is_right_to_left() => Some(point(1., 0.)),
+            Command::Forward if is_right_to_left() => Some(point(-1., 0.)),
+            Command::Back => Some(point(-1., 0.)),
+            Command::Forward => Some(point(1., 0.)),
+            Command::Up => Some(point(0., -1.)),
+            _ => None,
+        };
+        let glyph = glyph.map(|glyph| {
+            let icon = icon(glyph).debug_selector(|| format!("icon-{}", command.id()));
+            match way.filter(|_| enabled) {
+                Some(way) => Nudge::new(icon, way.map(|side| side * 2.), felt).into_any_element(),
+                None => icon.into_any_element(),
+            }
+        });
+        let only_text = glyph.is_none();
+        self.as_tool(button)
             .when(!enabled, |button| button.opacity(0.4))
             .when(on, |button| button.bg(cx.theme().list_active))
             .on_click(cx.listener(move |this, _, window, cx| this.run(command, window, cx)))
-            .children(glyph.map(icon))
-            .when(labels || glyph.is_none(), |button| {
+            .children(glyph)
+            .when(labels || only_text, |button| {
                 button.child(div().text_sm().child(tr(command.short_title())))
             })
     }
@@ -198,12 +218,17 @@ impl Browser {
         label: String,
         cx: &App,
     ) -> Stateful<Div> {
+        self.as_tool(button(id, label, cx))
+    }
+
+    /// A button in the size that the user has chosen.
+    fn as_tool(&self, button: Stateful<Div>) -> Stateful<Div> {
         let (height, text) = match self.settings.toolbar_size {
             ToolSize::Small => (26., 13.),
             ToolSize::Medium => (32., 16.),
             ToolSize::Large => (42., 21.),
         };
-        button(id, label, cx)
+        button
             .h(px(height))
             .min_w(px(height))
             .px_2()

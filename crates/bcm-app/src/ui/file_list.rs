@@ -344,6 +344,7 @@ impl Browser {
                 }
             },
         };
+        let content = self.enter(tab, content, window, cx);
         let (inside, outside) = (tab.path.clone(), tab.path.clone());
         div()
             .id(("pane", pane))
@@ -356,7 +357,7 @@ impl Browser {
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| this.activate_pane(pane, window, cx)),
             )
-            .child(self.render_tabs(pane, cx))
+            .child(self.render_tabs(pane, window, cx))
             .child(
                 div()
                     .id(("list", pane))
@@ -466,6 +467,7 @@ impl Browser {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let length = self.row_length(pane, window);
         tab.row_length.set(length);
+        tab.follow_reveal();
         let title = sizes::title_height(&self.settings);
         let heights = tab.heights(
             length,
@@ -490,7 +492,9 @@ impl Browser {
                             .filter(|&row| row < rows.count)
                             .map(|row| match rows.row(row) {
                                 Row::Title(group) => this.render_group(pane, group, cx),
-                                Row::Items(items) => this.render_row(pane, items, &columns, cx),
+                                Row::Items(items) => {
+                                    this.render_row(pane, items, &columns, window, cx)
+                                }
                             })
                             .collect::<Vec<_>>();
                         this.follow_thumbnails(cx);
@@ -553,10 +557,10 @@ impl Browser {
         pane: usize,
         items: Range<usize>,
         columns: &[Column],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
-        let in_cloud = self.in_onedrive(&tab.path);
         let mode = tab.view.mode;
         // Every item has the same share of the row, also if the last row is not full.
         let share = match mode {
@@ -568,7 +572,7 @@ impl Browser {
         let row = div().row().w_full().px(px(sizes::EDGE));
         row.children(items.filter_map(|position| {
             let entry = tab.entry(position)?;
-            let item = self.render_item(pane, position, entry, in_cloud, columns, cx);
+            let item = self.render_item(pane, position, entry, columns, window, cx);
             let place = div()
                 .row()
                 .flex_none()
@@ -589,8 +593,8 @@ impl Browser {
         pane: usize,
         position: usize,
         entry: &Entry,
-        in_cloud: bool,
         columns: &[Column],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
@@ -711,6 +715,8 @@ impl Browser {
         let mode = tab.view.mode;
         let size = sizes::picture(&self.settings, mode);
         let small = || self.item_symbol(&tab.path, entry, size);
+        // Beside a text, it is centered.
+        let on_name = !matches!(mode, ViewMode::Tiles | ViewMode::Content);
         let picture = || {
             div()
                 .row()
@@ -718,7 +724,7 @@ impl Browser {
                 .size(px(size))
                 .items_center()
                 .justify_center()
-                .child(self.grid_picture(&tab.path, entry, size))
+                .child(self.grid_picture(&tab.path, entry, size, on_name, window, cx))
         };
         let detail = |text: gpui::SharedString| {
             div()
@@ -827,10 +833,7 @@ impl Browser {
                             Column::Created => cell.child(format::date(entry.created)),
                             Column::Type => cell.child(tr(format::kind(entry))),
                             Column::Size => cell.child(bytes()),
-                            Column::Status if in_cloud => {
-                                cell.child(cloud_status(position, entry, cx))
-                            }
-                            Column::Status => cell,
+                            Column::Status => cell.child(cloud_status(position, entry, cx)),
                         }
                     }))
             }
@@ -848,11 +851,12 @@ impl Browser {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let count = tab.shown.order.len();
         let mut text = match tab.state {
-            LoadState::Loading => tr("Loading...").to_string(),
             LoadState::Slow | LoadState::Failed(_) => String::new(),
-            LoadState::Ready if is_home(&tab.path) => String::new(),
-            LoadState::Ready if count == 1 => tr("1 item").to_string(),
-            LoadState::Ready => tr(format!("{count} items")).to_string(),
+            _ if is_home(&tab.path) => String::new(),
+            // A refresh behind a complete list says nothing.
+            LoadState::Loading if !tab.complete => tr("Loading...").to_string(),
+            _ if count == 1 => tr("1 item").to_string(),
+            _ => tr(format!("{count} items")).to_string(),
         };
         if tab.flat {
             text += &format!("  |  {}", tr("All subfolders"));

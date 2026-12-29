@@ -79,8 +79,9 @@ fn a_file_that_is_only_online_is_read_only_after_a_press(cx: &mut TestAppContext
     rest(&mut window);
     assert!(window.debug_bounds("only-online").is_none());
 
-    // That counts only once, because its space can be freed again.
-    window.select("b.txt");
+    // The button is gone, but the keys still work. That counts only once, because its space
+    // can be freed again.
+    window.simulate_keystrokes("down");
     window.wait("the other file", |browser| shows(browser, "text of b.txt"));
     window.select("a.txt");
     rest(&mut window);
