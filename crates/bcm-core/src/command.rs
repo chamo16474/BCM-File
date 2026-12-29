@@ -122,6 +122,7 @@ commands! {
     JoinParts, "tools.join", "Join the parts of a file", [];
     FindDuplicates, "tools.duplicates", "Find duplicate files...", [];
     MeasureSpace, "tools.space", "Show what uses the space here", [];
+    OrganizeFolder, "tools.organize", "Tidy up this folder with rules...", [];
     CompareFolders, "tools.compare-folders", "Compare and synchronize folders...", [];
     CompareFiles, "tools.compare-files", "Compare two files", [];
     ConvertImages, "tools.images", "Convert, resize or rotate pictures...", [];
@@ -209,6 +210,7 @@ impl Command {
             Self::Shred => "Shred",
             Self::FindDuplicates => "Duplicates",
             Self::MeasureSpace => "Space",
+            Self::OrganizeFolder => "Tidy up",
             Self::CompareFolders => "Compare",
             Self::ConvertImages => "Convert",
             Self::Checksums => "Checksums",

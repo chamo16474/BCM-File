@@ -241,6 +241,8 @@ pub struct Browser {
     pub results_scroll: UniformListScrollHandle,
     pub archives: Archives,
     pub trash: Trash,
+    /// Jobs that are only a part of an action. Who has started them remembers all of it.
+    pub grouped: HashSet<u64>,
     pub remote: Remote,
     /// Copied items that cannot be on the clipboard.
     pub copied: Option<Copied>,
@@ -417,6 +419,7 @@ impl Browser {
             waiting_pages: Vec::new(),
             results_scroll: UniformListScrollHandle::new(),
             archives: Archives::default(),
+            grouped: HashSet::new(),
             // Its own process, so that a full bin does not hold up deleting.
             trash: Trash::new(Arc::new(trash::Windows(Arc::new(Mutex::new(
                 history::shell_client(),
@@ -698,6 +701,9 @@ impl Browser {
             self.form = None;
             self.close_menu();
             self.stop_search();
+            if self.overlay != Overlay::Page && self.back_to_rules(window, cx) {
+                return;
+            }
             // Something that was opened above a recovery key does not close the key.
             if self.overlay == Overlay::Page || !self.shows_key() {
                 self.close_page(window, cx);

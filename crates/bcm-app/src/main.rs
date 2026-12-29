@@ -44,6 +44,9 @@ mod office;
 #[cfg(test)]
 mod online_tests;
 mod operations;
+mod organize;
+#[cfg(test)]
+mod organize_tests;
 mod pages;
 mod picture;
 mod placement;

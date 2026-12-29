@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::Command;
 use crate::merge::{lock_beside, merge};
+use crate::rules::Rule;
 
 /// Of the interface. File names always stay as they are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -401,6 +402,8 @@ pub struct Settings {
     /// Folder path to its own view.
     pub folder_views: BTreeMap<String, FolderView>,
     pub workspaces: Vec<Workspace>,
+    /// For tidying up a folder. They only run after a preview, when the user agrees.
+    pub rules: Vec<Rule>,
     pub session: Session,
 }
 
@@ -476,6 +479,7 @@ impl Default for Settings {
             default_view: FolderView::default(),
             folder_views: BTreeMap::new(),
             workspaces: Vec::new(),
+            rules: Vec::new(),
             session: Session::default(),
         }
     }
@@ -586,6 +590,8 @@ impl Settings {
         profile.folder_views = std::mem::take(&mut self.folder_views);
         profile.session = std::mem::take(&mut self.session);
         profile.workspaces = std::mem::take(&mut self.workspaces);
+        // Nor move files.
+        profile.rules = std::mem::take(&mut self.rules);
         // A profile must not make the user trust a repository.
         profile.git_folders = std::mem::take(&mut self.git_folders);
         *self = profile;

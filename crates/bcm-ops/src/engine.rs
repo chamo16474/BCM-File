@@ -39,6 +39,8 @@ pub struct Operation {
     pub sources: Vec<PathBuf>,
     /// The folder that receives the items. Not used when deleting or undoing.
     pub destination: PathBuf,
+    /// Full new paths of the sources, one for each. Only for moves that rules have planned.
+    pub targets: Vec<PathBuf>,
     /// Only for `Kind::Undo`.
     pub undo: Vec<Change>,
     /// Reads every copy again and compares it with its original.
@@ -51,6 +53,7 @@ impl Operation {
             kind,
             sources,
             destination,
+            targets: Vec::new(),
             undo: Vec::new(),
             verify: false,
         }
@@ -61,6 +64,7 @@ impl Operation {
             kind: Kind::Undo,
             sources: Vec::new(),
             destination: PathBuf::new(),
+            targets: Vec::new(),
             undo: changes,
             verify: false,
         }
@@ -339,12 +343,15 @@ pub fn run(
     if operation.kind == Kind::Undo {
         run.undo(&operation.undo);
     }
-    for source in &operation.sources {
+    for (at, source) in operation.sources.iter().enumerate() {
         let result = match source.file_name() {
             // A drive or share is never copied, moved or deleted as a whole.
             None => fail("this is a drive, not a file or folder"),
             Some(_) if operation.kind == Kind::DeletePermanently => run.delete(source),
-            Some(name) => run.transfer_top(source, &operation.destination, name),
+            Some(name) => match operation.targets.get(at) {
+                Some(target) => run.transfer_to(source, target),
+                None => run.transfer_top(source, &operation.destination, name),
+            },
         };
         if run.note(source, result).is_err() {
             run.report.cancelled = true;

@@ -264,6 +264,7 @@ impl Browser {
             Command::JoinParts => self.join_parts(window, cx),
             Command::FindDuplicates => self.ask_duplicates(window, cx),
             Command::MeasureSpace => self.measure_space(window, cx),
+            Command::OrganizeFolder => self.open_organize(window, cx),
             Command::CompareFolders => self.ask_compare_folders(window, cx),
             Command::CompareFiles => self.compare_files(window, cx),
             Command::RenameWithPlugin => self.ask_plugins(window, cx),
@@ -381,6 +382,7 @@ pub fn works_in_archives(command: Command) -> bool {
             | Command::JoinParts
             | Command::FindDuplicates
             | Command::MeasureSpace
+            | Command::OrganizeFolder
             | Command::CompareFolders
             | Command::CompareFiles
             | Command::ConvertImages

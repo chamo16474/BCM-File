@@ -177,6 +177,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::FindDuplicates => "\u{f413}",
         Command::MeasureSpace => "\u{eb05}",
         Command::CompareFolders | Command::CompareFiles => "\u{e9d9}",
+        Command::OrganizeFolder => "\u{e8cb}",
         Command::ShowBin | Command::EmptyBin => "\u{e74d}",
         Command::RestoreFromBin => "\u{e7a7}",
         Command::ConvertImages => "\u{e91b}",

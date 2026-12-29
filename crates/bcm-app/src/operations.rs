@@ -247,7 +247,7 @@ impl Browser {
             }
             self.queue.forget(job.id);
         }
-        if job.operation.kind != Kind::Undo {
+        if job.operation.kind != Kind::Undo && !self.grouped.remove(&job.id) {
             let mut changes = report.changes.clone();
             let is_deleted = |change: &&Change| matches!(change, Change::Deleted(_));
             let deleted: Vec<Change> = changes.iter().filter(is_deleted).cloned().collect();
@@ -806,6 +806,9 @@ pub fn job_title(operation: &Operation) -> String {
         many => items_text(many.len()),
     };
     let to = name_of(&operation.destination);
+    if !operation.targets.is_empty() {
+        return format!("Tidying up {items}");
+    }
     match operation.kind {
         Kind::Copy => format!("Copying {items} to {to}"),
         Kind::Move => format!("Moving {items} to {to}"),
