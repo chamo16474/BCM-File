@@ -24,3 +24,12 @@
 - `Measure` in `bcm-core` names every size with its limits. Values from a file are brought into these limits.
 - The old setting `density` is read once and becomes the spacing of rows.
 - Thumbnails are made with 192, 320 or 512 pixels. They are now limited by memory, not only by their number.
+
+## Rows and columns (2026-12-29)
+- Titles of groups are 36 pixels high with the usual text, in every view. Before, they were as high as a row of items,
+  because `uniform_list` of GPUI allows only one height. The list is now `v_virtual_list` of gpui-component.
+- `list` of GPUI was not taken: it measures the rows, and knows its whole height only afterwards.
+- The heights are only sums, not measured. `Tab::heights` keeps them until the items, the sizes or the row length change.
+- Columns share the whole width of the list. A cell of the icon views grows to at most 1.4 times its size, the rest
+  becomes a gap. The last row has the same columns, also if it is not full.
+- Low pictures stand on their names, so that the gap above the name is always the same.

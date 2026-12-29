@@ -2,20 +2,22 @@
 
 //! The state of one tab: where it is, where it was, and what is listed.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
-use bcm_core::settings::{FolderView, Settings, SortKey};
+use bcm_core::settings::{FolderView, Settings, SortKey, ViewMode};
 use bcm_fs::arrange::{Arrangement, Key};
 use bcm_fs::entry::Entry;
 use bcm_fs::listing::Cancel;
 use bcm_fs::shares;
 use bcm_fs::watch::Watcher;
 use bcm_ops::Control;
-use gpui::{ScrollStrategy, UniformListScrollHandle};
+use gpui::{Pixels, ScrollStrategy, Size};
+use gpui_component::VirtualListScrollHandle;
 
 use crate::archives::Place;
 use crate::group::{Order, Rows, Shown};
@@ -31,6 +33,9 @@ pub enum LoadState {
     Ready,
     Failed(String),
 }
+
+/// The height of every row, with the row length and the heights it was worked out for.
+type Heights = ((usize, Pixels, Pixels), Rc<Vec<Size<Pixels>>>);
 
 /// What happens to the selection when the keyboard or mouse goes to an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +60,8 @@ pub struct Tab {
     pub shown: Shown,
     /// The number of items side by side when last drawn.
     pub row_length: Cell<usize>,
+    /// Kept until the items change, so that not every frame goes through all rows.
+    heights: RefCell<Option<Heights>>,
     /// The item the keyboard is on, as a position in the shown items.
     pub selected: Option<usize>,
     /// All selected items, as positions in the shown items.
@@ -72,7 +79,7 @@ pub struct Tab {
     pub unpacking: Arc<Control>,
     /// Set if this folder is inside an archive.
     pub archive: Option<Place>,
-    pub scroll: UniformListScrollHandle,
+    pub scroll: VirtualListScrollHandle,
     /// Selected again once listed: a folder we came up from, or the item before a refresh.
     pub reselect: Option<OsString>,
     /// Lists the files of all subfolders instead of the folder itself.
@@ -92,6 +99,7 @@ impl Tab {
             entries: Arc::default(),
             shown: Shown::default(),
             row_length: Cell::new(1),
+            heights: RefCell::default(),
             selected: None,
             marked: BTreeSet::new(),
             anchor: 0,
@@ -102,7 +110,7 @@ impl Tab {
             watcher: None,
             unpacking: Arc::default(),
             archive: None,
-            scroll: UniformListScrollHandle::new(),
+            scroll: VirtualListScrollHandle::new(),
             reselect: None,
             flat: false,
             folder_sizes: Arc::default(),
@@ -170,6 +178,7 @@ impl Tab {
         self.entries = Arc::default();
         self.archive = None;
         self.shown = Shown::default();
+        self.heights.take();
         self.selected = None;
         self.marked.clear();
         self.reselect = None;
@@ -206,6 +215,22 @@ impl Tab {
         }
     }
 
+    /// Selects nothing, so that the folder itself is meant.
+    pub fn pick_none(&mut self) {
+        if self.view.mode == ViewMode::Gallery {
+            // It always shows one item, and that one stays.
+            if let Some(shown) = self.selected {
+                self.pick(shown, Pick::Only);
+            }
+            return;
+        }
+        self.selected = None;
+        self.marked.clear();
+        self.anchor = 0;
+        // A listing that is still running would select it again.
+        self.reselect = None;
+    }
+
     pub fn pick_all(&mut self) {
         self.marked = (0..self.shown.order.len()).collect();
     }
@@ -232,8 +257,25 @@ impl Tab {
     pub fn reveal(&self, position: usize) {
         if position < self.shown.order.len() {
             let row = Rows::new(&self.shown, self.row_length.get()).row_of(position);
+            // Above the first items is only their title, which would stay out of sight.
+            let first = row == 1 && !self.shown.groups.is_empty();
+            let row = if first { 0 } else { row };
             self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         }
+    }
+
+    /// The heights of the rows with `length` items side by side, for the virtual list.
+    pub fn heights(&self, length: usize, title: Pixels, item: Pixels) -> Rc<Vec<Size<Pixels>>> {
+        let wanted = (length, title, item);
+        let mut kept = self.heights.borrow_mut();
+        if let Some((of, heights)) = &*kept
+            && *of == wanted
+        {
+            return heights.clone();
+        }
+        let heights = Rc::new(Rows::new(&self.shown, length).heights(title, item));
+        *kept = Some((wanted, heights.clone()));
+        heights
     }
 
     pub fn selected_name(&self) -> Option<OsString> {
@@ -273,6 +315,7 @@ impl Tab {
         };
         self.entries = entries;
         self.shown = shown;
+        self.heights.take();
         self.selected = None;
         self.marked.clear();
         if current.is_none() && marked.is_empty() {
@@ -402,6 +445,28 @@ mod tests {
         assert_eq!(marked(&tab), [1, 3]);
         tab.pick_all();
         assert_eq!(tab.marked_paths().len(), 4);
+    }
+
+    #[test]
+    fn nothing_is_selected_except_in_the_gallery() {
+        let mut tab = Tab::new(1, r"C:\".into(), &Settings::default());
+        let entries = Arc::new(["a", "b", "c", "d"].map(entry).to_vec());
+        tab.show(entries.clone(), order(&[0, 1, 2, 3]));
+        tab.pick(1, Pick::Only);
+        tab.pick(3, Pick::Range);
+        tab.reselect = Some("c".into());
+        tab.pick_none();
+        assert_eq!((tab.selected, tab.marked.len()), (None, 0));
+        // The end of a refresh selects nothing again.
+        tab.show(entries, order(&[0, 1, 2, 3]));
+        assert_eq!((tab.selected, tab.marked.len()), (None, 0));
+        // A new range begins at the first item.
+        tab.pick(1, Pick::Range);
+        assert_eq!(tab.marked, [0, 1].into());
+
+        tab.view.mode = ViewMode::Gallery;
+        tab.pick_none();
+        assert_eq!((tab.selected, &tab.marked), (Some(1), &[1].into()));
     }
 
     #[test]

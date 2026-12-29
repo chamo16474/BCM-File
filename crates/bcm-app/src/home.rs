@@ -250,7 +250,11 @@ impl Browser {
         });
         let fullness = fullness(drive);
         let full = fullness.is_some_and(|(_, full)| full);
-        let spoken = format!("{name}, {about}");
+        // Not only the color and the sign say that there is little space.
+        let spoken = match full {
+            true => format!("{name}, {} {about}", tr("Almost full:")),
+            false => format!("{name}, {about}"),
+        };
         self.place_tile(("home-drive", index), &drive.root, spoken.into(), width, cx)
             .debug_selector({
                 let root = drive.root.display().to_string();
@@ -265,21 +269,19 @@ impl Browser {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().truncate().text_sm().child(name))
-                    .children(fullness.map(|(used, full)| bar(used, full, cx).w_full().h(px(5.))))
                     .child(
                         div()
                             .row()
                             .items_center()
                             .gap_1()
-                            .text_xs()
-                            .text_color(muted)
-                            // Not only the color says that there is little space.
-                            .when(full, |line| {
-                                line.child(icon(WARNING).text_color(danger))
-                                    .child(div().flex_none().child(tr("Almost full:")))
-                            })
-                            .child(div().min_w_0().truncate().child(about)),
+                            .text_sm()
+                            .child(div().flex_1().min_w_0().truncate().child(name))
+                            .children(full.then(|| icon(WARNING).text_color(danger))),
+                    )
+                    .children(fullness.map(|(used, full)| bar(used, full, cx).w_full().h(px(5.))))
+                    .child(
+                        // The words beside the sign would leave no room for the numbers.
+                        div().truncate().text_xs().text_color(muted).child(about),
                     ),
             )
             .into_any_element()

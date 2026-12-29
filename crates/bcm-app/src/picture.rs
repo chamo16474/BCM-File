@@ -5,14 +5,18 @@
 //! Common picture formats are decoded here, by decoders written in safe Rust. Everything that
 //! needs Windows or an installed program goes to the shell host, which may crash.
 
-use std::io::{BufRead, BufReader, Cursor, Error, ErrorKind, Seek};
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Cursor, Error, ErrorKind, Read as _, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use bcm_core::category::Category;
 use bcm_fs::entry::Entry;
-use bcm_fs::path::open_without_download;
+use bcm_fs::listing::Cancel;
+use bcm_fs::path::{open_without_download, verbatim};
 use bcm_search::content::{read_text, text_in};
 use bcm_shell_host::{Picture, Request, Response};
 use gpui::{RenderImage, SharedString};
@@ -42,6 +46,8 @@ pub enum Way {
     Icon,
     /// The icon of the program that opens files of this type.
     Program,
+    /// The picture that Windows has stored, for files that are only online. Reads nothing.
+    Stored,
     Markdown,
     Text,
     /// The text of an office document. Its thumbnail comes from Windows.
@@ -52,7 +58,12 @@ pub enum Way {
     Unknown,
 }
 
+/// The only place that chooses. All ways except `Stored` and `Program` read the file, so a file
+/// that is only online never gets another one.
 pub fn way(entry: &Entry) -> Way {
+    if entry.is_online_only() {
+        return Way::Stored;
+    }
     let extension = entry.extension().and_then(|e| e.to_str()).unwrap_or("");
     way_of(&extension.to_ascii_lowercase())
 }
@@ -182,7 +193,27 @@ fn lines(text: &str) -> Content {
     Content::Text(Arc::new(lines.collect()))
 }
 
-/// Everything for the preview pane. The caller must not ask for online-only files.
+/// Reads a file from start to end, so that Windows downloads it. Only for a file that the user
+/// wants to have. Returns false if it was stopped.
+pub fn download(path: &Path, cancel: &Cancel, done: &AtomicU64) -> Result<bool, Error> {
+    let long = verbatim(path).ok_or(ErrorKind::InvalidInput)?;
+    let mut file = File::open(OsString::from(&long))?;
+    let mut part = vec![0; 256 << 10];
+    loop {
+        if cancel.is_cancelled() {
+            return Ok(false);
+        }
+        match file.read(&mut part) {
+            Ok(0) => return Ok(true),
+            Ok(count) => done.fetch_add(count as u64, Ordering::Relaxed),
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+    }
+}
+
+/// Everything for the preview pane. Of a file that is only online, this is at most the picture
+/// that Windows has stored.
 pub fn preview(path: &Path, entry: &Entry, page: u32, largest: u32, shell: &Shell) -> Content {
     let text = |markdown: bool| match read_text(path, MOST_TEXT) {
         Ok(Some(text)) if text.is_empty() => Content::Note("This file is empty.".to_owned()),
@@ -222,6 +253,11 @@ pub fn preview(path: &Path, entry: &Entry, page: u32, largest: u32, shell: &Shel
         Way::Icon | Way::Program => match ask(shell, &Request::Icon(path.to_owned(), 256)) {
             Ok((picture, _)) => drawn(picture, None, None),
             Err(_) => Content::Note("There is no preview for this type.".to_owned()),
+        },
+        Way::Stored => match ask(shell, &Request::StoredThumbnail(path.to_owned(), largest)) {
+            Ok((picture, _)) => drawn(picture, None, None),
+            // The icon of the type stands there then.
+            Err(_) => Content::Empty,
         },
         Way::Markdown => text(true),
         Way::Text | Way::Unknown => text(false),
@@ -289,6 +325,10 @@ fn thumbnail(want: &Want, largest: u32, shell: &Shell) -> Option<Arc<RenderImage
         }
         Way::Windows | Way::Office | Way::Music => from_windows().ok()?.0,
         Way::Icon => ask(shell, &Request::Icon(path.clone(), largest)).ok()?.0,
+        Way::Stored => {
+            let request = Request::StoredThumbnail(path.clone(), largest);
+            ask(shell, &request).ok()?.0
+        }
         Way::Program => {
             let ending = path.to_string_lossy().trim_start_matches('*').to_owned();
             ask(shell, &Request::AppIcon(ending, largest)).ok()?.0
@@ -307,6 +347,8 @@ pub struct Key {
     pub size: u64,
     /// The longer side of the picture.
     pub pixels: u32,
+    /// Only online. After a download there can be a better picture.
+    pub online: bool,
 }
 
 impl Key {
@@ -316,11 +358,19 @@ impl Key {
             modified: entry.modified,
             size: entry.size,
             pixels: THUMBNAIL_SIZE,
+            online: entry.is_online_only(),
         }
     }
 
     pub fn sized(self, pixels: u32) -> Self {
         Self { pixels, ..self }
+    }
+
+    pub fn after_download(self) -> Self {
+        Self {
+            online: false,
+            ..self
+        }
     }
 
     pub fn is_type(&self) -> bool {
@@ -334,6 +384,7 @@ impl Key {
             modified: 0,
             size: 0,
             pixels: THUMBNAIL_SIZE,
+            online: false,
         }
     }
 }
@@ -476,6 +527,64 @@ mod tests {
         assert_eq!(way(&entry("README.md")), Way::Markdown);
         assert_eq!(way(&entry("a.rs")), Way::Text);
         assert_eq!(way(&entry("LICENSE")), Way::Unknown);
+    }
+
+    #[test]
+    fn files_that_are_only_online_are_never_read() {
+        const OFFLINE: u32 = 0x1000;
+        const PINNED: u32 = 0x8_0000;
+        const UNPINNED: u32 = 0x10_0000;
+        const RECALL_ON_OPEN: u32 = 0x4_0000;
+        const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+        const REPARSE_POINT: u32 = 0x400;
+        let names = [
+            "a.jpg", "a.pdf", "a.mp4", "a.mp3", "a.docx", "a.md", "a.txt", "a.exe", "a.lnk",
+            "a.ico", "a.ttf", "a.svg", "a",
+        ];
+        for name in names {
+            // As in the cloud: a placeholder has a reparse point, which is no link.
+            let mut cloud = entry(name);
+            cloud.attributes = REPARSE_POINT;
+            cloud.reparse_tag = 0x9000_601a;
+            assert!(!cloud.is_link());
+            let local = way(&cloud);
+            assert_ne!(local, Way::Stored, "{name}");
+            for online in [OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS] {
+                for wish in [0, PINNED, UNPINNED] {
+                    let attributes = REPARSE_POINT | online | wish;
+                    let online = Entry {
+                        attributes,
+                        ..cloud.clone()
+                    };
+                    assert_eq!(way(&online), Way::Stored, "{name} {attributes:x}");
+                    // After a download, the picture is made anew.
+                    let folder = Path::new(r"C:\x");
+                    assert_ne!(Key::new(folder, &online), Key::new(folder, &cloud));
+                }
+            }
+            for wish in [PINNED, UNPINNED] {
+                let attributes = REPARSE_POINT | wish;
+                let kept = Entry {
+                    attributes,
+                    ..cloud.clone()
+                };
+                assert_eq!(way(&kept), local, "{name} {attributes:x}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_download_reads_everything_and_can_be_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.bin");
+        std::fs::write(&path, vec![7; 600_000]).unwrap();
+        let (cancel, done) = (Cancel::default(), AtomicU64::new(0));
+        assert!(download(&path, &cancel, &done).unwrap());
+        assert_eq!(done.load(Ordering::Relaxed), 600_000);
+        cancel.cancel();
+        assert!(!download(&path, &cancel, &done).unwrap());
+        assert_eq!(done.load(Ordering::Relaxed), 600_000);
+        assert!(download(&folder.path().join("gone"), &Cancel::default(), &done).is_err());
     }
 
     #[test]

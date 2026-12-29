@@ -60,6 +60,18 @@ fn lists_every_valid_name_with_its_details() {
 }
 
 #[test]
+fn a_folder_is_described_like_in_the_listing_above_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["plain", "ends with dot."] {
+        std::fs::create_dir(long(dir.path()).join(name)).unwrap();
+        let folder = Entry::of_folder(&dir.path().join(name)).unwrap();
+        assert!(folder.is_dir());
+        assert_eq!(folder, read(dir.path())[&OsString::from(name)]);
+    }
+    assert!(Entry::of_folder(&dir.path().join("missing")).is_err());
+}
+
+#[test]
 fn lists_paths_longer_than_260_characters() {
     let dir = tempfile::tempdir().unwrap();
     let mut plain = dir.path().to_owned();

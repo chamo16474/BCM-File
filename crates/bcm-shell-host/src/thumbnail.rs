@@ -3,6 +3,7 @@
 //! Pictures of files from Windows: videos, documents and every type that an installed
 //! program knows. Such programs can crash, which ends only this process.
 
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 
 use bcm_shell_host::wire::Picture;
@@ -11,13 +12,55 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
     DeleteObject, GetDIBits, GetObjectW, HBITMAP,
 };
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::{
-    BHID_ThumbnailHandler, IShellItem, IShellItemImageFactory, IThumbnailProvider,
-    SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
-    SIIGBF_THUMBNAILONLY, WTS_ALPHATYPE,
+    BHID_ThumbnailHandler, ISharedBitmap, IShellItem, IShellItemImageFactory, IThumbnailCache,
+    IThumbnailProvider, LocalThumbnailCache, SHCreateItemFromParsingName, SIIGBF,
+    SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY, WTS_ALPHATYPE, WTS_INCACHEONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 use windows::core::{HSTRING, Result};
+
+/// Whether reading this file now would download it. Looks only at the attributes. The app has
+/// them from a listing, and the file can have changed since then.
+pub fn is_online_only(path: &Path) -> bool {
+    let online = FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 | FILE_ATTRIBUTE_OFFLINE.0;
+    // Names such as "shell:AppsFolder\..." are no files.
+    std::fs::metadata(path).is_ok_and(|file| file.file_attributes() & online != 0)
+}
+
+/// The picture that Windows has stored for this file. `WTS_INCACHEONLY` never extracts one, so
+/// the file is not read. Fails if there is none.
+pub fn stored(path: &Path, size: u32) -> Result<Picture> {
+    /// The most that Windows accepts.
+    const LARGEST: u32 = 1024;
+    /// Windows can have only a smaller one than wanted.
+    const SMALLER: [u32; 2] = [256, 96];
+    let size = size.min(LARGEST);
+    // SAFETY: the name is null-terminated and lives through the call. COM is initialized on
+    // this thread.
+    let (item, cache): (IShellItem, IThumbnailCache) = unsafe {
+        (
+            SHCreateItemFromParsingName(&HSTRING::from(path), None)?,
+            CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER)?,
+        )
+    };
+    let look = |size: u32| -> Result<Picture> {
+        let mut found: Option<ISharedBitmap> = None;
+        // SAFETY: both objects are alive, and `found` lives through the call. The bitmap
+        // belongs to `found`, which releases it after its last use here.
+        unsafe {
+            cache.GetThumbnail(&item, size, WTS_INCACHEONLY, Some(&mut found), None, None)?;
+            let found = found.ok_or(E_FAIL)?;
+            pixels(found.GetSharedBitmap()?).map(straight)
+        }
+    };
+    let smaller = SMALLER.into_iter().filter(|smaller| *smaller < size);
+    smaller.fold(look(size), |found, size| found.or_else(|_| look(size)))
+}
 
 /// Fails if there is no picture. The caller must not ask for files that are only online,
 /// because reading them would download them.

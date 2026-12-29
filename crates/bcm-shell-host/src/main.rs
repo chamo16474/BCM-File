@@ -99,6 +99,12 @@ const BATCH: usize = 200;
 /// Answers after every batch, so that the app sees progress and knows what was done if this
 /// process ends in the middle.
 fn handle(request: Request) {
+    // The app does not ask for these. But OneDrive can free the space of a file at any time.
+    if request.reads().is_some_and(thumbnail::is_online_only) {
+        send(&Response::Failed("the file is only online".to_owned()));
+        send(&Response::Done);
+        return;
+    }
     match request {
         Request::Recycle(paths) => {
             for some in paths.chunks(BATCH) {
@@ -149,6 +155,7 @@ fn handle(request: Request) {
             }
         }
         Request::Thumbnail(path, size) => send_picture(thumbnail::read(&path, size)),
+        Request::StoredThumbnail(path, size) => send_picture(thumbnail::stored(&path, size)),
         Request::Icon(path, size) => send_picture(thumbnail::icon(&path, size)),
         Request::AppIcon(ending, size) => send_picture(apps::default_icon(&ending, size)),
         // It can ask for a password, so this thread must go on. The app waits for the answer,

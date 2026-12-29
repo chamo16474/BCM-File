@@ -16,19 +16,19 @@ use bcm_fs::shares::is_server;
 use bcm_fs::{places, walk};
 use bcm_ops::sizes::total;
 use gpui::{
-    AnyElement, Context, Role, ScrollEvent, ScrollStrategy, UniformListScrollHandle, Window, div,
-    prelude::*, px, uniform_list,
+    AnyElement, Context, MouseButton, Role, ScrollEvent, ScrollStrategy, UniformListScrollHandle,
+    Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::scroll::ScrollableElement;
 
 use crate::browser::{Browser, lock};
-use crate::direction::Directed as _;
+use crate::direction::{Directed as _, onward};
 use crate::format;
 use crate::remote::is_remote;
 use crate::sizes::{self, row_height};
 use crate::tab::{Pick, Tab};
-use crate::ui::icon;
+use crate::ui::{empty_space, icon};
 
 /// The width of one folder in the column view.
 const LEVEL: f32 = 230.;
@@ -283,6 +283,7 @@ impl Browser {
         let Some(level) = self.levels.get(path) else {
             return div().into_any_element();
         };
+        let is_parent = child.is_some();
         let child = child.map(|child| child.to_string_lossy().to_lowercase());
         let scroll = level.scroll.clone();
         let folder = path.to_owned();
@@ -316,12 +317,22 @@ impl Browser {
                             .h(row_height(&this.settings))
                             .text_size(sizes::file_text(&this.settings))
                             .w_full()
-                            .px_2()
+                            // Like the rows of the list beside it, which have a border.
+                            .px(px(5.))
                             .rounded(px(6.))
                             .cursor_pointer()
                             .when(entry.is_hidden(), |row| row.opacity(0.6))
                             .when(on_way, |row| row.bg(active))
                             .when(!on_way, |row| row.hover(move |style| style.bg(hover)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, window, cx| {
+                                    // The space around it would select nothing.
+                                    cx.stop_propagation();
+                                    this.activate_pane(pane, window, cx);
+                                    this.focus_list(window, cx);
+                                }),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.activate_pane(pane, window, cx);
                                 if is_dir {
@@ -333,8 +344,7 @@ impl Browser {
                             .child(this.item_symbol(&folder, entry, size))
                             .child(div().flex_1().min_w_0().truncate().child(name))
                             .children(
-                                is_dir
-                                    .then(|| icon("\u{e76c}").text_size(px(9.)).text_color(muted)),
+                                is_dir.then(|| icon(onward()).text_size(px(9.)).text_color(muted)),
                             )
                     })
                     .collect();
@@ -346,6 +356,8 @@ impl Browser {
             .relative()
             .size_full()
             .p_1()
+            // The folder beside the list is the selected one, which stays.
+            .when(is_parent, |level| empty_space(level, pane, cx))
             .child(rows.track_scroll(&scroll).size_full())
             .vertical_scrollbar(&scroll)
             .into_any_element()
@@ -405,8 +417,8 @@ impl Browser {
             .map(|own| match after {
                 Some(_) => own.flex_none().w(px(LEVEL)),
                 None => own.flex_1(),
-            })
-            .child(self.render_items(pane, window, cx));
+            });
+        let own = empty_space(own, pane, cx).child(self.render_items(pane, window, cx));
         div()
             .row()
             .flex_1()
@@ -467,7 +479,7 @@ impl Browser {
                         let next = if down { at + 1 } else { at.saturating_sub(1) };
                         this.select(next, Pick::Only, cx);
                     }))
-                    .child(strip.justify_center()),
+                    .child(empty_space(strip.justify_center(), pane, cx)),
             )
             .into_any_element()
     }

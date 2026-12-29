@@ -26,12 +26,16 @@ mod inside;
 mod language;
 mod launch;
 mod layout;
+#[cfg(test)]
+mod layout_tests;
 mod marks;
 mod media;
 mod network;
 #[cfg(test)]
 mod network_tests;
 mod office;
+#[cfg(test)]
+mod online_tests;
 mod operations;
 mod pages;
 mod picture;

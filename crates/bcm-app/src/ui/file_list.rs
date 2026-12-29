@@ -13,11 +13,12 @@ use bcm_fs::places::DriveKind;
 use bcm_fs::shares::{is_server, server_of};
 use gpui::{
     AnyElement, App, Context, Div, ExternalPaths, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Role, Window, div, prelude::*, px, transparent_black, uniform_list,
+    Pixels, Role, Stateful, Window, div, prelude::*, px, relative, transparent_black,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::tooltip::Tooltip;
+use gpui_component::v_virtual_list;
 
 use crate::browser::{Browser, Overlay};
 use crate::context::About;
@@ -86,30 +87,30 @@ fn fitting_columns(columns: &[Column], width: f32, stretch: f32) -> Vec<Column> 
 }
 
 impl Browser {
+    /// How wide the list of a pane is, inside its border.
     pub fn pane_width(&self, pane: usize, window: &Window) -> f32 {
-        let sidebar = if self.settings.show_sidebar {
-            self.settings.sidebar_width as f32
-        } else {
-            0.
-        };
-        let preview = match self.settings.show_preview {
-            true => self.settings.preview_width as f32 + 8.,
+        const RESIZER: f32 = 5.;
+        const GAP: f32 = 4.;
+        const BORDERS: f32 = 2.;
+        let sidebar = match self.settings.show_sidebar {
+            true => self.settings.sidebar_width as f32 + RESIZER,
             false => 0.,
         };
-        // Leaves room for the borders and the scrollbar.
-        (f32::from(window.viewport_size().width) - sidebar - preview)
-            / self.pane_place(pane).columns as f32
-            - 24.
+        let preview = match self.settings.show_preview {
+            true => self.settings.preview_width as f32 + RESIZER,
+            false => 0.,
+        };
+        let columns = self.pane_place(pane).columns as f32;
+        // One gap is at the edge of the window, the others are between the panes.
+        let panes = f32::from(window.viewport_size().width) - sidebar - preview - columns * GAP;
+        (panes / columns - BORDERS).floor()
     }
 
     /// The number of items side by side in a pane.
     pub fn row_length(&self, pane: usize, window: &Window) -> usize {
         let shown = &self.panes[pane];
         let mode = shown.tabs[shown.active].view.mode;
-        match sizes::item_width(&self.settings, mode) {
-            Some(item) => (self.pane_width(pane, window) / item).max(1.) as usize,
-            None => 1,
-        }
+        sizes::row_length(&self.settings, mode, self.pane_width(pane, window))
     }
 
     fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -328,6 +329,7 @@ impl Browser {
                 })
                 .into_any_element(),
             None if at_home => self.render_home(pane, window, cx),
+            // The gallery and the columns have other parts too, so they mark their empty space.
             None => match tab.view.mode {
                 ViewMode::Gallery => self.render_gallery(pane, window, cx),
                 ViewMode::Columns
@@ -335,7 +337,11 @@ impl Browser {
                 {
                     self.render_columns(pane, window, cx)
                 }
-                _ => self.render_items(pane, window, cx),
+                _ => {
+                    let items = self.render_items(pane, window, cx);
+                    let space = div().flex().flex_1().flex_col().min_h_0();
+                    empty_space(space, pane, cx).child(items).into_any_element()
+                }
             },
         };
         let (inside, outside) = (tab.path.clone(), tab.path.clone());
@@ -459,18 +465,24 @@ impl Browser {
     pub fn render_items(&self, pane: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let length = self.row_length(pane, window);
-        let rows = Rows::new(&tab.shown, length);
         tab.row_length.set(length);
+        let title = sizes::title_height(&self.settings);
+        let heights = tab.heights(
+            length,
+            title,
+            sizes::item_height(&self.settings, tab.view.mode),
+        );
         let scroll = tab.scroll.clone();
         div()
             .flex_1()
             .min_h_0()
             .relative()
             .child(
-                uniform_list(
+                v_virtual_list(
+                    cx.entity(),
                     ("files", tab.id as usize),
-                    rows.count,
-                    cx.processor(move |this, range: Range<usize>, window, cx| {
+                    heights,
+                    move |this, range: Range<usize>, window, cx| {
                         let tab = &this.panes[pane].tabs[this.panes[pane].active];
                         let rows = Rows::new(&tab.shown, length);
                         let columns = this.shown_columns(pane, window);
@@ -483,7 +495,7 @@ impl Browser {
                             .collect::<Vec<_>>();
                         this.follow_thumbnails(cx);
                         drawn
-                    }),
+                    },
                 )
                 .track_scroll(&scroll)
                 .size_full(),
@@ -500,30 +512,35 @@ impl Browser {
             columns.retain(|column| *column != Column::Status);
         }
         let stretch = sizes::stretch(&self.settings);
-        fitting_columns(&columns, self.pane_width(pane, window), stretch)
+        // Without the edges and the gap beside the name.
+        let width = self.pane_width(pane, window) - 16.;
+        fitting_columns(&columns, width, stretch)
     }
 
-    /// As high as the other rows, which the virtual list requires.
+    /// The title of a group. The free space is above it, because it belongs to what is below.
     fn render_group(&self, pane: usize, group: usize, cx: &mut Context<Self>) -> Div {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let groups = &tab.shown.groups;
         let end = groups.get(group + 1);
         let end = end.map_or(tab.shown.order.len(), |next| next.start);
-        let height = sizes::item_height(&self.settings, tab.view.mode);
         let title = groups[group].title.clone();
         let count = end - groups[group].start;
         div()
             .row()
             .w_full()
-            .h(height)
-            .px_3()
-            .pb_1()
+            .h(sizes::title_height(&self.settings))
+            .debug_selector(|| format!("title-{title}"))
+            // Above the pictures of the items.
+            .px(px(10.))
+            .pb(px(5.))
             .gap_2()
             .items_end()
-            .text_sm()
+            .text_size(sizes::file_text(&self.settings))
             .text_color(cx.theme().muted_foreground)
             .child(
                 div()
+                    .min_w_0()
+                    .truncate()
                     .text_color(cx.theme().foreground)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(tr(title)),
@@ -540,10 +557,30 @@ impl Browser {
     ) -> Div {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let in_cloud = self.in_onedrive(&tab.path);
-        let row = div().row().w_full().px_1();
+        let mode = tab.view.mode;
+        // Every item has the same share of the row, also if the last row is not full.
+        let share = match mode {
+            ViewMode::Gallery => px(sizes::cell(&self.settings, mode).width).into(),
+            _ => relative(1. / tab.row_length.get() as f32),
+        };
+        let (beside, below) = sizes::gaps(&self.settings, mode);
+        let widest = sizes::widest(&self.settings, mode);
+        let row = div().row().w_full().px(px(sizes::EDGE));
         row.children(items.filter_map(|position| {
             let entry = tab.entry(position)?;
-            Some(self.render_item(pane, position, entry, in_cloud, columns, cx))
+            let item = self.render_item(pane, position, entry, in_cloud, columns, cx);
+            let place = div()
+                .row()
+                .flex_none()
+                .w(share)
+                .h(sizes::item_height(&self.settings, mode))
+                .justify_center()
+                .px(px(beside / 2.))
+                .py(px(below / 2.));
+            let item = item
+                .size_full()
+                .when_some(widest, |item, w| item.max_w(px(w)));
+            Some(place.child(item))
         }))
     }
 
@@ -555,7 +592,7 @@ impl Browser {
         in_cloud: bool,
         columns: &[Column],
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
         let theme = cx.theme();
         let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
@@ -594,6 +631,8 @@ impl Browser {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // The space around it would select nothing.
+                    cx.stop_propagation();
                     this.activate_pane(pane, window, cx);
                     this.focus_list(window, cx);
                     let pick = if event.modifiers.shift {
@@ -693,21 +732,20 @@ impl Browser {
             Some(size) if entry.is_dir() => format::bytes(*size),
             _ => format::size(entry),
         };
-        let height = sizes::item_height(&self.settings, mode);
-        let width = sizes::item_width(&self.settings, mode).unwrap_or_default();
         let stretch = sizes::stretch(&self.settings);
         match mode {
             ViewMode::Grid | ViewMode::Large | ViewMode::ExtraLarge | ViewMode::Gallery => {
                 let cell = sizes::cell(&self.settings, mode);
                 item.flex_col()
-                    .justify_center()
-                    .gap_1()
-                    .w(px(cell.width))
-                    .h(px(cell.height))
-                    .child(picture())
+                    // The border counts too.
+                    .py(px(sizes::AROUND - 1.))
+                    .gap(px(sizes::AROUND))
+                    // A low picture stands on its name, like all others.
+                    .child(picture().items_end())
                     .child(
                         div()
                             .row()
+                            .flex_none()
                             .w_full()
                             // Names begin at the same height, also if some need more lines.
                             .h(px(cell.lines as f32 * cell.line_height))
@@ -726,13 +764,8 @@ impl Browser {
                             ),
                     )
             }
-            ViewMode::List | ViewMode::Small => item
-                .gap_2()
-                .w(px(width))
-                .h(height)
-                .child(small())
-                .child(label()),
-            ViewMode::Tiles => item.gap_2().w(px(width)).h(height).child(picture()).child(
+            ViewMode::List | ViewMode::Small => item.gap_2().child(small()).child(label()),
+            ViewMode::Tiles => item.gap_2().child(picture()).child(
                 div()
                     .flex()
                     .flex_col()
@@ -749,8 +782,6 @@ impl Browser {
             ),
             ViewMode::Content => item
                 .gap_3()
-                .w_full()
-                .h(height)
                 .child(picture())
                 .child(
                     div()
@@ -767,47 +798,43 @@ impl Browser {
                         .flex_col()
                         .flex_none()
                         .w(column_width(Column::Modified, stretch))
-                        .child(detail(format::date(entry.modified).into()))
-                        .child(detail(bytes().into())),
+                        // Ends where the last column of the details ends.
+                        .pad_end(px(12.))
+                        .child(detail(format::date(entry.modified).into()).text_end())
+                        .child(detail(bytes().into()).text_end()),
                 ),
-            ViewMode::Columns => item
-                .gap_2()
-                .w_full()
-                .h(height)
-                .child(small())
-                .child(label())
-                .children(
-                    entry
-                        .is_dir()
-                        .then(|| icon(onward()).text_size(px(9.)).text_color(muted)),
-                ),
-            ViewMode::Details => item
-                .gap_2()
-                .w_full()
-                .h(height)
-                .child(small())
-                .child(label())
-                .children(columns.iter().map(|&column| {
-                    let cell = div()
-                        .flex_none()
-                        .w(column_width(column, stretch))
-                        .truncate()
-                        .text_size(sizes::column_text(&self.settings))
-                        .text_color(quiet)
-                        .when(column == Column::Size, |cell| {
-                            cell.text_end().pad_end(px(12.))
-                        });
-                    match column {
-                        Column::Modified => cell.child(format::date(entry.modified)),
-                        Column::Created => cell.child(format::date(entry.created)),
-                        Column::Type => cell.child(tr(format::kind(entry))),
-                        Column::Size => cell.child(bytes()),
-                        Column::Status if in_cloud => cell.child(cloud_status(position, entry, cx)),
-                        Column::Status => cell,
-                    }
-                })),
+            ViewMode::Columns => item.gap_2().child(small()).child(label()).children(
+                entry
+                    .is_dir()
+                    .then(|| icon(onward()).text_size(px(9.)).text_color(muted)),
+            ),
+            ViewMode::Details => {
+                item.gap_2()
+                    .child(small())
+                    .child(label())
+                    .children(columns.iter().map(|&column| {
+                        let cell = div()
+                            .flex_none()
+                            .w(column_width(column, stretch))
+                            .truncate()
+                            .text_size(sizes::column_text(&self.settings))
+                            .text_color(quiet)
+                            .when(column == Column::Size, |cell| {
+                                cell.text_end().pad_end(px(12.))
+                            });
+                        match column {
+                            Column::Modified => cell.child(format::date(entry.modified)),
+                            Column::Created => cell.child(format::date(entry.created)),
+                            Column::Type => cell.child(tr(format::kind(entry))),
+                            Column::Size => cell.child(bytes()),
+                            Column::Status if in_cloud => {
+                                cell.child(cloud_status(position, entry, cx))
+                            }
+                            Column::Status => cell,
+                        }
+                    }))
+            }
         }
-        .into_any_element()
     }
 
     /// Tags and so on of one item. Folders without marks cost one look into a table.
@@ -867,6 +894,21 @@ impl Browser {
                     .child(tr(message))
             }))
     }
+}
+
+/// Selects nothing when it is pressed where no item is. Items keep the press for themselves.
+pub fn empty_space(space: Div, pane: usize, cx: &mut Context<Browser>) -> Div {
+    // With the right button, the menu of the folder opens after this.
+    let buttons = [MouseButton::Left, MouseButton::Right];
+    buttons.into_iter().fold(space, |space, button| {
+        let press = move |this: &mut Browser,
+                          event: &MouseDownEvent,
+                          window: &mut Window,
+                          cx: &mut Context<Browser>| {
+            this.press_empty(pane, event, window, cx);
+        };
+        space.on_mouse_down(button, cx.listener(press))
+    })
 }
 
 fn cloud_status(position: usize, entry: &Entry, cx: &App) -> impl IntoElement {

@@ -14,7 +14,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::input::Input;
 use gpui_component::tooltip::Tooltip;
 
-use crate::browser::Browser;
+use crate::browser::{Browser, PlaceMark};
 use crate::context::About;
 use crate::direction::{self, Directed as _, onward};
 use crate::drag::Dragged;
@@ -47,15 +47,41 @@ struct Place {
     used: Option<(f32, bool, String, String)>,
 }
 
+impl Place {
+    fn mark(&self, position: usize) -> PlaceMark {
+        PlaceMark {
+            position,
+            section: self.section,
+            depth: self.depth,
+            path: self.path.clone(),
+        }
+    }
+
+    fn is_marked(&self, mark: &PlaceMark) -> bool {
+        (self.section, self.depth, &self.path) == (mark.section, mark.depth, &mark.path)
+    }
+}
+
 impl Browser {
     /// Every line of the sidebar, from top to bottom, that matches its filter.
     fn places(&self, cx: &App) -> Vec<Place> {
         let filter = self.sidebar_input.read(cx).value().to_lowercase();
         let recent = &self.settings.recent[..self.settings.recent.len().min(RECENT_SHOWN)];
-        let groups = [
-            ("Favorites", "star", &self.settings.favorites[..]),
-            ("Recent", "clock", recent),
-        ];
+        let folders = |section, symbol, paths: &[PathBuf]| -> Vec<Place> {
+            let paths = paths.iter().enumerate();
+            paths
+                .map(|(index, path)| Place {
+                    section,
+                    index,
+                    symbol,
+                    label: name_of(path),
+                    path: path.clone(),
+                    depth: 0,
+                    expanded: None,
+                    used: None,
+                })
+                .collect()
+        };
         // Without a heading, above everything else.
         let mut places = vec![Place {
             section: "",
@@ -82,18 +108,7 @@ impl Browser {
                     used: None,
                 }),
         );
-        for (section, symbol, paths) in groups {
-            places.extend(paths.iter().enumerate().map(|(index, path)| Place {
-                section,
-                index,
-                symbol,
-                label: name_of(path),
-                path: path.clone(),
-                depth: 0,
-                expanded: None,
-                used: None,
-            }));
-        }
+        places.extend(folders("Favorites", "star", &self.settings.favorites));
         for (index, row) in self.tree_rows().into_iter().enumerate() {
             let drive = self.drives.iter().find(|drive| drive.root == row.path);
             let symbol = match drive {
@@ -124,8 +139,19 @@ impl Browser {
                 }),
             });
         }
+        places.extend(folders("Recent", "clock", recent));
         places.retain(|place| filter.is_empty() || place.label.to_lowercase().contains(&filter));
         places
+    }
+
+    /// Where the marked line is now. Folders that open and new drives move the lines below them.
+    fn marked_place(&self, places: &[Place]) -> usize {
+        let was = self.place.position;
+        (0..places.len())
+            .filter(|&at| places[at].is_marked(&self.place))
+            // One folder can be two of the known folders.
+            .min_by_key(|at| at.abs_diff(was))
+            .unwrap_or(was.min(places.len().saturating_sub(1)))
     }
 
     fn on_tree_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -133,7 +159,7 @@ impl Browser {
             return;
         }
         let places = self.places(cx);
-        let at = self.place.min(places.len().saturating_sub(1));
+        let at = self.marked_place(&places);
         let Some(place) = places.get(at) else {
             return;
         };
@@ -168,13 +194,14 @@ impl Browser {
             }
             _ => return,
         };
-        self.place = target.min(places.len() - 1);
+        let target = target.min(places.len() - 1);
+        self.place = places[target].mark(target);
         // Headings take a place in the scrolled column too.
-        let headings = places[..=self.place]
+        let headings = places[..=target]
             .chunk_by(|a, b| a.section == b.section)
             .filter(|group| !group[0].section.is_empty())
             .count();
-        self.tree_scroll.scroll_to_item(self.place + headings);
+        self.tree_scroll.scroll_to_item(target + headings);
         cx.stop_propagation();
         cx.notify();
     }
@@ -186,7 +213,7 @@ impl Browser {
     ) -> impl IntoElement {
         let focused = self.tree_focus.is_focused(window);
         let places = self.places(cx);
-        let current = self.place.min(places.len().saturating_sub(1));
+        let current = self.marked_place(&places);
         let mut items: Vec<AnyElement> = Vec::new();
         let mut section = "";
         for (position, place) in places.into_iter().enumerate() {
@@ -236,6 +263,7 @@ impl Browser {
     ) -> AnyElement {
         let theme = cx.theme();
         let (hover, active, ring) = (theme.list_hover, theme.list_active, theme.ring);
+        let mark = place.mark(position);
         let mut full_path = place.path.to_string_lossy().into_owned();
         if is_home(&place.path) {
             full_path = tr(Command::GoHome.title()).to_string();
@@ -286,6 +314,7 @@ impl Browser {
         });
         div()
             .id((place.section, place.index))
+            .debug_selector(|| format!("place-{}-{}", place.section, place.label))
             .role(Role::TreeItem)
             .aria_label(place.label.clone())
             .aria_description(full_path.clone())
@@ -324,7 +353,7 @@ impl Browser {
             )
             .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.place = position;
+                this.place = mark.clone();
                 this.navigate(open.clone(), window, cx);
                 this.focus_list(window, cx);
             }))

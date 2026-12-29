@@ -12,7 +12,7 @@ use bcm_fs::entry::Entry;
 use bcm_fs::listing::{Cancel, list};
 use bcm_fs::places;
 use bcm_shell_host::Request;
-use gpui::{Context, ScrollStrategy, Window};
+use gpui::{Context, MouseDownEvent, ScrollStrategy, Window};
 
 use crate::home::{drive_label, is_home};
 use crate::launch;
@@ -266,6 +266,23 @@ impl Browser {
     pub fn select(&mut self, position: usize, pick: Pick, cx: &mut Context<Self>) {
         self.tab_mut().pick(position, pick);
         cx.notify();
+    }
+
+    /// A press on empty space in the list. As in File Explorer, nothing is selected then,
+    /// unless a key is held to select more.
+    pub fn press_empty(
+        &mut self,
+        pane: usize,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_pane(pane, window, cx);
+        self.focus_list(window, cx);
+        if !event.modifiers.control && !event.modifiers.shift {
+            self.tab_mut().pick_none();
+            cx.notify();
+        }
     }
 
     pub fn select_and_show(&mut self, position: usize, pick: Pick, cx: &mut Context<Self>) {

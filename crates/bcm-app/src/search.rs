@@ -701,6 +701,7 @@ impl Browser {
                     div()
                         .flex_none()
                         .w(px(70.))
+                        .text_end()
                         .text_xs()
                         .text_color(muted)
                         .child(format::size(&found.entry)),

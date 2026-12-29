@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use bcm_fs::arrange::{Arrangement, Key, arrange};
 use bcm_fs::entry::{Entry, local_time};
+use gpui::{Pixels, Size, px, size};
 
 use crate::format;
 
@@ -153,6 +154,17 @@ impl Rows {
         let section = self.sections.partition_point(|(_, start)| *start <= item) - 1;
         let (first, start) = self.sections[section];
         first + usize::from(self.titles) + (item - start) / self.length
+    }
+
+    /// The height of every row. The virtual list does not use the widths.
+    pub fn heights(&self, title: Pixels, item: Pixels) -> Vec<Size<Pixels>> {
+        let mut heights = vec![size(px(0.), item); self.count];
+        if self.titles {
+            for (first, _) in &self.sections {
+                heights[*first].height = title;
+            }
+        }
+        heights
     }
 
     /// The item above or below, in the same column if possible.
@@ -301,6 +313,21 @@ mod tests {
                 assert_eq!(next, shown.order.len());
             }
         }
+    }
+
+    #[test]
+    fn only_titles_have_another_height() {
+        let heights = |rows: Rows| -> Vec<f32> {
+            let heights = rows.heights(px(36.), px(200.));
+            heights.iter().map(|size| size.height.into()).collect()
+        };
+        let grouped = Rows::new(&shown(10, &[0, 1, 6]), 3);
+        assert_eq!(
+            heights(grouped),
+            [36., 200., 36., 200., 200., 36., 200., 200.]
+        );
+        assert_eq!(heights(Rows::new(&shown(4, &[]), 3)), [200., 200.]);
+        assert!(heights(Rows::new(&shown(0, &[]), 3)).is_empty());
     }
 
     #[test]

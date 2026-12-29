@@ -6,7 +6,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -34,6 +34,9 @@ pub enum Request {
     Network(NetworkAction, PathBuf),
     /// A picture of the content, at least this wide or high if there is one of that size.
     Thumbnail(PathBuf, u32),
+    /// Like `Thumbnail`, but only what Windows has already stored. Never reads the file, so it
+    /// is safe for files that are only online.
+    StoredThumbnail(PathBuf, u32),
     /// The icon of this very file, such as a program or a shortcut.
     Icon(PathBuf, u32),
     /// The icon of the program that opens files with this ending, in this size. Needs no file
@@ -115,6 +118,18 @@ pub struct Refusal {
 }
 
 impl Request {
+    /// The file whose content is needed for the answer. Such a request would download a file
+    /// that is only online.
+    pub fn reads(&self) -> Option<&Path> {
+        match self {
+            Self::Thumbnail(path, _)
+            | Self::Icon(path, _)
+            | Self::Facts(path)
+            | Self::Page(path, ..) => Some(path),
+            _ => None,
+        }
+    }
+
     pub fn encode(&self) -> String {
         let (mut line, paths): (_, Vec<&PathBuf>) = match self {
             Self::Recycle(paths) => ("recycle".to_owned(), paths.iter().collect()),
@@ -163,6 +178,7 @@ impl Request {
             }
             Self::Page(path, page, size) => (format!("page {page} {size}"), vec![path]),
             Self::Thumbnail(path, size) => (format!("thumbnail {size}"), vec![path]),
+            Self::StoredThumbnail(path, size) => (format!("stored-thumbnail {size}"), vec![path]),
         };
         for path in paths {
             line.push(' ');
@@ -198,10 +214,11 @@ impl Request {
             let size = words.next()?.parse().ok()?;
             return Some(Self::AppIcon(text(words.next()?)?, size));
         }
-        if matches!(word, "thumbnail" | "icon") {
+        if matches!(word, "thumbnail" | "stored-thumbnail" | "icon") {
             let (size, path) = (words.next()?.parse().ok()?, path(words.next()?)?);
             return Some(match word {
                 "icon" => Self::Icon(path, size),
+                "stored-thumbnail" => Self::StoredThumbnail(path, size),
                 _ => Self::Thumbnail(path, size),
             });
         }
@@ -419,6 +436,7 @@ mod tests {
             Request::OpenWith(odd.clone()),
             Request::Paste(odd.clone()),
             Request::Thumbnail(odd.clone(), 256),
+            Request::StoredThumbnail(odd.clone(), 256),
             Request::Page(odd.clone(), 3, 900),
             Request::Network(NetworkAction::Map, PathBuf::new()),
             Request::Network(NetworkAction::Reconnect, "Z:".into()),
@@ -471,6 +489,26 @@ mod tests {
             Response::Done,
         ] {
             assert_eq!(Response::decode(&response.encode()), Some(response));
+        }
+    }
+
+    #[test]
+    fn requests_that_read_a_file_are_known() {
+        let file = PathBuf::from(r"C:\a.jpg");
+        for request in [
+            Request::Thumbnail(file.clone(), 256),
+            Request::Icon(file.clone(), 64),
+            Request::Facts(file.clone()),
+            Request::Page(file.clone(), 0, 900),
+        ] {
+            assert_eq!(request.reads(), Some(file.as_path()), "{request:?}");
+        }
+        for request in [
+            Request::StoredThumbnail(file.clone(), 256),
+            Request::AppIcon("jpg".into(), 64),
+            Request::Properties(vec![file]),
+        ] {
+            assert_eq!(request.reads(), None, "{request:?}");
         }
     }
 

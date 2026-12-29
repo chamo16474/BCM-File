@@ -95,6 +95,17 @@ pub struct TreeRow {
     pub expanded: bool,
 }
 
+/// The line of the sidebar that the arrow keys start from. It is found again when lines above it
+/// come or go.
+#[derive(Clone, Default)]
+pub struct PlaceMark {
+    /// Where it was. Counts if the line is gone.
+    pub position: usize,
+    pub section: &'static str,
+    pub depth: usize,
+    pub path: PathBuf,
+}
+
 /// What the command line asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Start {
@@ -136,8 +147,7 @@ pub struct Browser {
     pub path_input: Entity<InputState>,
     pub filter_input: Entity<InputState>,
     pub sidebar_input: Entity<InputState>,
-    /// The line of the sidebar that the arrow keys start from.
-    pub place: usize,
+    pub place: PlaceMark,
     pub tree_focus: FocusHandle,
     pub tree_scroll: ScrollHandle,
     pub about_focus: FocusHandle,
@@ -309,7 +319,7 @@ impl Browser {
             path_input,
             filter_input,
             sidebar_input,
-            place: 0,
+            place: PlaceMark::default(),
             tree_focus: cx.focus_handle().tab_stop(true),
             tree_scroll: ScrollHandle::new(),
             about_focus: cx.focus_handle().tab_stop(true),

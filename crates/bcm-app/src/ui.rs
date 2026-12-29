@@ -6,6 +6,8 @@ mod file_list;
 mod overlays;
 mod sidebar;
 
+pub use file_list::empty_space;
+
 use std::path::{Path, PathBuf};
 
 use bcm_core::category::Category;

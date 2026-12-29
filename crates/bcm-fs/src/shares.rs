@@ -15,8 +15,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::NetworkManagement::NetManagement::{MAX_PREFERRED_LENGTH, NetApiBufferFree};
 use windows::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, NetShareEnum, SHARE_INFO_1, SHARE_TYPE, STYPE_DISKTREE, STYPE_MASK,
-    STYPE_SPECIAL,
+    NetShareEnum, SHARE_INFO_1, SHARE_TYPE, STYPE_DISKTREE, STYPE_MASK, STYPE_SPECIAL,
 };
 use windows::core::{HSTRING, PWSTR};
 
@@ -155,7 +154,7 @@ pub fn shares(server: &Path) -> Result<Vec<Entry>, ShareError> {
             };
             found.extend(shares.iter().filter_map(|share| {
                 let name = text(share.shi1_netname)?;
-                is_shown(share.shi1_type, &name.to_string_lossy()).then(|| folder(name))
+                is_shown(share.shi1_type, &name.to_string_lossy()).then(|| Entry::folder(name))
             }));
         }
         // An answer without shares would never end.
@@ -168,17 +167,6 @@ pub fn shares(server: &Path) -> Result<Vec<Entry>, ShareError> {
 fn text(name: PWSTR) -> Option<OsString> {
     // SAFETY: a name in the answer is null-terminated, and the answer still exists.
     (!name.is_null()).then(|| OsString::from_wide(unsafe { name.as_wide() }))
-}
-
-fn folder(name: OsString) -> Entry {
-    Entry {
-        name,
-        attributes: FILE_ATTRIBUTE_DIRECTORY.0,
-        reparse_tag: 0,
-        size: 0,
-        modified: 0,
-        created: 0,
-    }
 }
 
 #[cfg(test)]

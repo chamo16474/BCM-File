@@ -772,6 +772,72 @@ fn home_opens_folders_and_nothing_else(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn this_pc_is_above_recent_and_the_mark_stays_on_its_line(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["inner/", "other/"]);
+    window.wait("the places", |browser| !browser.known.is_empty());
+    let (from, to) = (window.root.join("from"), window.root.join("to"));
+    let recent = vec![from.join("inner"), from.join("other"), to.clone()];
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| {
+            browser.known = vec![(bcm_fs::places::Known::Desktop, from.clone())];
+            // The first branch of This PC, so that a test never opens a real one.
+            browser.accounts = vec![bcm_fs::places::CloudAccount {
+                name: "Cloud".into(),
+                folder: from.clone(),
+            }];
+            browser.settings.favorites = vec![to];
+            browser.settings.recent = recent;
+            browser.tree_focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    let mut last = px(0.);
+    for name in [
+        "-Home",
+        "Your folders-from",
+        "Favorites-to",
+        "This PC-Cloud",
+        "Recent-inner",
+        "Recent-other",
+        "Recent-to",
+    ] {
+        let line = window.debug_bounds(format!("place-{name}").leak());
+        let line = line.unwrap_or_else(|| panic!("{name} is not shown"));
+        assert!(line.top() >= last, "{name}");
+        last = line.bottom();
+    }
+
+    // A recent folder is marked. Then a branch above it opens.
+    window.simulate_keystrokes("end up");
+    let cloud = window.debug_bounds("place-This PC-Cloud").unwrap();
+    let arrow = point(cloud.left() + px(13.), cloud.center().y);
+    window.simulate_click(arrow, Modifiers::none());
+    window.wait("the open branch", |browser| {
+        browser.tree_rows().iter().any(|row| row.label == "inner")
+    });
+    let tree = window.debug_bounds("place-This PC-other").unwrap();
+    let below = window.debug_bounds("place-Recent-inner").unwrap();
+    assert!(tree.bottom() <= below.top(), "{tree:?} {below:?}");
+    window.simulate_keystrokes("enter");
+    let other = window.root.join("from/other");
+    assert_eq!(window.read(|browser| browser.tab().path.clone()), other);
+    // It is the newest one now, and the mark went up with it. It also stays when drives go.
+    window.update(|window, cx| {
+        browser.update(cx, |browser, cx| {
+            assert!(!browser.drives.is_empty());
+            browser.drives.clear();
+            browser.tree_focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.simulate_keystrokes("down enter");
+    let inner = window.root.join("from/inner");
+    assert_eq!(window.read(|browser| browser.tab().path.clone()), inner);
+}
+
+#[gpui::test]
 fn an_empty_folder_offers_what_to_do(cx: &mut TestAppContext) {
     let mut window = open(cx, &["a.txt"]);
     window.run(Command::SwitchPane);
@@ -1695,6 +1761,199 @@ fn the_gallery_moves_through_pictures(cx: &mut TestAppContext) {
     window.wait("the text", |browser| {
         matches!(browser.preview.content(), Content::Text(_))
     });
+}
+
+impl Fixture<'_> {
+    /// Where something is, as soon as it is drawn.
+    fn place(&mut self, selector: &str) -> Bounds<Pixels> {
+        let known: &'static str = selector.to_owned().leak();
+        let started = Instant::now();
+        loop {
+            self.executor().advance_clock(Duration::from_millis(20));
+            self.run_until_parked();
+            if let Some(bounds) = self.debug_bounds(known) {
+                return bounds;
+            }
+            let late = started.elapsed() > PATIENCE;
+            assert!(!late, "{selector} is not on the screen");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn press(&mut self, place: gpui::Point<Pixels>, button: MouseButton, keys: Modifiers) {
+        self.simulate_mouse_down(place, button, keys);
+        self.simulate_mouse_up(place, button, keys);
+        self.run_until_parked();
+    }
+
+    /// The current item and all selected ones, by their positions.
+    fn selection(&mut self) -> (Option<usize>, Vec<usize>) {
+        self.read(|browser| {
+            let tab = browser.tab();
+            (tab.selected, tab.marked.iter().copied().collect())
+        })
+    }
+}
+
+#[gpui::test]
+fn a_click_on_empty_space_selects_nothing(cx: &mut TestAppContext) {
+    const NOTHING: (Option<usize>, Vec<usize>) = (None, Vec::new());
+    let mut window = open(cx, &["a.txt", "b.txt", "c.txt"]);
+    let (left, right) = (MouseButton::Left, MouseButton::Right);
+    let none = Modifiers::none();
+    for view in [
+        Command::ViewDetails,
+        Command::ViewList,
+        Command::ViewSmall,
+        Command::ViewGrid,
+        Command::ViewLarge,
+        Command::ViewExtraLarge,
+        Command::ViewTiles,
+        Command::ViewContent,
+        Command::ViewColumns,
+    ] {
+        window.run(view);
+        window.select("a.txt");
+        let (first, last) = (window.bounds("a.txt"), window.bounds("c.txt"));
+        let mut places = vec![point(last.center().x, last.bottom() + px(60.))];
+        // Beside the last item, if the row has room for more.
+        if window.read(|browser| browser.tab().row_length.get()) > 3 {
+            assert_eq!(first.top(), last.top());
+            places.push(point(last.right() + px(30.), last.center().y));
+        }
+        for place in places {
+            window.select("a.txt");
+            window.select_too("b.txt");
+            let both = (Some(1), vec![0, 1]);
+            assert_eq!(window.selection(), both, "{view:?}");
+            // More can still be added with a key.
+            window.press(place, left, Modifiers::control());
+            window.press(place, left, Modifiers::shift());
+            assert_eq!(window.selection(), both, "{view:?}");
+            assert!(window.read(|browser| browser.is_enabled(Command::Copy)));
+            window.press(place, left, none);
+            assert_eq!(window.selection(), NOTHING, "{view:?}");
+            assert!(!window.read(|browser| browser.is_enabled(Command::Copy)));
+            // The list has the keyboard, and begins at the first item.
+            window.simulate_keystrokes("escape");
+            assert_eq!(window.selection(), NOTHING, "{view:?}");
+            window.simulate_keystrokes("down");
+            assert_eq!(window.selection(), (Some(0), vec![0]), "{view:?}");
+        }
+    }
+
+    // The menu is about the folder then.
+    window.run(Command::ViewDetails);
+    window.select("a.txt");
+    let below = window.bounds("c.txt").bottom() + px(60.);
+    let place = point(window.bounds("c.txt").center().x, below);
+    window.press(place, right, none);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Menu);
+    assert_eq!(window.selection(), NOTHING);
+    window.simulate_keystrokes("escape");
+
+    // The titles of the columns are not empty space, and those of the groups are.
+    window.select("b.txt");
+    let row = window.bounds("a.txt");
+    window.press(point(row.left() + px(60.), row.top() - px(16.)), left, none);
+    window.wait("the other order", |browser| {
+        position(browser, "c.txt") == Some(0)
+    });
+    assert_eq!(window.selection(), (Some(1), vec![1]));
+    window.run(Command::ToggleGroups);
+    window.wait("the groups", |browser| {
+        !browser.tab().shown.groups.is_empty()
+    });
+    window.select("b.txt");
+    let title = window.read(|browser| browser.tab().shown.groups[0].title.clone());
+    let title = window.place(&format!("title-{title}"));
+    window.press(title.center(), left, none);
+    assert_eq!(window.selection(), NOTHING);
+
+    // The empty pane becomes the active one, and the other keeps its selection.
+    window.select("b.txt");
+    let chosen = window.selection();
+    let other = window.place("empty-new.folder").top() - px(120.);
+    let middle = window.place("empty-new.folder").center().x;
+    window.press(point(middle, other), left, none);
+    assert_eq!(window.read(|browser| browser.active_pane), 1);
+    window.run(Command::SwitchPane);
+    assert_eq!(window.selection(), chosen);
+}
+
+#[gpui::test]
+fn empty_space_beside_columns_and_in_the_gallery(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["one/x.txt", "y.txt", "z.txt"]);
+    let (left, none) = (MouseButton::Left, Modifiers::none());
+    window.run(Command::ToggleDualPane);
+    window.run(Command::ViewColumns);
+    window.select("one");
+    // The folder beside the list is the selected one, and stays open.
+    let inside = window.place("level-x.txt");
+    let below = |bounds: Bounds<Pixels>| point(bounds.center().x, bounds.bottom() + px(200.));
+    window.press(below(inside), left, none);
+    assert_eq!(window.selection(), (Some(0), vec![0]));
+    // In the folder above, nothing of this one is meant.
+    let parent = window.place("level-from");
+    window.press(below(parent), left, none);
+    assert_eq!(window.selection(), (None, Vec::new()));
+    // The columns of the folders above are still there.
+    window.place("level-from");
+
+    // The gallery always shows one item. That one stays, and the others do not.
+    window.run(Command::ViewGallery);
+    window.select("y.txt");
+    window.select_too("z.txt");
+    let (first, last) = (window.bounds("one"), window.bounds("z.txt"));
+    let shown = point(last.center().x, last.top() - px(150.));
+    window.press(shown, left, none);
+    assert_eq!(window.selection(), (Some(2), vec![1, 2]));
+    window.press(first.center() - point(first.size.width, px(0.)), left, none);
+    assert_eq!(window.selection(), (Some(2), vec![2]));
+}
+
+#[gpui::test]
+fn without_a_selection_the_pane_is_about_the_folder(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["one/x.txt", "a.txt"]);
+    let from = window.root.join("from");
+    let detail = |browser: &Browser, name: &str| {
+        let details = browser.details(browser.preview.folder()?);
+        let mut details = details.into_iter().filter(|(label, _)| label == name);
+        details.next().map(|(_, value)| value.to_string())
+    };
+    window.run(Command::TogglePreview);
+    window.select("a.txt");
+    window.wait("the text", |browser| {
+        matches!(browser.preview.content(), Content::Text(_))
+    });
+    assert!(window.read(|browser| browser.preview.folder().is_none()));
+    let last = window.bounds("a.txt");
+    let place = point(last.center().x, last.bottom() + px(60.));
+    window.press(place, MouseButton::Left, Modifiers::none());
+    window.wait("the sum", |browser| detail(browser, "Size").is_some());
+    let read = |window: &mut Fixture, name: &str| window.read(|browser| detail(browser, name));
+    assert_eq!(read(&mut window, "Size"), Some("30 B".into()));
+    let inside = read(&mut window, "Contains");
+    assert_eq!(inside, Some("1 files, 1 folders".into()));
+    let above = window.root.display().to_string();
+    assert_eq!(read(&mut window, "Location"), Some(above));
+    assert!(read(&mut window, "Date modified").is_some());
+    let name = window.read(|browser| browser.preview.folder().unwrap().name.clone());
+    assert_eq!(name, "from");
+    window.place("detail-Contains");
+
+    // It follows what happens in the folder, and the way into another one.
+    fs::write(from.join("b.txt"), "new").unwrap();
+    window.wait("the new file", |browser| {
+        detail(browser, "Contains").as_deref() == Some("2 files, 1 folders")
+    });
+    window.go(from.join("one"));
+    window.wait("the other folder", |browser| {
+        detail(browser, "Contains").as_deref() == Some("1 files, 0 folders")
+    });
+    // Home is no folder.
+    window.run(Command::GoHome);
+    assert!(window.read(|browser| browser.preview.folder().is_none()));
 }
 
 #[gpui::test]

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
 use std::ffi::{OsStr, OsString};
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -15,8 +16,14 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 
+use crate::path::verbatim;
+
 const TAG_MOUNT_POINT: u32 = 0xa000_0003;
 const TAG_SYMLINK: u32 = 0xa000_000c;
+/// Each of them says that the content is somewhere else.
+const ONLINE: u32 = FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0
+    | FILE_ATTRIBUTE_RECALL_ON_OPEN.0
+    | FILE_ATTRIBUTE_OFFLINE.0;
 
 /// One item, exactly as the folder listing reported it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +48,32 @@ pub enum CloudState {
 }
 
 impl Entry {
+    /// A folder of which only the name is known.
+    pub fn folder(name: OsString) -> Self {
+        Self {
+            name,
+            attributes: FILE_ATTRIBUTE_DIRECTORY.0,
+            reparse_tag: 0,
+            size: 0,
+            modified: 0,
+            created: 0,
+        }
+    }
+
+    /// Asks for the times and attributes of a folder itself, which its own listing leaves
+    /// out. Follows a link, as opening the folder does.
+    pub fn of_folder(path: &Path) -> std::io::Result<Self> {
+        let long = verbatim(path).ok_or(std::io::ErrorKind::InvalidInput)?;
+        let about = std::fs::metadata(OsString::from(&long))?;
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        Ok(Self {
+            attributes: about.file_attributes(),
+            modified: about.last_write_time() as i64,
+            created: about.creation_time() as i64,
+            ..Self::folder(name.to_owned())
+        })
+    }
+
     fn has(&self, flags: u32) -> bool {
         self.attributes & flags != 0
     }
@@ -60,11 +93,14 @@ impl Entry {
 
     /// True if reading the contents would download them. Check before any read.
     pub fn is_online_only(&self) -> bool {
-        self.has(
-            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0
-                | FILE_ATTRIBUTE_RECALL_ON_OPEN.0
-                | FILE_ATTRIBUTE_OFFLINE.0,
-        )
+        self.has(ONLINE)
+    }
+
+    /// The same file after its content was downloaded because the user asked for it. The next
+    /// listing says so, too, except on drives where `list` sets the mark itself.
+    pub fn after_download(mut self) -> Self {
+        self.attributes &= !ONLINE;
+        self
     }
 
     /// Only those that tell the user something.
