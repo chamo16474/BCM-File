@@ -141,8 +141,14 @@ fn newer(answer: &str, own: &str) -> Result<Option<String>, String> {
     Ok((latest > own).then(|| format!("{major}.{minor}.{patch}")))
 }
 
+/// The names that `cargo xtask package` gives. A program for x64 that runs on ARM64 stays one.
 fn setup_name(version: &str) -> String {
-    format!("BCM-Files-{version}-setup.exe")
+    let mark = if cfg!(target_arch = "aarch64") {
+        "-arm64"
+    } else {
+        ""
+    };
+    format!("BCM-Files-{version}{mark}-setup.exe")
 }
 
 /// The checksum that the setup program must have. Nothing is believed without the signature.
@@ -332,7 +338,17 @@ mod tests {
         use bcm_core::signed::{new_key, sign};
         let (private, public) = new_key().unwrap();
         let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        let sums = format!("00  BCM-Files-1.2.0-portable.zip\n{sum}  BCM-Files-1.2.0-setup.exe\n");
+        // The file for the other kind of computer is not taken by mistake.
+        let mut sums = String::from("00  BCM-Files-1.2.0-portable.zip\n");
+        for mark in ["", "-arm64"] {
+            let name = format!("BCM-Files-1.2.0{mark}-setup.exe");
+            let sum = if name == setup_name("1.2.0") {
+                sum
+            } else {
+                "11"
+            };
+            sums += &format!("{sum}  {name}\n");
+        }
         let signature = sign(&private, sums.as_bytes()).unwrap();
         let good = expected(&sums, &signature, &public, "1.2.0").unwrap();
         assert!(has_sum(b"abc", &good) && !has_sum(b"abd", &good));

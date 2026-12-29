@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use bcm_core::provenance::{AUTHOR, AUTHOR_INITIALS, AUTHOR_MARK, FINGERPRINT};
 
+use crate::package::{ARM64, X64};
+
 const COPYRIGHT: &str = "Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.";
 const SIGNATURE: &str = "BCM Files | Buddhimal Chamod Madagedara | 20001102";
 const SOURCE_DIRS: [&str; 3] = ["crates", "xtask", "build-support"];
@@ -64,9 +66,16 @@ fn check_release(root: &Path, problems: &mut Vec<String>) -> Result<(), String> 
         problems.push("FINGERPRINT is still the placeholder".to_owned());
     }
     let dir = root.join("target/release");
+    let mut entries = list(&dir)?;
+    // Only there if the programs for the other kind of computer were made as well.
+    for target in [X64, ARM64] {
+        let other = root.join(target.folder());
+        if other != dir && other.is_dir() {
+            entries.extend(list(&other)?);
+        }
+    }
     let mut found = 0;
-    for entry in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        let path = entry.map_err(|e| e.to_string())?.path();
+    for path in entries {
         if path.extension().is_none_or(|ext| ext != "exe") {
             continue;
         }
@@ -86,6 +95,14 @@ fn check_release(root: &Path, problems: &mut Vec<String>) -> Result<(), String> 
         problems.push(format!("no executables in {}", dir.display()));
     }
     Ok(())
+}
+
+fn list(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let text = |error: std::io::Error| format!("{}: {error}", dir.display());
+    let entries = fs::read_dir(dir).map_err(text)?;
+    entries
+        .map(|entry| entry.map(|entry| entry.path()).map_err(text))
+        .collect()
 }
 
 fn read(path: &Path) -> Result<String, String> {

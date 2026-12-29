@@ -39,16 +39,73 @@ fn cargo(root: &Path, arguments: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
-pub fn run() -> Result<(), String> {
+/// A kind of computer that the programs are made for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub triple: &'static str,
+    /// In the names of the files. The updates in the app look for the same names.
+    mark: &'static str,
+}
+
+pub const X64: Target = Target {
+    triple: "x86_64-pc-windows-msvc",
+    mark: "",
+};
+pub const ARM64: Target = Target {
+    triple: "aarch64-pc-windows-msvc",
+    mark: "-arm64",
+};
+pub const HERE: Target = match cfg!(target_arch = "aarch64") {
+    true => ARM64,
+    false => X64,
+};
+
+impl Target {
+    /// Where cargo puts the finished programs, below the folder of the project.
+    pub fn folder(self) -> String {
+        match self == HERE {
+            true => "target/release".to_owned(),
+            false => format!("target/{}/release", self.triple),
+        }
+    }
+}
+
+pub fn run(targets: &[Target]) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("xtask has no parent folder")?;
+    let folder = root.join("target/package");
+    fs::create_dir_all(&folder).map_err(text)?;
+    // One list for all files, because a release has only one.
+    let mut sums = String::new();
+    for target in targets {
+        sums += &make(root, &folder, *target)?;
+    }
+    // Made again below, so that no old signature stays beside new files.
+    let signature = folder.join("SHA256SUMS.sig");
+    if signature.exists() {
+        fs::remove_file(&signature).map_err(text)?;
+    }
+    if let Some(signed) = crate::update_key::sign(&sums)? {
+        fs::write(&signature, signed).map_err(text)?;
+        println!("SHA256SUMS.sig: signed for updates");
+    }
+    fs::write(folder.join("SHA256SUMS.txt"), sums).map_err(text)?;
+    println!("Written to {}", folder.display());
+    Ok(())
+}
+
+/// Builds and packs everything for one kind of computer. Gives the checksums.
+fn make(root: &Path, folder: &Path, target: Target) -> Result<String, String> {
     let mut build = vec!["build", "--release", "--locked"];
     build.extend(CRATES.iter().flat_map(|name| ["-p", name]));
+    if target != HERE {
+        build.extend(["--target", target.triple]);
+    }
     cargo(root, &build)?;
-    let licenses = licenses(root)?;
+    let licenses = licenses(root, target)?;
 
-    let programs = root.join("target/release");
+    let programs = root.join(target.folder());
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     for name in PROGRAMS {
         let name = format!("{name}.exe");
@@ -60,9 +117,8 @@ pub fn run() -> Result<(), String> {
     files.push(("License.txt".to_owned(), license));
     files.push((LICENSES.to_owned(), licenses.into_bytes()));
 
-    let folder = root.join("target/package");
-    fs::create_dir_all(&folder).map_err(text)?;
     let version = env!("CARGO_PKG_VERSION");
+    let mark = target.mark;
     let mut portable = files.clone();
     // Setup is only for the installed version.
     portable.retain(|(name, _)| name != "bcm-setup.exe");
@@ -71,8 +127,8 @@ pub fn run() -> Result<(), String> {
     let zip = package(&files)?;
     let setup = [files.swap_remove(3).1, zip].concat();
     let made = [
-        (format!("BCM-Files-{version}-portable.zip"), portable),
-        (format!("BCM-Files-{version}-setup.exe"), setup),
+        (format!("BCM-Files-{version}{mark}-portable.zip"), portable),
+        (format!("BCM-Files-{version}{mark}-setup.exe"), setup),
     ];
     let mut sums = String::new();
     for (name, content) in made {
@@ -87,18 +143,7 @@ pub fn run() -> Result<(), String> {
         println!("{name}: {:.1} MB", content.len() as f64 / 1e6);
         sums += &format!("{sum}  {name}\n");
     }
-    // Made again below, so that no old signature stays beside new files.
-    let signature = folder.join("SHA256SUMS.sig");
-    if signature.exists() {
-        fs::remove_file(&signature).map_err(text)?;
-    }
-    if let Some(signed) = crate::update_key::sign(&sums)? {
-        fs::write(&signature, signed).map_err(text)?;
-        println!("SHA256SUMS.sig: signed for updates");
-    }
-    fs::write(folder.join("SHA256SUMS.txt"), sums).map_err(text)?;
-    println!("Written to {}", folder.display());
-    Ok(())
+    Ok(sums)
 }
 
 /// Runs the program that `BCM_SIGN` names, if it is set, with the file as its argument. The
@@ -189,12 +234,13 @@ fn license_files(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// Every license text once, with the crates that use it.
-fn licenses(root: &Path) -> Result<String, String> {
+fn licenses(root: &Path, target: Target) -> Result<String, String> {
+    let platform = format!("--filter-platform={}", target.triple);
     let arguments = [
         "metadata",
         "--format-version=1",
         "--locked",
-        "--filter-platform=x86_64-pc-windows-msvc",
+        platform.as_str(),
     ];
     let metadata: Value = serde_json::from_slice(&cargo(root, &arguments)?).map_err(text)?;
     let shipped = shipped(&metadata);
@@ -260,6 +306,19 @@ fn licenses(root: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_kind_of_computer_has_its_own_folder_and_names() {
+        assert_ne!(X64.mark, ARM64.mark);
+        assert_eq!(HERE.folder(), "target/release");
+        let other = if HERE == X64 { ARM64 } else { X64 };
+        assert_eq!(other.folder(), format!("target/{}/release", other.triple));
+        // Without this, the programs for this computer need a runtime that may be missing.
+        let config = include_str!("../../.cargo/config.toml");
+        for target in [X64, ARM64] {
+            assert!(config.contains(&format!("[target.{}]", target.triple)));
+        }
+    }
 
     #[test]
     fn only_shipped_crates_are_listed() {

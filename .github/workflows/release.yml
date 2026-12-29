@@ -11,13 +11,15 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The programs for ARM64 are made here too, so that one signed list has all files.
+      - run: rustup target add aarch64-pc-windows-msvc
       # BCM_SIGN can name a program that signs one file. Without it, nothing is signed.
-      - run: cargo xtask package
+      - run: cargo xtask package --all
         env:
           BCM_SIGN: ${{ vars.BCM_SIGN }}
           BCM_UPDATE_KEY: ${{ secrets.BCM_UPDATE_KEY }}
