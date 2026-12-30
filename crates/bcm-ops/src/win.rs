@@ -9,13 +9,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use bcm_fs::path::verbatim;
+use windows::Wdk::Storage::FileSystem::{
+    FILE_EA_INFORMATION, FileEaInformation, NtQueryInformationFile,
+};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_INVALID_FUNCTION,
     ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND,
-    GENERIC_WRITE, HANDLE,
+    GENERIC_READ, GENERIC_WRITE, HANDLE,
 };
 use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
 use windows::Win32::System::Ioctl::{FSCTL_GET_REPARSE_POINT, FSCTL_SET_REPARSE_POINT};
 use windows::Win32::System::SystemServices::{IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK};
 use windows::core::{Error, HSTRING, Result};
@@ -153,6 +156,39 @@ impl Item {
             )
         }?;
         Ok(info)
+    }
+
+    /// Whether a file has neither extra data streams nor extended attributes. False if unknown.
+    fn is_plain(&self) -> bool {
+        // One entry with a short name fits. More of them are an error.
+        let mut streams = [0u64; 8];
+        // SAFETY: the pointer and size describe the memory, which is aligned for the structure.
+        let listed = unsafe {
+            GetFileInformationByHandleEx(
+                self.handle,
+                FileStreamInfo,
+                streams.as_mut_ptr().cast(),
+                size_of_val(&streams) as u32,
+            )
+        };
+        // SAFETY: Windows has filled it, and any content is valid for these integers.
+        let first = unsafe { &*streams.as_ptr().cast::<FILE_STREAM_INFO>() };
+        const CONTENT: usize = "::$DATA".len() * size_of::<u16>();
+        let one = first.NextEntryOffset == 0 && first.StreamNameLength as usize == CONTENT;
+        // <https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryinformationfile>
+        let (mut status, mut extended) =
+            (IO_STATUS_BLOCK::default(), FILE_EA_INFORMATION::default());
+        // SAFETY: the pointers and the size describe the two structures.
+        let asked = unsafe {
+            NtQueryInformationFile(
+                self.handle,
+                &mut status,
+                (&raw mut extended).cast(),
+                size_of::<FILE_EA_INFORMATION>() as u32,
+                FileEaInformation,
+            )
+        };
+        listed.is_ok() && one && asked.is_ok() && extended.EaSize == 0
     }
 
     /// What a copy takes over.
@@ -549,6 +585,11 @@ pub fn finish_and_name(part: &Path, source: &Item, target: &Path) -> Result<bool
         ));
     }
     set(copy.handle, FileBasicInfo, &source.basics())?;
+    give_name(copy.handle, target)
+}
+
+/// Returns false if the name is taken, or if this place wants it to be given in another way.
+fn give_name(file: HANDLE, target: &Path) -> Result<bool> {
     let name = long(target)?;
     // The structure ends with the first letter of the name. The buffer is aligned for it.
     let start = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
@@ -561,9 +602,117 @@ pub fn finish_and_name(part: &Path, source: &Item, target: &Path) -> Result<bool
         (*info).FileNameLength = (name.len() * size_of::<u16>()) as u32;
         let place = info.cast::<u8>().add(start).cast::<u16>();
         std::ptr::copy_nonoverlapping(name.as_ptr(), place, name.len());
-        SetFileInformationByHandle(copy.handle, FileRenameInfo, info.cast(), bytes as u32)
+        SetFileInformationByHandle(file, FileRenameInfo, info.cast(), bytes as u32)
     };
     Ok(named.is_ok())
+}
+
+/// How `copy_small` makes sure that a server has everything before the file gets its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Care {
+    /// Nothing more. For the drives of this computer.
+    Usual,
+    /// Windows waits for the answer of the server to every write.
+    Through,
+    /// The file is closed, and opened again to look at its size.
+    Again,
+}
+
+/// Copies a small file with as few steps as possible: a server answers them one after the other.
+/// Returns whether the copy has its final name, or `None` if `copy` has to do it, because the
+/// file has more than its content, somebody writes to it, or the place refuses to begin like
+/// this. Then nothing was created. `before` runs just before the name is given.
+pub fn copy_small(
+    from: &Path,
+    source: &Item,
+    part: &Path,
+    target: &Path,
+    care: Care,
+    before: impl FnOnce(),
+) -> Result<Option<bool>> {
+    let Some(content) = plain_content(from, source) else {
+        return Ok(None);
+    };
+    let through = match care {
+        Care::Through => FILE_FLAG_WRITE_THROUGH,
+        _ => FILE_FLAGS_AND_ATTRIBUTES(0),
+    };
+    let name = long(part)?;
+    // SAFETY: the name is null-terminated and lives through the call.
+    let created = unsafe {
+        CreateFileW(
+            &name,
+            GENERIC_WRITE.0 | DELETE.0,
+            FILE_SHARE_READ,
+            None,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL | through,
+            None,
+        )
+    };
+    let Ok(copy) = created.map(Handle) else {
+        return Ok(None);
+    };
+    let mut rest = content.as_slice();
+    while !rest.is_empty() {
+        let mut written = 0;
+        // SAFETY: the handle is open, and the memory lives through the call.
+        unsafe { WriteFile(copy.0, Some(rest), Some(&mut written), None) }?;
+        if written == 0 {
+            return Err(Error::from_hresult(ERROR_HANDLE_EOF.to_hresult()));
+        }
+        rest = &rest[written as usize..];
+    }
+    if care == Care::Again {
+        drop(copy);
+        before();
+        return finish_and_name(part, source, target).map(Some);
+    }
+    set(copy.0, FileBasicInfo, &source.basics())?;
+    before();
+    give_name(copy.0, target).map(Some)
+}
+
+struct Handle(HANDLE);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: the handle is open and closed only here.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Everything that is in the file, if that is all it has, and if it is still what `source` says.
+/// Nobody can write to it meanwhile.
+fn plain_content(from: &Path, source: &Item) -> Option<Vec<u8>> {
+    // Encrypted files need the help of Windows, and online-only ones a download.
+    const SPECIAL: u32 = FILE_ATTRIBUTE_ENCRYPTED.0
+        | FILE_ATTRIBUTE_SPARSE_FILE.0
+        | FILE_ATTRIBUTE_REPARSE_POINT.0
+        | FILE_ATTRIBUTE_OFFLINE.0
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN.0
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0;
+    if source.attributes & SPECIAL != 0 {
+        return None;
+    }
+    let share = FILE_SHARE_READ | FILE_SHARE_DELETE;
+    let file = Item::open_with(from, GENERIC_READ.0, share).ok()?;
+    if file.identity != source.identity || !file.is_plain() {
+        return None;
+    }
+    let mut content = vec![0; usize::try_from(file.identity.size).ok()?];
+    let mut filled = 0;
+    while filled < content.len() {
+        let mut read = 0;
+        let rest = &mut content[filled..];
+        // SAFETY: the handle is open, and the memory lives through the call.
+        unsafe { ReadFile(file.handle, Some(rest), Some(&mut read), None) }.ok()?;
+        if read == 0 {
+            return None;
+        }
+        filled += read as usize;
+    }
+    Some(content)
 }
 
 /// Gives a new file or folder the times and attributes of `source`. With `flush`, a file is
@@ -716,6 +865,54 @@ mod tests {
         fs::write(&half, "te").unwrap();
         assert!(finish_and_name(&half, &item, &other).is_err());
         assert!(!other.exists());
+    }
+
+    #[test]
+    fn a_small_copy_is_the_same_and_leaves_special_files_to_windows() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name);
+        for (number, care) in [Care::Usual, Care::Through, Care::Again]
+            .into_iter()
+            .enumerate()
+        {
+            for (size, name) in [(0, "empty"), (300_000, "full")] {
+                let (from, to) = (path(name), path(&format!("{name} {number}")));
+                let content: Vec<u8> = (0..size).map(|at| (at % 251) as u8).collect();
+                fs::write(&from, &content).unwrap();
+                let item = Item::look(&from).unwrap();
+                let part = path("x.part");
+                let named = copy_small(&from, &item, &part, &to, care, || {
+                    assert!(part.exists() && !to.exists());
+                });
+                assert_eq!(named.unwrap(), Some(true), "{care:?}");
+                assert!(!part.exists());
+                assert_eq!(fs::read(&to).unwrap(), content);
+                let copy = Item::look(&to).unwrap();
+                assert_eq!(copy.times.LastWriteTime, item.times.LastWriteTime);
+                assert_eq!(copy.created(), item.created());
+            }
+        }
+        // A taken name stays, and so does the copy.
+        let (from, part) = (path("full"), path("x.part"));
+        let item = Item::look(&from).unwrap();
+        fs::write(path("taken"), "old").unwrap();
+        let named = copy_small(&from, &item, &part, &path("taken"), Care::Usual, || {});
+        assert_eq!(named.unwrap(), Some(false));
+        assert_eq!(fs::read_to_string(path("taken")).unwrap(), "old");
+        fs::remove_file(&part).unwrap();
+
+        let refused = |item: &Item| {
+            let named = copy_small(&from, item, &part, &path("new"), Care::Usual, || {});
+            assert_eq!(named.unwrap(), None);
+            assert!(!part.exists() && !path("new").exists());
+        };
+        // It is another file by now, or somebody writes to it, or it has more than its content.
+        refused(&Item::look(&path("taken")).unwrap());
+        let writer = fs::OpenOptions::new().append(true).open(&from).unwrap();
+        refused(&item);
+        drop(writer);
+        fs::write(path("full:Zone.Identifier"), "extra").unwrap();
+        refused(&Item::look(&from).unwrap());
     }
 
     fn long_path(path: &Path) -> std::path::PathBuf {
