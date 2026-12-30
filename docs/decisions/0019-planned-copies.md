@@ -33,8 +33,9 @@ complete, nothing is overwritten without a question.
    at every name right before it uses it. An answer "Replace" counts only for exactly the file that was shown.
 3. **Going on after a crash.** The journal notes first what the user wanted (format version 2; version 1 is still cleaned
    up). At the next start the clean-up runs as before, and then the app offers to go on. A file at the destination with the
-   size and date of its source is taken as done. Before the original of a move is deleted, both are compared byte by byte.
-   If Windows was started again since, copies are compared too, because it may not have written everything to the disk.
+   size and date of its source is compared with it byte by byte, and taken as done only if both are the same.
+   **Changed on 2026-12-30:** at first, copies were trusted without that if Windows had not been started again. A test on GitHub
+   showed the danger: an older file with the same size and date was taken for the copy, and nobody heard that it was not replaced.
 4. **Recycling with progress and Stop.** The shell host answers after each item. Stop is a message, so that Windows finishes
    the item it is busy with. Ending the process would leave it unknown what was done.
 5. **Time left and the taskbar.** The time comes from the smoothed speed, after three seconds. The taskbar belongs to Explorer,
@@ -50,11 +51,11 @@ complete, nothing is overwritten without a question.
 | Questions | Together at the start | Spread over the whole time | In the middle, with half the work done |
 
 ### How to know what a crashed copy has finished
-| | Size and date, compare where it matters (chosen) | A record in the journal for each file |
+| | Size and date, then compare the content (chosen) | A record in the journal for each file |
 |---|---|---|
 | Cost while copying | None | A forced write per file, slow with small files |
-| Cost after a crash | Reads some files again | None |
-| Danger | Two different files with the same size and date | A record that says more than the disk has |
+| Cost after a crash | Reads the finished files again | None |
+| Danger | None known | A record that says more than the disk has |
 
 ## Trade-offs
 
@@ -66,7 +67,7 @@ complete, nothing is overwritten without a question.
 
 ## Consequences
 
-- After a power failure every copy is compared, also if the program ends once more before all of them were looked at.
+- Going on reads everything again that was finished before, on both sides. After a large copy, that can take minutes.
 - A move that goes on asks if the copy has less extra data (streams) than the original, instead of deleting the original.
 - Going on works file by file. A large file that was half copied begins again.
 - Answers from before the crash are not kept. A file that got a new name with "Keep both" is asked about again.

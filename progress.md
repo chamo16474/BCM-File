@@ -49,6 +49,12 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-30
 
+### Two mistakes that only the tests on GitHub showed
+- **Going on after a crash** took a file for the finished copy if it had the size and date of the original. An older file with the
+  same ones stayed, and nobody heard that it was not replaced. Nothing was lost. Now the content is always compared,
+  which takes longer after a crash. The test now gives all files the same date, so it finds this every time.
+- **After tidying up with rules** the message was sometimes "Moved 2 items." instead of the whole result.
+
 ### Search and speed (groups C and D of `docs/plan.md`, decisions 0022 to 0024)
 - **The search index asks Windows what has changed** since the last time, and does not read whole NTFS drives again at every
   start. If the journal does not go back far enough, the drive is read as before.

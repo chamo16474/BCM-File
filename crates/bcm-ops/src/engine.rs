@@ -35,17 +35,6 @@ pub enum Kind {
     Undo,
 }
 
-/// How a second run of an interrupted operation treats a file that is there already, with the
-/// size and date of its source.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Resume {
-    /// It is the finished copy: files get their final name only when they are complete.
-    Trust,
-    /// Windows has ended as well, and may not have written everything to the disk before that.
-    /// So the content is compared.
-    Compare,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Operation {
     pub kind: Kind,
@@ -59,7 +48,7 @@ pub struct Operation {
     /// Reads every copy again and compares it with its original.
     pub verify: bool,
     /// Set if this goes on with an operation that was interrupted.
-    pub resume: Option<Resume>,
+    pub resumed: bool,
 }
 
 impl Operation {
@@ -71,7 +60,7 @@ impl Operation {
             targets: Vec::new(),
             undo: Vec::new(),
             verify: false,
-            resume: None,
+            resumed: false,
         }
     }
 
@@ -83,7 +72,7 @@ impl Operation {
             targets: Vec::new(),
             undo: changes,
             verify: false,
-            resume: None,
+            resumed: false,
         }
     }
 }
@@ -348,7 +337,7 @@ struct Filled {
 
 pub(crate) struct Run<'a> {
     verify: bool,
-    resume: Option<Resume>,
+    resumed: bool,
     kind: Kind,
     journal: Journal,
     control: &'a Control,
@@ -377,7 +366,7 @@ pub fn run(
 ) -> io::Result<Report> {
     let mut run = Run {
         verify: operation.verify,
-        resume: operation.resume,
+        resumed: operation.resumed,
         // Undoing a move is a move.
         kind: match operation.kind {
             Kind::Undo => Kind::Move,
@@ -472,7 +461,7 @@ impl Run<'_> {
     // ---- Copy and move ----
 
     fn transfer_top(&mut self, source: &Path, folder: &Path, name: &OsStr) -> Outcome<()> {
-        if self.resume.is_some()
+        if self.resumed
             && self.kind == Kind::Move
             && win::is_gone(source)
             && win::exists(&folder.join(name))
@@ -869,19 +858,18 @@ impl Run<'_> {
 
     /// True if the interrupted run has made `existing` from `source`.
     fn is_done(&self, source: &Path, item: &Item, target: &Path, existing: &Item) -> Outcome<bool> {
-        let Some(resume) = self.resume else {
+        if !self.resumed {
             return Ok(false);
-        };
+        }
         let files = [item, existing];
         if files.iter().any(|one| one.is_dir() || one.link)
             || Details::of(item) != Details::of(existing)
         {
             return Ok(false);
         }
-        // The original is only deleted after a look at every byte of its copy.
-        if resume == Resume::Trust && self.kind == Kind::Copy {
-            return Ok(true);
-        }
+        // Size and date are not enough. An older file can have the same ones by chance, and then
+        // nobody would hear that it was not replaced. And after a power failure, Windows may not
+        // have written everything.
         match same_content(source, target, self.control)? {
             // Deleting the original must not lose its extra data either.
             Some(same) => {

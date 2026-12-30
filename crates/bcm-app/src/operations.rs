@@ -325,14 +325,16 @@ impl Browser {
                 })
                 .detach();
         }
+        // Part of something larger, which tells about itself, also about the Recycle Bin. That can
+        // have happened already, so its message must stay.
+        let is_part = job.operation.kind == Kind::Undo || self.grouped.remove(&job.id);
         if report.failed.is_empty() && report.warnings.is_empty() {
-            // An undo reports itself, because it may include the Recycle Bin.
-            if job.operation.kind != Kind::Undo {
+            if !is_part {
                 self.message = Some(summary(&job.operation, report).into());
             }
             self.queue.forget(job.id);
         }
-        if job.operation.kind != Kind::Undo && !self.grouped.remove(&job.id) {
+        if !is_part {
             let mut changes = report.changes.clone();
             let is_deleted = |change: &&Change| matches!(change, Change::Deleted(_));
             let deleted: Vec<Change> = changes.iter().filter(is_deleted).cloned().collect();

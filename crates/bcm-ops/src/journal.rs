@@ -12,13 +12,11 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, SystemTime};
 
 use bcm_core::file_header;
 use bcm_fs::listing::{Cancel, list};
-use windows::Win32::System::SystemInformation::GetTickCount64;
 
-use crate::engine::{Kind, Operation, Resume};
+use crate::engine::{Kind, Operation};
 use crate::win;
 
 /// 2: with what the operation was about, so that it can go on.
@@ -172,7 +170,6 @@ pub fn recover(folder: &Path) -> io::Result<Recovered> {
         let Ok(mut file) = opened else {
             continue;
         };
-        let written = file.metadata().and_then(|about| about.modified()).ok();
         // A problem with one journal must not stop the others.
         if file.read_to_end(&mut bytes).is_err() {
             result.failed.push(path);
@@ -194,33 +191,12 @@ pub fn recover(folder: &Path) -> io::Result<Recovered> {
             result.failed.push(path);
         } else if let Some(Record::Begun(operation)) = records.first() {
             result.unfinished.push(Operation {
-                // Copies from before a start of Windows stay in doubt until one run has gone
-                // through all of them.
-                resume: match operation.resume {
-                    Some(Resume::Compare) => operation.resume,
-                    _ => Some(resume_after(written, SystemTime::now(), up_time())),
-                },
+                resumed: true,
                 ..operation.clone()
             });
         }
     }
     Ok(result)
-}
-
-fn up_time() -> Duration {
-    // SAFETY: no arguments.
-    Duration::from_millis(unsafe { GetTickCount64() })
-}
-
-/// Whether Windows was started after the journal was written. In doubt it was.
-fn resume_after(written: Option<SystemTime>, now: SystemTime, up: Duration) -> Resume {
-    /// The clock of the computer can be set while it runs.
-    const DOUBT: Duration = Duration::from_secs(300);
-    let started = now.checked_sub(up).and_then(|time| time.checked_add(DOUBT));
-    match (written, started) {
-        (Some(written), Some(started)) if written > started && written <= now => Resume::Trust,
-        _ => Resume::Compare,
-    }
 }
 
 fn undo_unfinished(id: &str, records: &[Record], result: &mut Recovered) {
@@ -290,10 +266,10 @@ fn encode(record: &Record) -> Vec<u8> {
         Record::Replaced(backup) => (vec![3], vec![backup]),
         Record::Begun(operation) => {
             let moves = u8::from(operation.kind == Kind::Move);
-            let compare = u8::from(operation.resume == Some(Resume::Compare));
             let sources = operation.sources.iter().map(PathBuf::as_path);
             (
-                vec![4, moves, u8::from(operation.verify), compare],
+                // The last one had a meaning before 2026-12-30.
+                vec![4, moves, u8::from(operation.verify), 0],
                 std::iter::once(operation.destination.as_path())
                     .chain(sources)
                     .collect(),
@@ -343,7 +319,6 @@ fn decode(content: &[u8]) -> Option<Record> {
             let sources = std::iter::from_fn(path).collect();
             let mut operation = Operation::new(kind, sources, destination);
             operation.verify = flags[1] == 1;
-            operation.resume = (flags[2] == 1).then_some(Resume::Compare);
             Record::Begun(operation)
         }
         _ => return None,
@@ -391,7 +366,6 @@ mod tests {
         let sources = vec![odd.clone(), r"C:\c".into()];
         let mut operation = Operation::new(Kind::Move, sources, r"D:\to".into());
         operation.verify = true;
-        operation.resume = Some(Resume::Compare);
         let all = [
             Record::Begun(operation),
             Record::Folder(odd.clone()),
@@ -440,42 +414,6 @@ mod tests {
         // Now it works, and there is nothing left to do.
         assert_eq!(recover(&journals).unwrap(), Recovered::default());
         assert_eq!(std::fs::read_dir(&journals).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn copies_are_trusted_only_if_windows_has_not_ended_since() {
-        let minutes = |count: u64| Duration::from_secs(count * 60);
-        let now = SystemTime::now();
-        let ago = |count| Some(now - minutes(count));
-        assert_eq!(resume_after(ago(10), now, minutes(60)), Resume::Trust);
-        // Before the start of Windows, too close to it, or not known.
-        for written in [ago(70), ago(58), None, Some(now + minutes(9))] {
-            assert_eq!(resume_after(written, now, minutes(60)), Resume::Compare);
-        }
-    }
-
-    #[test]
-    fn copies_in_doubt_stay_in_doubt_after_a_second_crash() {
-        let folder = tempfile::tempdir().unwrap();
-        for (before, after) in [
-            (None, Resume::Trust),
-            (Some(Resume::Trust), Resume::Trust),
-            (Some(Resume::Compare), Resume::Compare),
-        ] {
-            let sources = vec![folder.path().join("a")];
-            let mut operation = Operation::new(Kind::Copy, sources, folder.path().join("to"));
-            operation.resume = before;
-            let written = Journal::begin(folder.path(), &operation).unwrap();
-            drop(written);
-            let unfinished = recover(folder.path()).unwrap().unfinished;
-            // Windows may have started only minutes ago, and then nothing is trusted.
-            let expected = match up_time() > Duration::from_secs(600) {
-                true => after,
-                false => Resume::Compare,
-            };
-            assert_eq!(unfinished.len(), 1);
-            assert_eq!(unfinished[0].resume, Some(expected), "{before:?}");
-        }
     }
 
     #[test]

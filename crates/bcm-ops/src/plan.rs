@@ -164,7 +164,7 @@ pub fn plan(operation: &Operation, cancel: &Cancel) -> Plan {
             drive.folder.clone_from(&place.folder);
         }
     }
-    if operation.resume.is_some() {
+    if operation.resumed {
         // Probably copied before the interruption. If not, the engine asks.
         let done = plan
             .questions

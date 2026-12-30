@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use bcm_core::command::Command;
-use bcm_ops::{Choice, Kind, Operation, Resume};
+use bcm_ops::{Choice, Kind, Operation};
 use gpui::{Modifiers, TestAppContext};
 
 use crate::browser::Overlay;
@@ -94,7 +94,7 @@ fn an_interrupted_copy_goes_on_only_after_a_question(cx: &mut TestAppContext) {
     fs::copy(from.join("a.txt"), to.join("a.txt")).unwrap();
     let sources = vec![from.join("a.txt"), from.join("b.txt")];
     let mut operation = Operation::new(Kind::Copy, sources, to.clone());
-    operation.resume = Some(Resume::Trust);
+    operation.resumed = true;
     let browser = window.browser.clone();
     window.update(|window, cx| {
         browser.update(cx, |this, cx| {
@@ -110,4 +110,26 @@ fn an_interrupted_copy_goes_on_only_after_a_question(cx: &mut TestAppContext) {
         "text of b.txt"
     );
     assert_eq!(fs::read_dir(&to).unwrap().count(), 2);
+}
+
+/// Whoever started it can have told the result already, before the queue is looked at.
+#[gpui::test]
+fn a_job_that_is_part_of_something_larger_keeps_the_message(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.txt"]);
+    let (from, to) = (window.path("from"), window.path("to"));
+    let operation = Operation::new(Kind::Copy, vec![from.join("a.txt")], to.clone());
+    let browser = window.browser.clone();
+    let id = window.update(|window, cx| {
+        browser.update(cx, |this, cx| {
+            let job = this.add_operation(operation, window, cx);
+            this.grouped.insert(job.id);
+            this.message = Some("Tidied up 1 item.".into());
+            job.id
+        })
+    });
+    window.wait("the end", |browser| browser.reported.contains(&id));
+    assert!(to.join("a.txt").exists());
+    let message = window.read(|browser| browser.message.clone());
+    assert_eq!(message.as_deref(), Some("Tidied up 1 item."));
+    assert!(window.read(|browser| browser.grouped.is_empty()));
 }

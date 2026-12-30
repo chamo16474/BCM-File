@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bcm_ops::journal::recover;
-use bcm_ops::{
-    Change, Choice, Conflict, Control, Kind, Operation, Options, Report, Resume, Step, run,
-};
+use bcm_ops::{Change, Choice, Conflict, Control, Kind, Operation, Options, Report, Step, run};
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 struct Sandbox(tempfile::TempDir);
@@ -792,7 +790,7 @@ fn go_on(sandbox: &Sandbox, unfinished: &[Operation], context: &str) {
 }
 
 #[test]
-fn going_on_never_deletes_an_original_whose_copy_is_different() {
+fn going_on_never_takes_another_file_for_the_copy() {
     let sandbox = Sandbox::new();
     // The same size and date, but not the same content.
     let time = std::time::SystemTime::now();
@@ -801,13 +799,9 @@ fn going_on_never_deletes_an_original_whose_copy_is_different() {
         std::io::Write::write_all(&mut &file, text.as_bytes()).unwrap();
         file.set_modified(time).unwrap();
     }
-    for (kind, resume, questions) in [
-        (Kind::Copy, Resume::Trust, 0),
-        (Kind::Copy, Resume::Compare, 1),
-        (Kind::Move, Resume::Trust, 1),
-    ] {
+    for kind in [Kind::Copy, Kind::Move] {
         let mut operation = Operation::new(kind, vec![sandbox.path("from/a")], sandbox.path("to"));
-        operation.resume = Some(resume);
+        operation.resumed = true;
         let mut asked = 0;
         let mut ask = |_: &Conflict| {
             asked += 1;
@@ -823,7 +817,7 @@ fn going_on_never_deletes_an_original_whose_copy_is_different() {
             &options,
         )
         .unwrap();
-        assert_eq!(asked, questions, "{kind:?} {resume:?}");
+        assert_eq!(asked, 1, "{kind:?}");
         assert_eq!(sandbox.read("from/a").unwrap(), "right");
         assert_eq!(sandbox.read("to/a").unwrap(), "wrong");
     }
@@ -844,7 +838,7 @@ fn going_on_with_a_move_never_loses_extra_data() {
     }
     let mut operation =
         Operation::new(Kind::Move, vec![sandbox.path("from/a")], sandbox.path("to"));
-    operation.resume = Some(Resume::Trust);
+    operation.resumed = true;
     let mut asked = 0;
     let mut ask = |_: &Conflict| {
         asked += 1;
@@ -874,6 +868,17 @@ fn crash_everywhere(mode: &str) {
         sandbox.write("to/tree/a.txt", "old a");
         sandbox.write("to/single.txt", "old single");
         sandbox.write("to/tree/untouched.txt", "untouched");
+        // The old files look like finished copies: they have the size and the date of the new ones.
+        let time = std::time::SystemTime::now();
+        for name in [
+            "from/tree/a.txt",
+            "from/single.txt",
+            "to/tree/a.txt",
+            "to/single.txt",
+        ] {
+            let file = fs::File::options().write(true).open(sandbox.path(name));
+            file.unwrap().set_modified(time).unwrap();
+        }
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "crash_child", "--test-threads=1"])
             .env(CRASH_ROOT, sandbox.0.path())

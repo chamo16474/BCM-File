@@ -25,8 +25,6 @@ mod verify;
 pub mod win;
 
 pub use control::Control;
-pub use engine::{
-    Change, Choice, Conflict, Kind, Operation, Options, Problem, Report, Resume, Step, run,
-};
+pub use engine::{Change, Choice, Conflict, Kind, Operation, Options, Problem, Report, Step, run};
 pub use plan::{Plan, Question};
 pub use queue::{Job, Phase, Queue};
