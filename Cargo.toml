@@ -96,7 +96,7 @@ undocumented_unsafe_blocks = "deny"
 [profile.release]
 # Thin LTO and a single code unit were measured on 2026-12-30: nothing was faster that anybody
 # could notice, and a build after a change took 359 s instead of 96 s. See docs/benchmarks.md.
-# Nothing to ship by accident, and a smaller program. A report of a crash still has file and
+# Nothing to ship by accident. A report of a crash still has file and
 # line, because Rust keeps those in the program.
 strip = "symbols"
 # Several places catch panics, so that one broken picture or job does not end the program.

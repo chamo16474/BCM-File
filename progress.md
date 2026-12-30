@@ -63,7 +63,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - **Limits:** another open window knows a changed setting only when it is opened again. A new fixed drive is indexed when the
   next window opens. Starting with Windows is described in 0023, but not built.
 - **Settings of the release build:** measured, and mostly taken back. Thin LTO and one code unit made nothing noticeably faster, but
-  builds almost four times as slow. The program has no symbols and build paths now, and is a little smaller.
+  builds almost four times as slow. The program has no symbols and build paths now.
 - **Copying large files** on this NVMe disk: four at once need 286 ms for 1 GB instead of 479 ms, about as fast as `robocopy`.
 - **Not measured:** the comparison with File Explorer. The tool for it is ready.
 

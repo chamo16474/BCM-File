@@ -120,7 +120,7 @@ Both were measured in turn. Other programs used up to 25 % of the processor, so 
 | Sorting 100,000 names, all runs | 46 to 84 ms | 44 to 88 ms |
 
 - **Decided:** no LTO, and the usual number of code units. Nobody would notice the gain, but every build would take almost four times as long.
-  Symbols and build paths are still left out.
+  Symbols and build paths are still left out. That is for privacy, because it hardly saves room: the program has 47.5 MB.
 - The first start after building took 5 to 10 seconds. A virus scan is likely, but it was not examined.
 
 ## Search index that keeps every name once, 2026-12-30, machine A
