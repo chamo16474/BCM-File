@@ -54,6 +54,12 @@ pub struct Archives {
     pub passwords: Arc<Mutex<HashMap<PathBuf, String>>>,
 }
 
+impl Archives {
+    pub fn knows_passwords(&self) -> bool {
+        !lock(&self.passwords).is_empty()
+    }
+}
+
 /// Finds the archive in a path such as `C:\a.zip\folder`. Reads the disk only if a part of the
 /// path has the name of an archive.
 pub fn locate(path: &Path) -> Option<Place> {

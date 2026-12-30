@@ -470,6 +470,7 @@ mod tests {
                 free: 5,
                 total: 100,
             }),
+            external: false,
         };
         assert_eq!(drive_label(&drive), "Data (D:)");
         assert!(fullness(&drive).unwrap().1);

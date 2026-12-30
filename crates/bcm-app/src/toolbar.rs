@@ -4,10 +4,8 @@
 
 use std::path::PathBuf;
 
-use bcm_core::category::Category;
 use bcm_core::command::Command;
 use bcm_core::settings::{CustomButton, SEPARATOR, SortKey, ToolSize, ViewMode};
-use bcm_fs::shares::is_server;
 use gpui::{AnyElement, App, Context, Div, Stateful, Window, canvas, div, point, prelude::*, px};
 use gpui_component::ActiveTheme;
 
@@ -18,7 +16,6 @@ use crate::home::{is_home, is_page, works_on_page};
 use crate::language::tr;
 use crate::launch;
 use crate::motion::{Felt, Nudge};
-use crate::network;
 use crate::trash::is_bin;
 use crate::ui::{DOWN, button, command_icon, feeling_button, icon};
 
@@ -50,25 +47,6 @@ pub fn tool<'a>(id: &str, buttons: &'a [CustomButton]) -> Option<Tool<'a>> {
     Some(Tool::Custom(position, &buttons[position]))
 }
 
-/// The commands that fit the selected files, for the smart toolbar.
-fn fitting(categories: &[Category]) -> Vec<Command> {
-    let Some(first) = categories.first() else {
-        return Vec::new();
-    };
-    let mut commands = Vec::new();
-    match first {
-        Category::Folder if categories.len() == 1 => {
-            commands.extend([Command::OpenInNewTab, Command::ToggleFavorite]);
-        }
-        _ if categories.len() == 1 => {
-            commands.extend([Command::Open, Command::OpenWith, Command::QuickPreview]);
-        }
-        _ => {}
-    }
-    commands.extend([Command::CopyPath, Command::Properties]);
-    commands
-}
-
 /// Whether the button of this command has a list below it.
 pub fn opens_menu(command: Command) -> bool {
     matches!(
@@ -77,39 +55,14 @@ pub fn opens_menu(command: Command) -> bool {
     )
 }
 
-impl Browser {
-    /// Whether the command can do something now. Others are drawn faintly.
-    pub fn is_enabled(&self, command: Command) -> bool {
-        let tab = self.tab();
-        if is_page(&tab.path) && !works_on_page(&tab.path, command) {
-            return false;
-        }
-        if is_bin(&tab.path) && matches!(command, Command::Delete | Command::DeletePermanently) {
-            return !self.trash.chosen().is_empty();
-        }
-        if is_server(&tab.path) && !network::works(command) {
-            return false;
-        }
-        match command {
-            Command::Back => tab.can_go_back(),
-            Command::Forward => tab.can_go_forward(),
-            Command::Up => !is_home(&tab.path),
-            Command::Cut
-            | Command::Copy
-            | Command::Rename
-            | Command::Delete
-            | Command::DeletePermanently
-            | Command::CopyPath
-            | Command::Open
-            | Command::OpenWith
-            | Command::QuickPreview => !tab.marked.is_empty(),
-            Command::CopyToOtherPane | Command::MoveToOtherPane => {
-                self.panes.len() > 1 && !tab.marked.is_empty()
-            }
-            _ => true,
-        }
-    }
+/// A button that has no purpose here. A click on it still says why.
+pub fn faint(button: Stateful<Div>) -> Stateful<Div> {
+    button
+        .opacity(0.4)
+        .aria_description(tr("Has no purpose here at the moment."))
+}
 
+impl Browser {
     /// Whether the command is a switch that is on.
     pub fn is_on(&self, command: Command) -> bool {
         let view = &self.tab().view;
@@ -188,7 +141,7 @@ impl Browser {
         });
         let only_text = glyph.is_none();
         self.as_tool(button)
-            .when(!enabled, |button| button.opacity(0.4))
+            .when(!enabled, faint)
             .when(on, |button| button.bg(cx.theme().list_active))
             .on_click(cx.listener(move |this, _, window, cx| this.run(command, window, cx)))
             .children(glyph)
@@ -207,7 +160,7 @@ impl Browser {
         let places = self.menu_places.clone();
         self.tool_button(command.id(), label, cx)
             .relative()
-            .when(!self.is_enabled(command), |button| button.opacity(0.4))
+            .when(!self.is_enabled(command), faint)
             .on_click(cx.listener(move |this, _, window, cx| this.run(command, window, cx)))
             .children(command_icon(command).map(|glyph| icon(glyph).text_color(cx.theme().primary)))
             .child(div().text_sm().child(tr(command.short_title())))
@@ -325,14 +278,9 @@ impl Browser {
             }
         }
         if self.settings.smart_toolbar {
-            let entries = self.tab().marked_entries().take(200);
-            let categories: Vec<Category> = entries.map(crate::ui::category_of).collect();
-            let fitting = fitting(&categories);
-            let shown = &self.settings.toolbar;
-            let new = fitting
+            let new: Vec<_> = self
+                .fitting()
                 .into_iter()
-                .filter(|command| !shown.iter().any(|id| id == command.id()));
-            let new: Vec<_> = new
                 .map(|command| {
                     self.command_button(command, labels, cx)
                         .debug_selector(move || format!("smart-{}", command.id()))
@@ -419,14 +367,5 @@ mod tests {
             Some(Tool::Custom(0, &buttons[0]))
         );
         assert_eq!(tool("button:gone", &buttons), None);
-    }
-
-    #[test]
-    fn the_smart_part_follows_the_selection() {
-        assert!(fitting(&[]).is_empty());
-        assert!(fitting(&[Category::Image]).contains(&Command::QuickPreview));
-        assert!(fitting(&[Category::Folder]).contains(&Command::OpenInNewTab));
-        let many = fitting(&[Category::Image, Category::Image]);
-        assert!(!many.contains(&Command::Open));
     }
 }

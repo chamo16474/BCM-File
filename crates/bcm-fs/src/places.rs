@@ -24,6 +24,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{HSTRING, PWSTR};
 
+use crate::disk;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DriveKind {
     Local,
@@ -39,6 +41,8 @@ pub struct Drive {
     /// Its name. Empty for network drives, because asking could take long.
     pub label: String,
     pub space: Option<Space>,
+    /// A disk in a case of its own. Windows takes it for a part of this PC.
+    pub external: bool,
 }
 
 /// In bytes. Rounded, so that it does not change all the time.
@@ -139,11 +143,13 @@ pub fn drives() -> Vec<Drive> {
                 DriveKind::Local | DriveKind::Removable => describe(&root),
                 DriveKind::Network | DriveKind::Optical => Default::default(),
             };
+            let external = kind == DriveKind::Local && disk::is_external(letter as char);
             Some(Drive {
                 root,
                 kind,
                 label,
                 space,
+                external,
             })
         })
         .collect();
@@ -155,6 +161,7 @@ pub fn drives() -> Vec<Drive> {
                 kind: DriveKind::Network,
                 label: String::new(),
                 space: None,
+                external: false,
             });
         }
     }
@@ -178,6 +185,11 @@ pub fn is_network(path: &Path, drives: &[Drive]) -> bool {
 const GOOGLE: &str = "Google Drive";
 
 impl Drive {
+    /// Whether somebody can take it out while the PC runs.
+    pub fn is_pluggable(&self) -> bool {
+        self.external || matches!(self.kind, DriveKind::Removable | DriveKind::Optical)
+    }
+
     /// Whether the files are on the internet, although Windows takes it for a drive of this PC.
     pub fn is_online(&self) -> bool {
         self.kind == DriveKind::Local && self.label.starts_with(GOOGLE)
@@ -376,6 +388,7 @@ mod tests {
             kind,
             label: label.to_owned(),
             space: None,
+            external: false,
         };
         assert!(drive("Google Drive", DriveKind::Local).is_online());
         assert!(!drive("Data", DriveKind::Local).is_online());

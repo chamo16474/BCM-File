@@ -139,6 +139,10 @@ impl Trash {
         self.contents.items.get(*self.order.get(position)? as usize)
     }
 
+    pub fn has_chosen(&self) -> bool {
+        !self.marked.is_empty()
+    }
+
     pub fn chosen(&self) -> Vec<BinItem> {
         let items = &self.contents.items;
         let marked = self.marked.iter();

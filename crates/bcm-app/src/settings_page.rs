@@ -912,8 +912,8 @@ impl Browser {
         row!(
             Topic::Toolbar,
             "\u{e945}",
-            "Extra buttons for the selected files",
-            "Adds what fits, such as \"Open with\" for a file.",
+            "Buttons that come when they are useful",
+            "Such as \"Eject\" on a USB drive, or \"Extract\" for an archive. Your own buttons always stay, and are faint while they have no purpose.",
             self.switch("smart", settings.smart_toolbar, cx, |this, on, _, _| {
                 this.settings.smart_toolbar = on;
             })

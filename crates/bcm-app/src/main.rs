@@ -58,6 +58,7 @@ mod pages;
 mod picture;
 mod placement;
 mod preview;
+mod purpose;
 mod remote;
 #[cfg(test)]
 mod remote_tests;

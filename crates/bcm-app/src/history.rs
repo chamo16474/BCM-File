@@ -58,6 +58,16 @@ pub struct History {
     running: bool,
 }
 
+impl History {
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+}
+
 /// The answers of the shell host, sorted.
 #[derive(Default)]
 pub struct Outcome {

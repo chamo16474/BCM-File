@@ -36,6 +36,7 @@ use crate::sizes;
 use crate::spring::Target;
 use crate::symbols::symbol;
 use crate::tab::{LoadState, Pick};
+use crate::toolbar::faint;
 use crate::trash::is_bin;
 
 use super::{CLOUD, button, command_icon, icon};
@@ -250,7 +251,7 @@ impl Browser {
                     let action = |(command, text): (Command, &'static str),
                                   cx: &mut Context<Self>| {
                         self.tool_button(("empty", command as usize), tr(text).to_string(), cx)
-                            .when(!self.is_enabled(command), |button| button.opacity(0.4))
+                            .when(!self.is_enabled(command), faint)
                             .children(command_icon(command).map(icon))
                             .child(div().text_sm().child(tr(text)))
                             .debug_selector(move || format!("empty-{}", command.id()))

@@ -188,6 +188,18 @@ pub fn number() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
+/// Whether there is something that can be pasted into a folder. Does not open the clipboard, so
+/// nobody has to wait and every thread may ask.
+pub fn has_files() -> bool {
+    if cfg!(test) {
+        // The clipboard of the user is none of the business of a test.
+        return true;
+    }
+    // SAFETY: takes only a number, and the clipboard need not be open.
+    let files = unsafe { IsClipboardFormatAvailable(u32::from(CF_HDROP.0)) };
+    files.is_ok() || has_windows_items()
+}
+
 /// Whether there are items without paths, such as those of a phone in Explorer.
 pub fn has_windows_items() -> bool {
     // SAFETY: the name is null-terminated, and the clipboard need not be open.

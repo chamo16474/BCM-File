@@ -6,8 +6,8 @@
 use std::path::{Component, Path, Prefix};
 
 use windows::Win32::Storage::FileSystem::{
-    BusTypeNvme, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    GetDiskFreeSpaceExW, GetDriveTypeW, OPEN_EXISTING,
+    BusType1394, BusTypeNvme, BusTypeUsb, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, GetDiskFreeSpaceExW, GetDriveTypeW, OPEN_EXISTING,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
@@ -68,6 +68,13 @@ impl Disk {
             }
         }
     }
+}
+
+/// Whether a drive letter belongs to a disk that is connected with a cable, and not built in.
+pub fn is_external(letter: char) -> bool {
+    let device = open_volume(letter)
+        .and_then(|volume| query::<STORAGE_DEVICE_DESCRIPTOR>(&volume, StorageDeviceProperty));
+    device.is_some_and(|device| [BusTypeUsb, BusType1394].contains(&device.BusType))
 }
 
 type Volume = Owned<windows::Win32::Foundation::HANDLE>;

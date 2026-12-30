@@ -276,6 +276,11 @@ impl Tab {
             .collect();
     }
 
+    /// The folder cannot be read, or does not answer.
+    pub fn has_failed(&self) -> bool {
+        matches!(self.state, LoadState::Failed(_) | LoadState::Slow)
+    }
+
     pub fn marked_entries(&self) -> impl Iterator<Item = &Entry> {
         self.marked
             .iter()

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use bcm_core::command::Command;
 use bcm_core::settings::{PaneSession, Session, Settings, SettingsFile, ThemeChoice};
+use bcm_fs::places::{Drive, DriveKind};
 use bcm_shell_host::ShellClient;
 use gpui::{
     AppContext as _, Bounds, Entity, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke,
@@ -651,6 +652,83 @@ fn the_toolbar_follows_the_settings_and_the_selection(cx: &mut TestAppContext) {
     window.update(|_, cx| browser.update(cx, |browser, _| browser.settings.single_row = true));
     window.run(Command::ToggleDensity);
     assert!(window.debug_bounds("toolbar").is_none());
+}
+
+#[gpui::test]
+fn buttons_come_with_their_purpose_and_are_faint_without_one(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["a.zip", "b.txt", "c.txt", "sun.png", "box/"]);
+    let enabled = |window: &mut Fixture, command| window.read(|b| b.is_enabled(command));
+    let comes = |window: &mut Fixture, command| window.read(|b| b.fitting().contains(&command));
+
+    // Nothing is selected, and nothing was done yet.
+    for command in [
+        Command::Cut,
+        Command::Undo,
+        Command::ExtractHere,
+        Command::ConvertImages,
+        Command::EjectDrive,
+        Command::KeepOnDevice,
+        Command::ShowChanges,
+        Command::RestoreFromBin,
+    ] {
+        assert!(!enabled(&mut window, command), "{command:?}");
+        assert!(!comes(&mut window, command), "{command:?}");
+    }
+    for command in [Command::Paste, Command::NewItem, Command::MeasureSpace] {
+        assert!(enabled(&mut window, command), "{command:?}");
+    }
+
+    for (name, fits, not) in [
+        ("a.zip", Command::ExtractHere, Command::ConvertImages),
+        ("sun.png", Command::ConvertImages, Command::ExtractHere),
+        ("box", Command::OpenInNewTab, Command::OpenWith),
+        ("b.txt", Command::OpenWith, Command::OpenInNewTab),
+    ] {
+        window.select(name);
+        assert!(comes(&mut window, fits), "{name}: {fits:?}");
+        assert!(!enabled(&mut window, not), "{name}: {not:?}");
+        // On the screen, too. The rest of the toolbar stays where it is.
+        let selector: &'static str = format!("smart-{}", fits.id()).leak();
+        assert!(window.debug_bounds(selector).is_some(), "{name}");
+    }
+    window.select_too("c.txt");
+    assert!(comes(&mut window, Command::CompareFiles));
+    assert!(!enabled(&mut window, Command::OpenWith));
+
+    // A button that the user has put there stays, and does not come a second time.
+    let browser = window.browser.clone();
+    window.update(|_, cx| {
+        browser.update(cx, |browser, cx| {
+            let eject = Command::EjectDrive.id().to_owned();
+            browser.settings.toolbar.push(eject);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("icon-drive.eject").is_some());
+
+    // The folder of the test plays a USB drive.
+    let root = window.root.clone();
+    let drive = |external| Drive {
+        root: root.clone(),
+        kind: DriveKind::Local,
+        label: "Stick".into(),
+        space: None,
+        external,
+    };
+    for external in [false, true] {
+        let drive = drive(external);
+        window.update(|_, cx| {
+            browser.update(cx, |browser, _| {
+                browser.drives = vec![drive];
+                let eject = Command::EjectDrive.id();
+                browser.settings.toolbar.retain(|id| id != eject);
+            });
+        });
+        // Windows does not say of every disk that it can be ejected, so the button works for all.
+        assert!(enabled(&mut window, Command::EjectDrive));
+        assert_eq!(comes(&mut window, Command::EjectDrive), external);
+    }
 }
 
 #[gpui::test]
