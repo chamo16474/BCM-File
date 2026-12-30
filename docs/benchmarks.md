@@ -50,7 +50,7 @@ exists. Target: under 500 ms.
 
 ## Search, 2026-12-25, machine A
 
-Release build, `cargo run --release -p bcm-search --example speed`: one million invented names in
+Release build, `cargo run --release -p apilage-search --example speed`: one million invented names in
 10,000 folders, the best 200 matches, 15 runs of each search. Target: under 50 ms.
 
 | Search | Found | Median | Worst |
@@ -70,7 +70,7 @@ Release build, `cargo run --release -p bcm-search --example speed`: one million 
 
 ## Copying, 2026-12-25, machine A
 
-Release build, `cargo run --release -p bcm-ops --example copy_speed`: 10,000 files of 4 KB in 100
+Release build, `cargo run --release -p apilage-ops --example copy_speed`: 10,000 files of 4 KB in 100
 folders, on the system drive with virus protection on, 7 runs each in turn. Target: close to
 `robocopy /MT:16`.
 
@@ -112,7 +112,7 @@ Both were measured in turn. Other programs used up to 25 % of the processor, so 
 | Measure | Usual settings | With all four |
 |---|---|---|
 | Build after a change in the main program | 96 s | 359 s |
-| Size of `bcm-files.exe` | 47.7 MB | 45.1 MB |
+| Size of `apilagefile.exe` | 47.7 MB | 45.1 MB |
 | Start until the window exists, 12 starts | 264 ms (217 to 385) | 296 ms (186 to 404) |
 | Private memory of an empty window | 74 MB | 74 MB |
 | Search `a` in one million names, two rounds | 10.3 and 13.1 ms | 8.1 and 8.0 ms |
@@ -139,18 +139,18 @@ Release build, the same command as on 2026-12-25, now with two sets of one milli
 
 ## Copying to a shared folder, 2026-12-30, a computer of GitHub
 
-Release build, `cargo run --release -p bcm-ops --example share_speed`, started by `.github/workflows/speed.yml` for branches
+Release build, `cargo run --release -p apilage-ops --example share_speed`, started by `.github/workflows/speed.yml` for branches
 named `measure/...`. The computer shares a folder with itself, so nothing travels through a network. The middle one of 3 rounds.
 
 | 500 files of up to 20 KB | Time | Questions to the server for each file |
 |---|---|---|
-| BCM Files, before decision 0029 | about 1 s | 35 |
-| BCM Files | 1.2 s | 19 |
+| APILAGEFile, before decision 0029 | about 1 s | 35 |
+| APILAGEFile | 1.2 s | 19 |
 | `robocopy /MT:16` | 1.1 s | 26 |
 
 | One file of 64 MB | Time |
 |---|---|
-| BCM Files | 81 and 140 ms in two runs |
+| APILAGEFile | 81 and 140 ms in two runs |
 | `robocopy /MT:16` | 67 and 73 ms in two runs |
 
 - Without a real network, the time says little about the questions: the differences are smaller than those between two runs.
@@ -159,7 +159,7 @@ named `measure/...`. The computer shares a folder with itself, so nothing travel
 
 ## Copying, 2026-12-30, machine A
 
-Release build, temporary folder on the NVMe system drive, 7 runs each in turn. Large: `cargo run --release -p bcm-ops --example
+Release build, temporary folder on the NVMe system drive, 7 runs each in turn. Large: `cargo run --release -p apilage-ops --example
 copy_speed -- large`, 8 files of 128 MB. Small: as on 2026-12-25.
 
 | Large files at the same time | Median | Range |
@@ -171,7 +171,7 @@ copy_speed -- large`, 8 files of 128 MB. Small: as on 2026-12-25.
 
 | 10,000 small files | Median |
 |---|---|
-| BCM Files (5 s before) | 4 s |
+| APILAGEFile (5 s before) | 4 s |
 | `robocopy /MT:16` | 3 s |
 
 - Windows keeps such copies in memory first and writes them later, so this is not the speed of the disk.

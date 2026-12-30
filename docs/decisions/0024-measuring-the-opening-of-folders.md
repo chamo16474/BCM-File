@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0024: Measuring how fast a folder opens, beside File Explorer
 
 **Status:** Accepted (2026-12-29)
@@ -33,9 +33,9 @@ is asked, so both are judged by what is visible.
 | Resolution | one picture of the screen | tens of milliseconds | under 1 ms |
 
 ## Where the comparison is not fair
-- File Explorer runs all the time, and has everything loaded. Each new window of BCM Files is a new process. That counts
+- File Explorer runs all the time, and has everything loaded. Each new window of APILAGEFile is a new process. That counts
   against us in "for the first time". The start itself is not in the times of either.
-- BCM Files is measured with a solid window, and not with the see-through one that it has at first. What moves behind it would look
+- APILAGEFile is measured with a solid window, and not with the see-through one that it has at first. What moves behind it would look
   like a change in the window.
 - File Explorer uses the view, columns and sorting that the user has chosen for such folders. The tool does not change
   that, because it is in the registry. `--pictures` keeps a picture of each, so that one can see what was compared.
@@ -47,7 +47,7 @@ is asked, so both are judged by what is visible.
 ## Consequences
 - Keys are pressed and windows open, so nobody can use the computer while it runs. A key is only pressed if the window that
   the tool opened is in front. Otherwise it stops.
-- It closes only its own windows, ends only its own process, and removes only its own temporary folder. BCM Files gets a
+- It closes only its own windows, ends only its own process, and removes only its own temporary folder. APILAGEFile gets a
   settings file in there, so neither the settings nor the index of the user are touched.
 - If one program cannot be measured, the results of the other are still shown, and the command ends with an error.
 - It cannot run on the build server, which has no real screen.

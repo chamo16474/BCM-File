@@ -1,6 +1,6 @@
-// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
-use bcm_core::provenance::{AUTHOR, AUTHOR_MARK};
+use apilage_core::provenance::{AUTHOR, AUTHOR_MARK};
 use sha2::{Digest, Sha256};
 
 /// The fingerprint is published, so a short phrase could be found by guessing.

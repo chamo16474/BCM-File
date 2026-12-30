@@ -1,19 +1,19 @@
-// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
 //! The key that signs the list of files of a release, so that the app accepts it as an update.
 
-use bcm_core::provenance::UPDATE_KEY;
-use bcm_core::signed;
+use apilage_core::provenance::UPDATE_KEY;
+use apilage_core::signed;
 
 /// Only the owner and the build server know what is in it.
-const VARIABLE: &str = "BCM_UPDATE_KEY";
+const VARIABLE: &str = "APILAGE_UPDATE_KEY";
 
 /// Prints both keys once. Nothing is saved.
 pub fn run() -> Result<(), String> {
     let (private, public) = signed::new_key()?;
     println!(
         "PUBLIC key. Put it between the quotes of UPDATE_KEY in \
-         crates/bcm-core/src/provenance.rs:\n\n{public}\n\n\
+         crates/apilage-core/src/provenance.rs:\n\n{public}\n\n\
          SECRET key. Never put it into a file of this project. Keep it in a password manager, and \
          add it on GitHub under Settings > Secrets and variables > Actions, with the name \
          {VARIABLE}:\n\n{private}\n\n\

@@ -1,4 +1,4 @@
-# BCM Files: build instructions
+# APILAGEFile: build instructions
 
 Author and owner: Buddhimal Chamod Madagedara
 Full feature list: see `FEATURES.md`. Read it before starting each phase.
@@ -53,15 +53,15 @@ License rules:
 ## 5. Workspace layout
 ```text
 crates/
-  bcm-core/        models, command registry, settings, provenance (no UI)
-  bcm-fs/          listing, watching, volumes, OneDrive state, network drives
-  bcm-ops/         copy, move, delete, undo, journal (no UI)
-  bcm-search/      index and query engine
-  bcm-indexer/     small Windows service for NTFS indexing
-  bcm-shell-host/  separate process for shell menus, previews, thumbnails
-  bcm-archive/     archive support
-  bcm-vault/       encryption and shredder
-  bcm-app/         GPUI interface
+  apilage-core/        models, command registry, settings, provenance (no UI)
+  apilage-fs/          listing, watching, volumes, OneDrive state, network drives
+  apilage-ops/         copy, move, delete, undo, journal (no UI)
+  apilage-search/      index and query engine
+  apilage-indexer/     small Windows service for NTFS indexing
+  apilage-shell-host/  separate process for shell menus, previews, thumbnails
+  apilage-archive/     archive support
+  apilage-vault/       encryption and shredder
+  apilage-app/         GPUI interface
 xtask/             developer tools
 docs/decisions/
 ```
@@ -72,7 +72,7 @@ docs/decisions/
 3. Virtualize every list. Show the first rows before the listing finishes.
 4. Make work cancellable. Leaving a folder cancels its pending jobs.
 5. Give each network drive its own worker and timeout. A dead server must not affect other tabs.
-6. Run third-party shell extensions only in `bcm-shell-host`. If it hangs or crashes, restart it.
+6. Run third-party shell extensions only in `apilage-shell-host`. If it hangs or crashes, restart it.
 7. The main app never needs administrator rights. Use a small helper for single elevated actions.
 8. The indexer service must check the caller's identity and return only files that user may see.
 9. Define every action once in the command registry. Toolbar, menus, shortcuts and command palette all use it.
@@ -114,9 +114,9 @@ docs/decisions/
 ## 11. Author signature
 Add my authorship to the project openly, as follows.
 
-1. Create `crates/bcm-core/src/provenance.rs`:
+1. Create `crates/apilage-core/src/provenance.rs`:
 ```rust
-// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
 pub const AUTHOR: &str = "Buddhimal Chamod Madagedara";
 pub const AUTHOR_INITIALS: &str = "BCM";
@@ -127,14 +127,14 @@ pub const FINGERPRINT: &str = "REPLACE_WITH_FINGERPRINT";
 
 #[used]
 static SIGNATURE: &str =
-    "BCM Files | Buddhimal Chamod Madagedara | 20001102";
+    "APILAGEFile | Buddhimal Chamod Madagedara | 20001102";
 ```
 2. Put the copyright line at the top of every source file written for this project.
 3. Set `authors` in the workspace `Cargo.toml`.
 4. Set CompanyName and LegalCopyright in the Windows version info of every executable.
 5. Show my name in the About window and in the `--about` command. Do not show my birthday there.
-6. Begin our own index and journal files with the bytes `BCMF`, then `AUTHOR_MARK`, then a format version.
-7. Create `AUTHORS.md` and a `LICENSE` stating "All rights reserved" until I choose another license.
+6. Begin our own index and journal files with the bytes `APLF`, then `AUTHOR_MARK`, then a format version.
+7. Create `AUTHORS.md` and a `LICENSE` with the MIT License, which I chose on 2026-12-31.
 8. Add `cargo xtask fingerprint`. It asks for a secret phrase with hidden input and prints the SHA-256 of `name|2000-11-02|phrase`. Never save, log or commit the phrase. I will run this command myself.
 9. Add `cargo xtask verify-signature`, run in CI. It fails if any signature is missing, or if a release build still contains the placeholder fingerprint.
 

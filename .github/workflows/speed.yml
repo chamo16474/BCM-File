@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+# Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 # Measures copies to a shared folder. Runs only for branches that ask for it, or by hand.
 name: Speed
 
@@ -16,12 +16,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cargo build --release --locked -p bcm-ops --example share_speed
+      - run: cargo build --release --locked -p apilage-ops --example share_speed
       - shell: pwsh
         run: |
-          $folder = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "bcm-share")
-          net share "bcmspeed=$folder" "/grant:everyone,full"
-          cargo run --release --locked -p bcm-ops --example share_speed -- \\localhost\bcmspeed
+          $folder = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "apilage-share")
+          net share "apilagespeed=$folder" "/grant:everyone,full"
+          cargo run --release --locked -p apilage-ops --example share_speed -- \\localhost\apilagespeed
           $result = $LASTEXITCODE
-          net share bcmspeed /delete /y
+          net share apilagespeed /delete /y
           exit $result

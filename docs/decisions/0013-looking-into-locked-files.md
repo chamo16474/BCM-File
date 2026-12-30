@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0013: Locked files are looked into without a virtual drive
 
 **Status:** Accepted for now (made during unattended work). The virtual drive is for the owner to decide.

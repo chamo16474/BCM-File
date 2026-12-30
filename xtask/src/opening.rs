@@ -1,6 +1,6 @@
-// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
-//! Measures the time from pressing Enter on a folder to its content on the screen, in BCM Files
+//! Measures the time from pressing Enter on a folder to its content on the screen, in APILAGEFile
 //! and in File Explorer. Both are only looked at from the outside, in the same way: pictures of
 //! the screen are taken as fast as Windows makes new ones, and compared afterwards. So nothing
 //! has to be believed that a program says about itself.
@@ -40,9 +40,9 @@ const USAGE: &str = "Usage: cargo xtask measure-opening [options]
 
   --files 1000,10000    How many files the folders have. Otherwise 1000,10000,100000
   --runs 5              How many new windows are opened for each number
-  --program <file>      Another bcm-files.exe than the release build
+  --program <file>      Another apilagefile.exe than the release build
   --pictures <folder>   Keep a picture of each opened folder in a new folder, to check them
-  --without-explorer    Measure only BCM Files
+  --without-explorer    Measure only APILAGEFile
 
 Windows open and close, and keys are pressed. Do not use the computer in the meantime, and keep
 the mouse at the edge of the screen.";
@@ -117,7 +117,7 @@ pub fn run(arguments: &[&str]) -> Result<(), String> {
     };
     if !program.is_file() {
         return Err(format!(
-            "{} is missing. Run cargo build --release -p bcm-app first.",
+            "{} is missing. Run cargo build --release -p apilage-app first.",
             program.display()
         ));
     }
@@ -130,7 +130,7 @@ pub fn run(arguments: &[&str]) -> Result<(), String> {
         .map_err(text)?;
 
     let folder = tempfile::Builder::new()
-        .prefix("bcm-opening-")
+        .prefix("apilage-opening-")
         .tempdir()
         .map_err(text)?;
     let mut programs = vec![Program::Ours(program)];
@@ -144,7 +144,7 @@ pub fn run(arguments: &[&str]) -> Result<(), String> {
     // knowing.
     let mut faults: Vec<Option<String>> = programs.iter().map(|_| None).collect();
     for count in &options.files {
-        let place = folder.path().join(format!("bcm-opening-{count}"));
+        let place = folder.path().join(format!("apilage-opening-{count}"));
         make_files(&place.join("files"), *count)?;
         let mut results: Vec<[Vec<Times>; 2]> =
             programs.iter().map(|_| Default::default()).collect();
@@ -189,7 +189,7 @@ fn release_program() -> Result<PathBuf, String> {
     // This tool is in target/debug.
     let own = std::env::current_exe().map_err(text)?;
     let target = own.ancestors().nth(2).ok_or("this program has no folder")?;
-    Ok(target.join("release/bcm-files.exe"))
+    Ok(target.join("release/apilagefile.exe"))
 }
 
 /// Empty files, because only the list is measured.
@@ -268,7 +268,7 @@ impl Drop for Opened {
 impl Program {
     fn name(&self) -> &'static str {
         match self {
-            Self::Ours(_) => "BCM Files",
+            Self::Ours(_) => "APILAGEFile",
             Self::Explorer => "File Explorer",
         }
     }

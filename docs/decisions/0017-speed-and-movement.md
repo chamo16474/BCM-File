@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0017: Speed of the window, and short movements
 
 **Status:** Accepted (2026-12-29). Changes the rule on animations in section 10 of `Instruction.md`, see below.

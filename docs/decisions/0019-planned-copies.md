@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # ADR 0019: Plan a copy first, fit it to the disk, and go on after a crash
 
 **Status:** accepted for now. To be reviewed by the owner.
@@ -17,7 +17,7 @@ complete, nothing is overwritten without a question.
 
 ## Decision
 
-1. **Files at once by kind of disk** (`bcm_fs::disk`). Windows says whether a disk has a head that must move
+1. **Files at once by kind of disk** (`apilage_fs::disk`). Windows says whether a disk has a head that must move
    (`StorageDeviceSeekPenaltyProperty`) and how it is connected (`StorageDeviceProperty`). The slower side decides.
 
    | Disk | Files up to 1 MB | Larger files |
@@ -28,7 +28,7 @@ complete, nothing is overwritten without a question.
    | SSD | 8 | 4 |
    | NVMe SSD | 16 | 4 |
 
-2. **A plan before the first change** (`bcm_ops::plan`). It counts everything and finds all names that are taken. If there
+2. **A plan before the first change** (`apilage_ops::plan`). It counts everything and finds all names that are taken. If there
    are several, or if there is not enough room, the job waits for the user. It is a forecast only: the engine still looks
    at every name right before it uses it. An answer "Replace" counts only for exactly the file that was shown.
 3. **Going on after a crash.** The journal notes first what the user wanted (format version 2; version 1 is still cleaned

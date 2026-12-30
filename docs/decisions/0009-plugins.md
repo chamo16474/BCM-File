@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0009: Plugins are WebAssembly files that only suggest names
 
 **Status:** Accepted (made during unattended work, for review by the owner)
@@ -9,7 +9,7 @@ large dependency. A plugin that handles some thousand names does not need that s
 
 ## Decision
 - `wasmi` 2.0.6, an interpreter (MIT or Apache-2.0, maintained, few dependencies), in the crate
-  `bcm-plugin`.
+  `apilage-plugin`.
 - A plugin has one or both of two abilities: new names, and a report.
 - For new names, a plugin gets the names, sizes and dates of the selected items, and suggests new
   names. The app shows them, checks them like any other rename, and renames only after the user

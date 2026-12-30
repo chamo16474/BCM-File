@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0014: A see-through window, and a Home page that is no folder
 
 **Status:** Accepted, on the owner's request (2026-12-25).

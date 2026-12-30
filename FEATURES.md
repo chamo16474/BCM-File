@@ -1,4 +1,4 @@
-\# BCM Files: feature list
+\# APILAGEFile: feature list
 
 P1-P5 = the phase in which the feature is built.
 

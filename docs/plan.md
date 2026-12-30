@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # Plan: what is weak or missing
 
 From a comparison with RustyFiles (MIT license) on 2026-12-29. Ideas were taken over, code was not. The owner chose the

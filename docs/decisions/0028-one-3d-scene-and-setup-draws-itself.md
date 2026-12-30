@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0028: One 3D scene, and setup draws its own window
 
 **Status:** Accepted
@@ -13,12 +13,12 @@ decided how.
 - GPUI draws flat shapes, gradients and soft shadows. It has no 3D and no film player.
 
 ## Decision
-1. **A small engine of our own, in the crate `bcm-scene`.** Points are turned and projected, and shapes are drawn from
+1. **A small engine of our own, in the crate `apilage-scene`.** Points are turned and projected, and shapes are drawn from
    the farthest to the nearest. A thick shape is a stack of thin layers. It has no dependency except GPUI.
 2. **The scene means something:** it is the folder of the program icon, with five kinds of files. During the installation the
    files fly in as far as the work is, and at the end the folder closes. In About they only circle.
 3. **It stands still** if Windows shows no animations, and while the window is in the background.
-4. **`bcm-setup.exe` draws its window itself**, with GPUI. One page has everything: the folder, the shortcut, and
+4. **`apilage-setup.exe` draws its window itself**, with GPUI. One page has everything: the folder, the shortcut, and
    "Install". The license is one click away.
 5. **The wizard of Windows stays in the program.** It opens if our window does not come, for example with very old graphics.
    Both use the same code for the work itself, and `/silent` uses neither. `/classic` asks for the old wizard, so that

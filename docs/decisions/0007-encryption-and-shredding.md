@@ -13,19 +13,19 @@ the index, thumbnails, recent files and logs.
 
 1. **`age`** (crate 0.13, MIT or Apache-2.0) does all encryption. It has a public specification and
    several independent implementations. We only choose what goes in.
-2. **One locked file per item**, `Name.bcmlock`:
+2. **One locked file per item**, `Name.apilagelock`:
 
    | Part | Content |
    |---|---|
-   | 12 bytes | `BCMF`, author mark, format version 1 |
+   | 12 bytes | `APLF`, author mark, format version 1 |
    | 4 bytes | length of the next part, little-endian |
    | `age` file 1 | the secret key, encrypted with the password (scrypt, 2^18, 256 MB per guess) |
    | `age` file 2 | the packed items, encrypted for that key |
 
    Each locked file has its own random key of the post-quantum kind (`AGE-SECRET-KEY-PQ-1...`).
 3. **The recovery key is that secret key.** Any `age` program that knows this kind of key opens the
-   second part without BCM Files. It is shown once and stored nowhere. A new password keeps it valid.
-4. **Own packing format** (described in `bcm-vault/src/pack.rs`) instead of ZIP or TAR, because the
+   second part without APILAGEFile. It is shown once and stored nowhere. A new password keeps it valid.
+4. **Own packing format** (described in `apilage-vault/src/pack.rs`) instead of ZIP or TAR, because the
    originals are removed afterwards: exact names, times, attributes and extra data streams must
    survive. Permissions are not stored. Links and online-only files are refused before anything is written.
 5. **Order of locking:** write to a temporary name, open it again with the password and with the

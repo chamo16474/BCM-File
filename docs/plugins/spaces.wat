@@ -1,4 +1,4 @@
-;; Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+;; Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 ;; A sample plugin: writes a space for every "_" in the names.
 (module
   (memory (export "memory") 1)

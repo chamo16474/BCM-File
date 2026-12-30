@@ -5,7 +5,7 @@
 **Decider:** Buddhimal Chamod Madagedara
 
 ## Context
-BCM Files needs smooth 100,000-row lists, IME text input, Mica, drag and drop with
+APILAGEFile needs smooth 100,000-row lists, IME text input, Mica, drag and drop with
 Explorer, and screen reader support. GPUI is distributed by more than one project.
 
 ## Decision
@@ -20,6 +20,6 @@ Pin `gpui =0.3.0`, `gpui_platform =0.3.0` and `gpui-component =1.1.0` from crate
 
 ## Consequences
 - Drag-out needs our own OLE code. Unreleased GPUI code adds it, but copy only.
-- All GPUI code stays inside `bcm-app`, so replacing the toolkit does not touch other crates.
+- All GPUI code stays inside `apilage-app`, so replacing the toolkit does not touch other crates.
 - GPUI and `gpui-component` must be upgraded together.
 - If a prototype fails on an essential item, stop and compare with `windows-reactor`.

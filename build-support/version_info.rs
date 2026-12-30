@@ -1,9 +1,9 @@
-// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
 //! Shared by the build script of every executable through `#[path]`.
 
 #[allow(dead_code)]
-#[path = "../crates/bcm-core/src/provenance.rs"]
+#[path = "../crates/apilage-core/src/provenance.rs"]
 mod provenance;
 
 pub fn embed(description: &str) {
@@ -11,10 +11,7 @@ pub fn embed(description: &str) {
     if std::env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }
-    let copyright = format!(
-        "Copyright (c) 2026 {}. All rights reserved.",
-        provenance::AUTHOR
-    );
+    let copyright = format!("Copyright (c) 2026 {}. MIT License.", provenance::AUTHOR);
     // From the folder of every crate that has an executable.
     let icon = ["../../assets/icon.ico", "../assets/icon.ico"]
         .into_iter()
@@ -25,7 +22,7 @@ pub fn embed(description: &str) {
         .set_icon(icon)
         .set("CompanyName", provenance::AUTHOR)
         .set("LegalCopyright", &copyright)
-        .set("ProductName", "BCM Files")
+        .set("ProductName", "APILAGEFile")
         .set("FileDescription", description)
         .compile()
         .expect("could not embed the Windows version information");

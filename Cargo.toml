@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.101"
 authors = ["Buddhimal Chamod Madagedara"]
-license-file = "LICENSE"
+license = "MIT"
 publish = false
 
 [workspace.dependencies]
@@ -29,16 +29,16 @@ zip = { version = "9", default-features = false, features = [
     "deflate",
     "time",
 ] }
-bcm-archive = { path = "crates/bcm-archive" }
-bcm-core = { path = "crates/bcm-core" }
-bcm-fs = { path = "crates/bcm-fs" }
-bcm-ops = { path = "crates/bcm-ops" }
-bcm-plugin = { path = "crates/bcm-plugin" }
-bcm-remote = { path = "crates/bcm-remote" }
-bcm-scene = { path = "crates/bcm-scene" }
-bcm-search = { path = "crates/bcm-search" }
-bcm-vault = { path = "crates/bcm-vault" }
-bcm-shell-host = { path = "crates/bcm-shell-host" }
+apilage-archive = { path = "crates/apilage-archive" }
+apilage-core = { path = "crates/apilage-core" }
+apilage-fs = { path = "crates/apilage-fs" }
+apilage-ops = { path = "crates/apilage-ops" }
+apilage-plugin = { path = "crates/apilage-plugin" }
+apilage-remote = { path = "crates/apilage-remote" }
+apilage-scene = { path = "crates/apilage-scene" }
+apilage-search = { path = "crates/apilage-search" }
+apilage-vault = { path = "crates/apilage-vault" }
+apilage-shell-host = { path = "crates/apilage-shell-host" }
 blake3 = "1.8.9"
 gpui = "=0.3.0"
 # A part of the one below, for the direction of the layout.

@@ -19,5 +19,5 @@ Priority = (impact + risk) x (6 - effort), each scored 1 to 5.
 |---|---|---|---|---|---|
 | Prototype code becomes product code | 4 | 4 | 1 | 40 | Kept apart in `prototypes/`, and removed on 2026-12-28 (last in commit 95d654d) |
 | Unsafe Windows calls spread | 4 | 5 | 2 | 36 | Small wrappers; `undocumented_unsafe_blocks` is denied |
-| GPUI breaking changes | 5 | 4 | 2 | 36 | Exact pins; GPUI only in `bcm-app` |
+| GPUI breaking changes | 5 | 4 | 2 | 36 | Exact pins; GPUI only in `apilage-app` |
 | Duplicate `windows` crate versions | 2 | 2 | 2 | 16 | Use the version GPUI uses unless a newer API is needed |

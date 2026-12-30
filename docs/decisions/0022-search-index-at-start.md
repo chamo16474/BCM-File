@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0022: The search index follows the change journal, and has every name once
 
 **Status:** Accepted (2026-12-29). Changes ADR 0005, points 1 and 2.
@@ -71,12 +71,12 @@ On Windows 11 build 26300 without administrator rights, in a temporary folder on
 ## Consequences
 - The file has version 2. An older one is not read, so all drives are read once more after the update.
 - One million invented names need 66.7 bytes for each item if all are different, and 38.5 if 70 of 100 are repeated. Before, it
-  was 113.7 in both cases (`cargo run --release -p bcm-search --example speed`).
+  was 113.7 in both cases (`cargo run --release -p apilage-search --example speed`).
 - Deleted items are not saved, so an index that is never scanned does not grow.
 - Numbers in a damaged file are all checked, also if its sum is right. Memory is only taken for what is in the file.
 
 ## Action items
-- [ ] Measure the start with the release build: `BCM_LOG=bcm_search=debug` says what is read.
+- [ ] Measure the start with the release build: `APILAGE_LOG=apilage_search=debug` says what is read.
 - [ ] Try it with a ReFS drive (Dev Drive), and allow it then.
 
 ## Sources

@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0010: FTP, WebDAV, S3, phones, Google Drive and Dropbox
 
 **Status:** Accepted (made during unattended work, for review by the owner)
@@ -8,7 +8,7 @@ The plan named `opendal`. It brings `reqwest`, `tokio` and a second TLS implemen
 simple protocols. As in decision 0008, whatever is secret or signed should stay with Windows.
 
 ## Decision
-- `bcm-remote` has one small interface, `Storage`. SFTP, FTP, WebDAV, S3 and phones are behind it.
+- `apilage-remote` has one small interface, `Storage`. SFTP, FTP, WebDAV, S3 and phones are behind it.
   Copying, browsing, renaming and deleting are the same code for all of them.
 - **HTTPS** goes through WinHTTP, a part of Windows. It checks certificates and knows the proxy.
   It never follows to another address and never logs in with the account of Windows.
@@ -25,8 +25,8 @@ simple protocols. As in decision 0008, whatever is secret or signed should stay 
   Windows, and only after they have worked.
 - **Phones and cameras** (MTP and PTP) use "Windows Portable Devices". Nothing is installed.
 - **Copy and paste:** items on a phone, on a server or in an archive have no path that other programs
-  could use. BCM Files remembers them itself, together with the number of the Windows clipboard, so
-  that a later copy in any program counts more. They can only be pasted in BCM Files.
+  could use. APILAGEFile remembers them itself, together with the number of the Windows clipboard, so
+  that a later copy in any program counts more. They can only be pasted in APILAGEFile.
 - **Files that Explorer copied from a phone** are on the clipboard without paths. The shell host lets
   Windows copy them into a new temporary folder in the destination. Then they move to free names, so
   nothing is replaced, and "Stop" leaves no half files.

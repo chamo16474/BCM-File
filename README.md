@@ -1,5 +1,5 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
-# BCM Files
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
+# APILAGEFile
 
 A file manager for Windows 11, written in Rust. Its goals, in this order: never lose a file,
 never freeze, be fast.
@@ -8,9 +8,9 @@ never freeze, be fast.
 reviewed it.
 
 ## Try it
-- **Portable:** unpack `BCM-Files-0.1.0-portable.zip` and start `bcm-files.exe`. Settings stay in
+- **Portable:** unpack `APILAGEFile-0.1.0-portable.zip` and start `apilagefile.exe`. Settings stay in
   the folder beside the program.
-- **Setup:** `BCM-Files-0.1.0-setup.exe` leads through the installation with a few pages: license, folder,
+- **Setup:** `APILAGEFile-0.1.0-setup.exe` leads through the installation with a few pages: license, folder,
   shortcuts, and start. It installs for the current user, without administrator rights, and needs no
   other downloads. For 64-bit Windows 11, or Windows 10 22H2. `/silent` installs without questions.
 
@@ -48,7 +48,7 @@ For ARM64 on another computer: `rustup target add aarch64-pc-windows-msvc`, the 
 `cargo xtask package --arm64`.
 
 ```text
-cargo run --release --bin bcm-files     start it
+cargo run --release --bin apilagefile   start it
 cargo test --workspace                  all tests that touch only temporary folders
 cargo xtask package                     portable version and setup in target/package
 cargo xtask fingerprint                 the owner's signature, needed once before a release
@@ -65,5 +65,5 @@ and run only on the build server.
 - [docs/benchmarks.md](docs/benchmarks.md): measured speed.
 - [docs/plugins](docs/plugins/README.md): how to write a plugin.
 
-(c) 2026 Buddhimal Chamod Madagedara. All rights reserved. See [LICENSE](LICENSE) and
+(c) 2026 Buddhimal Chamod Madagedara. MIT License. See [LICENSE](LICENSE) and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

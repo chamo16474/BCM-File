@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0011: Updates are installed only with the owner's signature
 
 **Status:** Accepted (made during unattended work, for review by the owner)
@@ -12,7 +12,7 @@ it: somebody with access to the GitHub account could publish another file.
 - A release has `SHA256SUMS.txt` and its signature, `SHA256SUMS.sig` (ECDSA P-256 with SHA-256).
   Windows itself makes and checks the signature (CNG). A published example of RFC 6979 is a test.
 - `cargo xtask update-key` makes the key pair. Only the owner runs it. The public key goes to
-  `UPDATE_KEY` in `provenance.rs`, the secret key to the GitHub secret `BCM_UPDATE_KEY`.
+  `UPDATE_KEY` in `provenance.rs`, the secret key to the GitHub secret `APILAGE_UPDATE_KEY`.
 - The app asks first, then downloads the setup, checks the signature, the checksum and that the
   version is newer, and only then starts the setup.
 - Without a key in the program, and for the portable version, the app only opens the release page.

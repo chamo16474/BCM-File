@@ -1,5 +1,5 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
-# Plugins for BCM Files
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
+# Plugins for APILAGEFile
 
 A plugin suggests new names for the selected files, or writes a report about them. It is a WebAssembly file (`.wasm`), so it can
 be written in Rust, C, Zig, AssemblyScript and many other languages.
@@ -49,4 +49,4 @@ Then comes an empty line, and then the contents of all files, one directly after
 online are not downloaded for a plugin.
 
 `spaces.wat` and `count.wat` are complete samples. This builds it:
-`cargo run -p bcm-plugin --example build -- docs/plugins/spaces.wat docs/plugins/spaces.wasm`
+`cargo run -p apilage-plugin --example build -- docs/plugins/spaces.wat docs/plugins/spaces.wasm`

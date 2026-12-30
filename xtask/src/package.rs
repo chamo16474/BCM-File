@@ -1,7 +1,7 @@
-// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
 //! Makes the files that users download: a portable ZIP, and a setup program, which is
-//! `bcm-setup.exe` with the same files as a ZIP at its end.
+//! `apilage-setup.exe` with the same files as a ZIP at its end.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
@@ -14,11 +14,21 @@ use sha2::{Digest, Sha256};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-const PROGRAMS: [&str; 4] = ["bcm-files", "bcm-shell-host", "bcm-admin", "bcm-setup"];
-const CRATES: [&str; 4] = ["bcm-app", "bcm-shell-host", "bcm-admin", "bcm-setup"];
+const PROGRAMS: [&str; 4] = [
+    "apilagefile",
+    "apilage-shell-host",
+    "apilage-admin",
+    "apilage-setup",
+];
+const CRATES: [&str; 4] = [
+    "apilage-app",
+    "apilage-shell-host",
+    "apilage-admin",
+    "apilage-setup",
+];
 const LICENSES: &str = "Third-party licenses.txt";
-const DATA: &str = "BCM Files data/About this folder.txt";
-const ABOUT_DATA: &str = "This folder makes BCM Files portable: its settings, index and journals stay \
+const DATA: &str = "APILAGEFile data/About this folder.txt";
+const ABOUT_DATA: &str = "This folder makes APILAGEFile portable: its settings, index and journals stay \
 in here. Without this folder, they are kept in the profile of the Windows user.\r\n";
 
 fn text(error: impl std::fmt::Display) -> String {
@@ -121,14 +131,17 @@ fn make(root: &Path, folder: &Path, target: Target) -> Result<String, String> {
     let mark = target.mark;
     let mut portable = files.clone();
     // Setup is only for the installed version.
-    portable.retain(|(name, _)| name != "bcm-setup.exe");
+    portable.retain(|(name, _)| name != "apilage-setup.exe");
     portable.push((DATA.to_owned(), ABOUT_DATA.into()));
     let portable = package(&portable)?;
     let zip = package(&files)?;
     let setup = [files.swap_remove(3).1, zip].concat();
     let made = [
-        (format!("BCM-Files-{version}{mark}-portable.zip"), portable),
-        (format!("BCM-Files-{version}{mark}-setup.exe"), setup),
+        (
+            format!("APILAGEFile-{version}{mark}-portable.zip"),
+            portable,
+        ),
+        (format!("APILAGEFile-{version}{mark}-setup.exe"), setup),
     ];
     let mut sums = String::new();
     for (name, content) in made {
@@ -146,10 +159,11 @@ fn make(root: &Path, folder: &Path, target: Target) -> Result<String, String> {
     Ok(sums)
 }
 
-/// Runs the program that `BCM_SIGN` names, if it is set, with the file as its argument. The
+/// Runs the program that `APILAGE_SIGN` names, if it is set, with the file as its argument. The
 /// certificate and its password stay outside of this project.
 fn sign(file: &Path) -> Result<(), String> {
-    let Some(program) = std::env::var_os("BCM_SIGN").filter(|program| !program.is_empty()) else {
+    let Some(program) = std::env::var_os("APILAGE_SIGN").filter(|program| !program.is_empty())
+    else {
         return Ok(());
     };
     let status = Command::new(program).arg(file).status().map_err(text)?;
@@ -281,7 +295,7 @@ fn licenses(root: &Path, target: Target) -> Result<String, String> {
         ));
     }
     let mut out = format!(
-        "BCM Files uses {count} open source crates. They belong to their authors.\n\
+        "APILAGEFile uses {count} open source crates. They belong to their authors.\n\
          These are their licenses. Thank you!\n"
     );
     for (content, users) in texts {
@@ -324,7 +338,7 @@ mod tests {
     fn only_shipped_crates_are_listed() {
         let metadata = serde_json::json!({
             "packages": [
-                {"id": "app", "name": "bcm-app"}, {"id": "used", "name": "used"},
+                {"id": "app", "name": "apilage-app"}, {"id": "used", "name": "used"},
                 {"id": "test", "name": "test"}, {"id": "other", "name": "other"},
             ],
             "resolve": {"nodes": [

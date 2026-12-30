@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+# Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 # Tests FTP, WebDAV and S3 with the servers of rclone, with encryption. Runs only on the build server.
 $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw 'This trusts a new certificate, so it runs only in CI.' }
@@ -44,8 +44,8 @@ ThreadedFTPServer(("localhost", int(port)), TLS_FTPHandler if port == "2121" els
 $servers += Start-Process python @("$folder\server.py", "$folder\ftps", $secret, $pem, $key, '2121') -PassThru -NoNewWindow
 $servers += Start-Process python @("$folder\server.py", "$folder\ftp", $secret, $pem, $key, '2122') -PassThru -NoNewWindow
 Start-Sleep 5
-$env:BCM_TEST_SECRET = $secret
-bash .github/test.sh -p bcm-remote --test others -- --ignored --nocapture --test-threads=1
+$env:APILAGE_TEST_SECRET = $secret
+bash .github/test.sh -p apilage-remote --test others -- --ignored --nocapture --test-threads=1
 $result = $LASTEXITCODE
 $servers | Stop-Process
 exit $result

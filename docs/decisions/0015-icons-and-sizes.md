@@ -1,10 +1,10 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0015: Own icons, icons of programs, and sizes that the user chooses
 
 **Status:** Accepted, on the owner's request (2026-12-27).
 
 ## Icons
-- The pictures of files, folders, drives and places are drawn in `crates/bcm-app/src/symbols.rs`, as SVG text.
+- The pictures of files, folders, drives and places are drawn in `crates/apilage-app/src/symbols.rs`, as SVG text.
   The owner pointed to the Fluency style of Icons8 as inspiration. Nothing was copied from it: the site refuses automated
   access, so its license could not be read, and icons of others need permission or a notice. No logo of another company
   is drawn.
@@ -21,7 +21,7 @@
 - Until the answer comes, and without one, the drawn page is shown.
 
 ## Sizes
-- `Measure` in `bcm-core` names every size with its limits. Values from a file are brought into these limits.
+- `Measure` in `apilage-core` names every size with its limits. Values from a file are brought into these limits.
 - The old setting `density` is read once and becomes the spacing of rows.
 - Thumbnails are made with 192, 320 or 512 pixels. They are now limited by memory, not only by their number.
 

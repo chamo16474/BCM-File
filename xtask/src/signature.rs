@@ -1,14 +1,14 @@
-// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use bcm_core::provenance::{AUTHOR, AUTHOR_INITIALS, AUTHOR_MARK, FINGERPRINT};
+use apilage_core::provenance::{AUTHOR, AUTHOR_INITIALS, AUTHOR_MARK, FINGERPRINT};
 
 use crate::package::{ARM64, X64};
 
-const COPYRIGHT: &str = "Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.";
-const SIGNATURE: &str = "BCM Files | Buddhimal Chamod Madagedara | 20001102";
+const COPYRIGHT: &str = "Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.";
+const SIGNATURE: &str = "APILAGEFile | Buddhimal Chamod Madagedara | 20001102";
 const SOURCE_DIRS: [&str; 3] = ["crates", "xtask", "build-support"];
 
 pub fn run(release: bool) -> Result<(), String> {
@@ -22,10 +22,12 @@ pub fn run(release: bool) -> Result<(), String> {
         problems.push("provenance.rs: author constants were changed".to_owned());
     }
     for (file, text) in [
-        ("crates/bcm-core/src/provenance.rs", SIGNATURE),
+        ("crates/apilage-core/src/provenance.rs", SIGNATURE),
         ("Cargo.toml", "authors = [\"Buddhimal Chamod Madagedara\"]"),
         ("AUTHORS.md", AUTHOR),
-        ("LICENSE", COPYRIGHT),
+        ("LICENSE", "MIT License"),
+        ("LICENSE", "Copyright (c) 2026 Buddhimal Chamod Madagedara"),
+        ("Cargo.toml", "license = \"MIT\""),
     ] {
         if !read(&root.join(file))?.contains(text) {
             problems.push(format!("{file}: missing \"{text}\""));

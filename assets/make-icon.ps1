@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+# Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 # Draws icon.ico and icon.png. Run it again after changing the drawing.
 Add-Type -AssemblyName System.Drawing
 function Rounded($x,$y,$w,$h,$r){$p=New-Object Drawing.Drawing2D.GraphicsPath;$d=2*$r;$p.AddArc($x,$y,$d,$d,180,90);$p.AddArc($x+$w-$d,$y,$d,$d,270,90);$p.AddArc($x+$w-$d,$y+$h-$d,$d,$d,0,90);$p.AddArc($x,$y+$h-$d,$d,$d,90,90);$p.CloseFigure();$p}

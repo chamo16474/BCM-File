@@ -1,4 +1,4 @@
-;; Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+;; Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 ;; A sample plugin: counts the lines of the selected files.
 (module
   (memory (export "memory") 1)

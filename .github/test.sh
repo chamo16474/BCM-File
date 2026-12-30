@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+# Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 # Runs "cargo test" and shows the reasons for failures in the summary of the run.
 set -o pipefail
 cargo test --locked "$@" 2>&1 | tee test.log && exit 0

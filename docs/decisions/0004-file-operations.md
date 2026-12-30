@@ -11,9 +11,9 @@ and a drive may disappear at any moment of a copy or move.
 
 ## Decision
 
-The crate `bcm-ops` does all copying, moving, renaming and deleting. It has no interface code.
+The crate `apilage-ops` does all copying, moving, renaming and deleting. It has no interface code.
 
-1. **Copy:** `CopyFile2` writes to a new name in the destination folder, `.bcm-<id>-<n>.part`.
+1. **Copy:** `CopyFile2` writes to a new name in the destination folder, `.apilage-<id>-<n>.part`.
    Its size is checked, and the source must not have changed meanwhile. The file is forced to
    the disk only if something is deleted after it: the source of a move, or a file that it
    replaces. The originals of a plain copy stay, so there it would protect nothing.
@@ -27,14 +27,14 @@ The crate `bcm-ops` does all copying, moving, renaming and deleting. It has no i
    the old file to a backup name in the same folder, and puts it back if anything fails.
 5. **Links:** never followed. A link is deleted as a link. Copying a link is reported as not
    done, until it can be copied faithfully.
-6. **Journal:** one file per operation, opened with the `BCMF` header. Before the
+6. **Journal:** one file per operation, opened with the `APLF` header. Before the
    first temporary file in a folder, the folder is written and flushed. All temporary names
    contain the ID of the journal, so recovery finds them there. Each backup name is written and
    flushed before the rename. After a crash, recovery deletes unfinished temporary files and
    puts back backups that have no replacement. Finished files are never touched.
 7. **Deleting** uses a handle, so the item that was checked is the item that is deleted.
    Permanent deletion needs an explicit choice.
-8. **Recycle Bin:** `IFileOperation` in the separate process `bcm-shell-host`, because it can
+8. **Recycle Bin:** `IFileOperation` in the separate process `apilage-shell-host`, because it can
    load third-party extensions. Windows deletes permanently, without an error, what cannot be
    recycled. It announces that in `PreDeleteItem`, where `TSF_DELETE_RECYCLE_IF_POSSIBLE` is then
    missing. The host stops there, and the app asks before deleting permanently. The documentation

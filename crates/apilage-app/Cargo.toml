@@ -1,0 +1,78 @@
+[package]
+name = "apilage-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "apilagefile"
+path = "src/main.rs"
+
+[dependencies]
+apilage-archive.workspace = true
+apilage-core.workspace = true
+apilage-fs.workspace = true
+apilage-ops.workspace = true
+apilage-plugin.workspace = true
+apilage-remote.workspace = true
+apilage-scene.workspace = true
+apilage-search.workspace = true
+apilage-vault.workspace = true
+apilage-shell-host.workspace = true
+gpui.workspace = true
+gpui-base.workspace = true
+gpui-component.workspace = true
+gpui_platform.workspace = true
+image.workspace = true
+little_exif.workspace = true
+lofty.workspace = true
+raw-window-handle.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+smallvec.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+windows = { workspace = true, features = [
+    "UI_ViewManagement",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-registry.workspace = true
+quick-xml.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

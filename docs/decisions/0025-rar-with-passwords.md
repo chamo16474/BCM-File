@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0025: RAR files with a password
 
 **Status:** Accepted
@@ -40,7 +40,7 @@
 
 ## Consequences
 - RAR 4 uses old cryptography (AES-128 with a weak derivation of the key). We only read it.
-- More crates are built into `bcm-shell-host.exe`. All of them have licenses that `deny.toml` allows.
+- More crates are built into `apilage-shell-host.exe`. All of them have licenses that `deny.toml` allows.
 
 ## Action items
 - Look at `rars` again before a release: open security reports, and whether it is still maintained.

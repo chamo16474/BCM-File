@@ -7,13 +7,13 @@ only when they work and were tested.
 
 ## For the owner: start here
 
-93 of 107 features work and are tested. To try the program: `target/package/BCM-Files-0.1.0-portable.zip`,
-or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
+93 of 107 features work and are tested. To try the program: `target/package/APILAGEFile-0.1.0-portable.zip`,
+or `cargo run --release --bin apilagefile`. A short guide is in `README.md`.
 
 **Only you can do or decide these**
 1. Done: the fingerprint is in `provenance.rs`, and the check for a release accepts it.
 2. For updates that install themselves: run `target\release\xtask.exe update-key`. Put the public key into `UPDATE_KEY`
-   in `provenance.rs`, and the secret key into a GitHub secret with the name `BCM_UPDATE_KEY`. Keep a copy of the secret key in
+   in `provenance.rs`, and the secret key into a GitHub secret with the name `APILAGE_UPDATE_KEY`. Keep a copy of the secret key in
    a safe place, and never in the project. Without it, the program only opens the download page.
 3. Read the decisions that I made without you: 0008 (SFTP through the SSH program of Windows instead
    of `russh`), 0009 (`wasmi` instead of `wasmtime`), 0010 (servers, phones and clouds, without `opendal`), 0011 (signed
@@ -27,7 +27,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   A click opens a window, and the right button has "Quit". Nobody has seen this icon yet.
 - `cargo xtask measure-opening` compares the opening of folders with File Explorer. It presses keys for some minutes, so
   start it from a normal terminal and leave the computer alone.
-- The new setup window: start `BCM-Files-0.1.0-setup.exe`. It installs for real, so do this when you want the new version.
+- The new setup window: start `APILAGEFile-0.1.0-setup.exe`. It installs for real, so do this when you want the new version.
 - "Eject" on the tile of a USB stick in Home.
 - Drag files to File Explorer and back. Type Sinhala into a text field. Use a second screen with another scaling.
 - Switch `Z:` off and on while the program shows it.
@@ -48,6 +48,19 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - *Vault as a drive:* not built. It needs the WinFsp driver, so it needs your agreement and a look at its license.
   Instead, "Look inside a locked file..." shows names, text and pictures without unpacking.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
+
+## 2026-12-31
+
+### The name APILAGEFile, and the MIT License (decision 0030)
+- **Name:** changed from "BCM Files" everywhere: windows, setup, programs, crates, file endings, registry entries, documents.
+- **The old version is taken over.** Settings, tags, profiles, plugins, the index, unfinished work and saved passwords are used by the new
+  version, and `.bcmlock` files still open. Setup removes the old program, with its shortcuts and registry entries. If
+  folders and Win+E have opened with it, they open with the new one.
+- **License:** MIT, in `LICENSE`, in every source file, in the setup, and in the About window.
+- *Tested:* the takeover of settings, unfinished work and locked files with automatic tests, and the setup over an old installation
+  only on GitHub, because it changes the registry. The saved passwords were not tested, because that needs the real Credential
+  Manager.
+- *Open:* the address on GitHub still has the old name, which only the owner can change.
 
 ## 2026-12-30
 
@@ -89,7 +102,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   the buttons of the old wizard. Now it installs for real with `/silent`, with the new window, and with `/classic`, which
   opens the old wizard.
 - *Windows Defender* took our helper `xtask.exe` for `Trojan:Win32/Wacatac.C!ml` on 2026-12-30 at 12:57, so the package
-  could not be built on this computer. At 13:28 it took the test program of `bcm-remote` for the same, so the full check
+  could not be built on this computer. At 13:28 it took the test program of `apilage-remote` for the same, so the full check
   could not finish here either. Names with `!ml` are guesses of a model, and the source of both had not changed, so it is
   probably a false alarm, but that is not proven. Nothing in Defender was changed; what to do is a decision of the owner. The files in `target/package` are therefore from 10:15,
   before this work; the new ones are made by GitHub.
@@ -130,7 +143,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - **Folders, tabs and places open** when dragged files are held over them for 0.8 seconds.
 - **A tab can be pulled out** into a window of its own, also with Ctrl+Shift+W. It cannot be dropped into another window yet.
 - **ARM64:** on 2026-12-30 GitHub built it for the first time, on a computer with such a processor. All tests and the setup work
-  there. It is not ticked yet, because nobody has used it. The files are in the results of the run, as `BCM-Files-arm64`.
+  there. It is not ticked yet, because nobody has used it. The files are in the results of the run, as `APILAGEFile-arm64`.
 - The test with the real Recycle Bin passed on GitHub. Not tried: a real wheel, a real drag from Explorer, two screens.
 - Too much room was subtracted for skipped files that only get a new name. Fixed, with a test.
 
@@ -160,7 +173,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   the name in a dialog.
 - The new texts in Sinhala and Tamil need somebody who speaks them.
 
-### BCM Files in the default apps of Windows
+### APILAGEFile in the default apps of Windows
 - The setup now registers the program under Settings > Apps > Default apps, only for this user. Before, nothing did, so
   Windows could not list it. It can be chosen there for archives, such as ZIP, 7z, RAR and ISO, which it opens like folders.
   Nothing opens with it before somebody chooses it, and removing the program takes the entries out.
@@ -269,11 +282,11 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   size and space of the grid, and lines for a name. The old "Row height" is still there as a quick choice.
 - **Darker background** in the dark theme, with a slider in "Appearance".
 - **Setup with an installation wizard:** welcome, license, folder and desktop shortcut, progress, and finish with
-  "Start BCM Files now". These are the wizard pages of Windows itself, so there is no new dependency. It needs no
+  "Start APILAGEFile now". These are the wizard pages of Windows itself, so there is no new dependency. It needs no
   administrator. An existing version is updated in its folder. The desktop shortcut is removed with the program, but
   only if it leads to it. Every page was looked at in pictures, with a test that installs nothing. The real
   installation runs only on the build server.
-- **To decide by the owner:** the license in the wizard says that nobody may use the program without written permission.
+- **To decide by the owner:** the license in the wizard says that nobody may use the program without written permission. (Decided on 2026-12-31: MIT.)
 
 ## 2026-12-26
 
@@ -355,8 +368,8 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - 240 tests pass here.
 ### 06:46 Portable version and setup program
 
-- `cargo xtask package` makes `BCM-Files-0.1.0-portable.zip` (16 MB) and `BCM-Files-0.1.0-setup.exe` (17 MB) in `target/package`, with checksums and the license texts of all 575 crates.
-- Portable: everything stays in the folder "BCM Files data" beside the program. Tried here.
+- `cargo xtask package` makes `APILAGEFile-0.1.0-portable.zip` (16 MB) and `APILAGEFile-0.1.0-setup.exe` (17 MB) in `target/package`, with checksums and the license texts of all 575 crates.
+- Portable: everything stays in the folder "APILAGEFile data" beside the program. Tried here.
 - Setup: installs for one user, without administrator rights. An update works even while the program runs, and a failed one keeps the old version. Removing takes away only its own files, and gives folders and Win+E back to File Explorer first. It changes the registry and the start menu, so I tested it only in CI, never on this computer.
 - Neither is signed yet, so Windows SmartScreen will warn. Signing needs a certificate that you have to buy.
 - 235 tests pass here.
@@ -369,7 +382,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - 228 tests pass here.
 ### 06:06 Administrator helper, network drives, and a hidden race
 
-- When Windows refuses to copy, move, delete, rename or make a folder, the app offers to continue as administrator. Only the small program `bcm-admin.exe` gets those rights, for this one order. It never replaces anything.
+- When Windows refuses to copy, move, delete, rename or make a folder, the app offers to continue as administrator. Only the small program `apilage-admin.exe` gets those rights, for this one order. It never replaces anything.
 - **Bug fixed:** a file that changed right after a folder was listed could stay invisible until the next refresh, on a busy computer. A test that keeps the processor busy fails with the old code and passes now.
 - **Bug fixed:** "Disconnect this network drive" was refused while the drive was open in a tab, because the app itself used it. "Reconnect" now lists the folder again, and errors appear in the app.
 - New tests that run only in CI: a real share, a mapped drive that goes offline and comes back, a server that does not answer, Properties and Open With, and files on the clipboard to and from PowerShell.
@@ -388,7 +401,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - **Security:** the license and advisory check found two known weaknesses in `quick-xml` 0.37, used by `little_exif`. One could be reached with a prepared PNG. Such files are now refused, with a test. The two entries in `deny.toml` say why they are safe and when to remove them.
 - **Security:** an imported profile could have marked Git repositories as trusted. It cannot any more.
 - New dependency: `windows-registry` 0.6 (Microsoft, MIT or Apache-2.0). It was already part of GPUI.
-- Written, but proven only by CI: ejecting a drive (with a virtual disk), and opening folders and Win+E with BCM Files. The registry was not touched on this computer.
+- Written, but proven only by CI: ejecting a drive (with a virtual disk), and opening folders and Win+E with APILAGEFile. The registry was not touched on this computer.
 - 212 tests pass here.
 - **04:48, rest of phase 4:** details of photos (EXIF, including removing the location) and music (ID3 and
   others), extra data streams and permissions, and Git: letters in the list, branch in the status bar, choosing files

@@ -13,14 +13,14 @@ creating and editing ZIP and 7z. Archives come from strangers, so names in them 
 1. **ZIP, 7z and TAR in Rust**, with `zip`, `sevenz-rust2`, `tar` and `flate2`. They run in the app
    on background threads. Optional compressions whose licenses `deny.toml` does not allow are off.
 2. **RAR, ISO, CAB and others through Windows.** `archiveint.dll` is the libarchive that Explorer
-   uses. It is written in C, so it runs only in `bcm-shell-host`, which sends entries through a
+   uses. It is written in C, so it runs only in `apilage-shell-host`, which sends entries through a
    pipe and never writes files. `tar.exe`, which is also part of Windows, was tried first. It
    crashes on names outside the system code page, such as Sinhala ones.
    `rarchive` (18,000 downloads, version 0.1) was too young to trust with hostile files.
 3. **One way for all names.** Every name passes `names::clean`: `..` is refused, drives and
    absolute paths become normal folders, and characters that Windows does not allow become `_`.
    Links are never extracted.
-4. **Extract aside, then rename.** Everything goes into a `.bcm-*.part` folder in the destination
+4. **Extract aside, then rename.** Everything goes into a `.apilage-*.part` folder in the destination
    first. Results always take a free name, so nothing is mixed or replaced, and stopping leaves
    nothing behind.
 5. **Bombs.** An entry may not be larger than the archive says, and 64 MB always stay free.

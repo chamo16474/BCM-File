@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0026: Rules that tidy up a folder
 
 **Status:** Accepted
@@ -11,11 +11,11 @@
   take back.
 
 ## Decision
-1. **Rules are data.** `bcm-core/src/rules.rs` describes them, and the settings file keeps them. Conditions are the name,
+1. **Rules are data.** `apilage-core/src/rules.rs` describes them, and the settings file keeps them. Conditions are the name,
    the ending, the age and the size; all that are given have to fit. A rule without any condition is refused.
 2. **Three actions:** move to a folder, give a new name, move to the Recycle Bin. Deleting for good does not exist, also
    not when a drive has no Recycle Bin. Then the file stays.
-3. **The plan comes first.** `bcm-ops/src/rules.rs` makes a list with one line for each file, and the page shows it.
+3. **The plan comes first.** `apilage-ops/src/rules.rs` makes a list with one line for each file, and the page shows it.
    Single files can be taken out. Only the button and a question with the numbers start it. Nothing watches folders, and
    nothing runs in the background.
 4. **The first rule that fits counts.** The order can be changed.
@@ -31,7 +31,7 @@
 9. **Profiles contain no rules.** Whoever imports a profile keeps the own rules and gets none from the file.
 
 ## Options considered
-- **One job for each target folder:** no change in `bcm-ops/src/engine.rs`, but several questions, several progress lines
+- **One job for each target folder:** no change in `apilage-ops/src/engine.rs`, but several questions, several progress lines
   and several steps for undo. Not taken.
 - **Watching folders and running by itself:** practical, but it moves files that somebody is working on. The task says no.
 - **Rules bound to folders:** the same rule would be typed again for each folder. Now a rule works in every folder where

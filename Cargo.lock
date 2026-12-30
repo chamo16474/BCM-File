@@ -234,6 +234,194 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "apilage-admin"
+version = "0.1.0"
+dependencies = [
+ "apilage-core",
+ "apilage-ops",
+ "tempfile",
+ "windows 0.62.2",
+ "winresource",
+]
+
+[[package]]
+name = "apilage-app"
+version = "0.1.0"
+dependencies = [
+ "apilage-archive",
+ "apilage-core",
+ "apilage-fs",
+ "apilage-ops",
+ "apilage-plugin",
+ "apilage-remote",
+ "apilage-scene",
+ "apilage-search",
+ "apilage-shell-host",
+ "apilage-vault",
+ "flate2",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "gpui_platform",
+ "image",
+ "little_exif",
+ "lofty",
+ "quick-xml 0.41.0",
+ "raw-window-handle",
+ "serde_json",
+ "sha2",
+ "smallvec",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
+ "windows-registry",
+ "winresource",
+ "zip",
+]
+
+[[package]]
+name = "apilage-archive"
+version = "0.1.0"
+dependencies = [
+ "apilage-ops",
+ "flate2",
+ "sevenz-rust2",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows 0.62.2",
+ "zip",
+]
+
+[[package]]
+name = "apilage-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.24",
+ "toml 1.2.3+spec-1.1.0",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "apilage-fs"
+version = "0.1.0"
+dependencies = [
+ "apilage-core",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "apilage-ops"
+version = "0.1.0"
+dependencies = [
+ "apilage-core",
+ "apilage-fs",
+ "blake3",
+ "regex",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "apilage-plugin"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.24",
+ "wasmi",
+ "wat",
+]
+
+[[package]]
+name = "apilage-remote"
+version = "0.1.0"
+dependencies = [
+ "apilage-core",
+ "apilage-ops",
+ "hmac",
+ "quick-xml 0.41.0",
+ "schannel",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "apilage-scene"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+]
+
+[[package]]
+name = "apilage-search"
+version = "0.1.0"
+dependencies = [
+ "apilage-core",
+ "apilage-fs",
+ "hashbrown 0.17.2",
+ "memchr",
+ "regex",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tracing",
+]
+
+[[package]]
+name = "apilage-setup"
+version = "0.1.0"
+dependencies = [
+ "apilage-archive",
+ "apilage-core",
+ "apilage-scene",
+ "gpui",
+ "gpui_platform",
+ "tempfile",
+ "windows 0.62.2",
+ "windows-registry",
+ "winresource",
+ "zip",
+]
+
+[[package]]
+name = "apilage-shell-host"
+version = "0.1.0"
+dependencies = [
+ "apilage-archive",
+ "apilage-core",
+ "rars",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows 0.62.2",
+ "windows-collections 0.3.2",
+ "windows-core 0.62.2",
+ "winresource",
+]
+
+[[package]]
+name = "apilage-vault"
+version = "0.1.0"
+dependencies = [
+ "age",
+ "apilage-core",
+ "apilage-fs",
+ "apilage-ops",
+ "blake3",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -545,191 +733,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba62675e8242a4c4e806d12f11d136e626e6c8361d6b829310732241652a178a"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "bcm-admin"
-version = "0.1.0"
-dependencies = [
- "bcm-ops",
- "tempfile",
- "windows 0.62.2",
- "winresource",
-]
-
-[[package]]
-name = "bcm-app"
-version = "0.1.0"
-dependencies = [
- "bcm-archive",
- "bcm-core",
- "bcm-fs",
- "bcm-ops",
- "bcm-plugin",
- "bcm-remote",
- "bcm-scene",
- "bcm-search",
- "bcm-shell-host",
- "bcm-vault",
- "flate2",
- "gpui",
- "gpui-base",
- "gpui-component",
- "gpui_platform",
- "image",
- "little_exif",
- "lofty",
- "quick-xml 0.41.0",
- "raw-window-handle",
- "serde_json",
- "sha2",
- "smallvec",
- "tempfile",
- "tracing",
- "tracing-subscriber",
- "windows 0.62.2",
- "windows-registry",
- "winresource",
- "zip",
-]
-
-[[package]]
-name = "bcm-archive"
-version = "0.1.0"
-dependencies = [
- "bcm-ops",
- "flate2",
- "sevenz-rust2",
- "tar",
- "tempfile",
- "thiserror 2.0.24",
- "windows 0.62.2",
- "zip",
-]
-
-[[package]]
-name = "bcm-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "sha2",
- "tempfile",
- "thiserror 2.0.24",
- "toml 1.2.3+spec-1.1.0",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "bcm-fs"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "bcm-ops"
-version = "0.1.0"
-dependencies = [
- "bcm-core",
- "bcm-fs",
- "blake3",
- "regex",
- "sha2",
- "tempfile",
- "thiserror 2.0.24",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "bcm-plugin"
-version = "0.1.0"
-dependencies = [
- "thiserror 2.0.24",
- "wasmi",
- "wat",
-]
-
-[[package]]
-name = "bcm-remote"
-version = "0.1.0"
-dependencies = [
- "bcm-ops",
- "hmac",
- "quick-xml 0.41.0",
- "schannel",
- "sha2",
- "tempfile",
- "thiserror 2.0.24",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "bcm-scene"
-version = "0.1.0"
-dependencies = [
- "gpui",
-]
-
-[[package]]
-name = "bcm-search"
-version = "0.1.0"
-dependencies = [
- "bcm-core",
- "bcm-fs",
- "hashbrown 0.17.2",
- "memchr",
- "regex",
- "tempfile",
- "thiserror 2.0.24",
- "tracing",
-]
-
-[[package]]
-name = "bcm-setup"
-version = "0.1.0"
-dependencies = [
- "bcm-archive",
- "bcm-core",
- "bcm-scene",
- "gpui",
- "gpui_platform",
- "tempfile",
- "windows 0.62.2",
- "windows-registry",
- "winresource",
- "zip",
-]
-
-[[package]]
-name = "bcm-shell-host"
-version = "0.1.0"
-dependencies = [
- "bcm-archive",
- "bcm-core",
- "rars",
- "tempfile",
- "thiserror 2.0.24",
- "windows 0.62.2",
- "windows-collections 0.3.2",
- "windows-core 0.62.2",
- "winresource",
-]
-
-[[package]]
-name = "bcm-vault"
-version = "0.1.0"
-dependencies = [
- "age",
- "bcm-core",
- "bcm-fs",
- "bcm-ops",
- "blake3",
- "tempfile",
- "thiserror 2.0.24",
- "windows 0.62.2",
 ]
 
 [[package]]
@@ -8428,7 +8431,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
- "bcm-core",
+ "apilage-core",
  "rpassword",
  "serde_json",
  "sha2",

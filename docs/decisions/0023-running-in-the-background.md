@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0023: Going on without a window
 
 **Status:** Accepted (2026-12-30)
@@ -31,10 +31,10 @@ A setting, off by default: "Keep running after the last window is closed" (Setti
 - Only the program that other starts call can stay. One that was started with `--new-window` ends with its window.
 - What wakes the program without a window: changes of files on the indexed drives, another start, the icon, and one look
   every ten minutes, both for missed calls and for saving the index.
-- The command "Quit BCM Files" closes all windows and ends the program, whatever the setting is. Windows in which something
+- The command "Quit APILAGEFile" closes all windows and ends the program, whatever the setting is. Windows in which something
   is still running ask first.
 
-- **Updates and removing.** The setup runs `bcm-files.exe --end-background`, which calls the running program through the
+- **Updates and removing.** The setup runs `apilagefile.exe --end-background`, which calls the running program through the
   same pipe. Without a window it ends at once, also if it was started from the old files. With a window it ends when
   the last one is closed, whatever the setting is, and a hidden window finishes its work first. The setup ends no program by force.
 

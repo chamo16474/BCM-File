@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved. -->
+<!-- Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License. -->
 # 0016: Pictures of files that are only online
 
 **Status:** Accepted for the stored pictures (2026-12-29). Asking the cloud service itself is open, see below.

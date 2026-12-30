@@ -1,8 +1,8 @@
-// Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
+// Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
 #[path = "../build-support/version_info.rs"]
 mod version_info;
 
 fn main() {
-    version_info::embed("BCM Files developer tools");
+    version_info::embed("APILAGEFile developer tools");
 }
