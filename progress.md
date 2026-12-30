@@ -83,8 +83,9 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   several columns.
 - **Folders, tabs and places open** when dragged files are held over them for 0.8 seconds.
 - **A tab can be pulled out** into a window of its own, also with Ctrl+Shift+W. It cannot be dropped into another window yet.
-- **ARM64 is only prepared.** Nothing was built or run for it. The CI has a job for it, and somebody has to try the result.
-- **Only CI can prove** the test with the real Recycle Bin. Not tried: a real wheel, a real drag from Explorer, two screens.
+- **ARM64:** on 2026-12-30 GitHub built it for the first time, on a computer with such a processor. All tests and the setup work
+  there. It is not ticked yet, because nobody has used it. The files are in the results of the run, as `BCM-Files-arm64`.
+- The test with the real Recycle Bin passed on GitHub. Not tried: a real wheel, a real drag from Explorer, two screens.
 - Too much room was subtracted for skipped files that only get a new name. Fixed, with a test.
 
 ## 2026-12-29
@@ -102,7 +103,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   without them was at the destination already.
 - **Tested:** a crash at every step of a copy and of a move, then going on until every file has arrived.
 - **Measured later** (2026-12-30) on NVMe. Hard disk, USB stick and network are careful guesses, because there is no
-  such device here. **Only CI can prove** that Stop works with the real Recycle Bin.
+  such device here. Stop works with the real Recycle Bin: that test passed on GitHub on 2026-12-30.
 - **Limits:** a large file that was half copied begins again. Answers from before the crash are asked again.
 
 ### Daily use (group A of `docs/plan.md`, decision 0018)

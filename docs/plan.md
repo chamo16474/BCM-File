@@ -45,6 +45,6 @@ says what is worth the most for its effort. It does not change the order: daily 
 | 28 | Sort by several columns | missing | 2 | 1 | 2 | 12 | done |
 | 29 | RAR files with a password | missing | 2 | 1 | 2 | 12 | done |
 | 30 | Rules for folders, with preview and undo | missing | 3 | 3 | 4 | 12 | done |
-| 31 | Version for ARM64 | missing | 2 | 1 | 3 | 9 | prepared, not built yet |
+| 31 | Version for ARM64 | missing | 2 | 1 | 3 | 9 | built and tested on GitHub, nobody has used it |
 
 Not planned: a dock, a Start menu, a desktop, weather or an emoji panel.
