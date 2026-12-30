@@ -1432,6 +1432,11 @@ mod tests {
         let job = |name: &str| {
             let source = from.join(name);
             std::fs::write(&source, "content").unwrap();
+            // Otherwise the file of somebody else could be from the same tick of the clock.
+            let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+            let file = std::fs::File::options().write(true).open(&source).unwrap();
+            file.set_modified(earlier).unwrap();
+            drop(file);
             Job {
                 item: Item::look(&source).unwrap(),
                 target: to.join(name),
