@@ -78,6 +78,8 @@ trailer<</Root 1 0 R/Size 5>>
         assert_eq!(picture.bytes[..4], [255; 4], "the paper is white");
         assert!(page(&path, 2, 300).is_err());
 
+        // Another file, because Windows can keep the first one open for a moment.
+        let path = folder.path().join("b.pdf");
         std::fs::write(&path, "not a document").unwrap();
         assert!(page(&path, 0, 300).is_err());
     }

@@ -5,7 +5,8 @@
 //! ZIP package at the end of this program.
 //!
 //! `/silent` asks nothing, `/desktop` adds a shortcut there without asking, `/uninstall` removes
-//! the program, and `/folder <path>` uses another folder. The settings of the user always stay.
+//! the program, and `/folder <path>` uses another folder. `/classic` shows the plain wizard of
+//! Windows, if our own window is not drawn well. The settings of the user always stay.
 
 mod files;
 mod window;
@@ -38,6 +39,7 @@ struct Order {
     silent: bool,
     desktop: bool,
     uninstall: bool,
+    classic: bool,
     /// Set by ourselves: this is the copy that can remove the original.
     copy: bool,
     folder: Option<PathBuf>,
@@ -51,6 +53,7 @@ impl Order {
                 "/silent" => order.silent = true,
                 "/desktop" => order.desktop = true,
                 "/uninstall" => order.uninstall = true,
+                "/classic" => order.classic = true,
                 "/copy" => order.copy = true,
                 "/folder" => order.folder = Some(std::path::absolute(values.next()?).ok()?),
                 _ => return None,
@@ -175,7 +178,7 @@ fn uninstall(folder: &Path) -> Result<bool, String> {
     Ok(empty)
 }
 
-fn install_with_wizard(folder: PathBuf, is_update: bool) -> Result<(), String> {
+fn install_with_wizard(folder: PathBuf, is_update: bool, classic: bool) -> Result<(), String> {
     let (license, bytes) = files::describe(package()?).map_err(|error| {
         format!("This setup program is not complete. Download it again.\n\n{error}")
     })?;
@@ -203,9 +206,12 @@ fn install_with_wizard(folder: PathBuf, is_update: bool) -> Result<(), String> {
         }),
     };
     // Very old graphics cannot draw our own window. Then Windows draws one.
-    let start = match window::show(wizard.clone()) {
-        Ok(start) => start,
-        Err(_) => wizard::show(wizard).map_err(|error| error.message())?,
+    let own = (!classic)
+        .then(|| window::show(wizard.clone()).ok())
+        .flatten();
+    let start = match own {
+        Some(start) => start,
+        None => wizard::show(wizard).map_err(|error| error.message())?,
     };
     if start == Some(true) {
         let folder = used.lock().unwrap_or_else(|lock| lock.into_inner()).clone();
@@ -230,7 +236,7 @@ fn run(order: &Order) -> Result<(), String> {
             let desktop = order.desktop;
             return install(&Choice { folder, desktop }, &|_| {});
         }
-        return install_with_wizard(folder, is_update);
+        return install_with_wizard(folder, is_update, order.classic);
     }
     let own = std::env::current_exe().map_err(|error| error.to_string())?;
     let beside = own.parent().ok_or("this program has no folder")?.to_owned();
@@ -258,7 +264,7 @@ fn main() -> ExitCode {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let Some(order) = Order::parse(std::env::args_os().skip(1)) else {
         show(
-            &format!("{SETUP} [/silent] [/desktop] [/uninstall] [/folder <path>]"),
+            &format!("{SETUP} [/silent] [/desktop] [/uninstall] [/classic] [/folder <path>]"),
             MB_OK | MB_ICONINFORMATION,
         );
         return ExitCode::from(2);
@@ -282,7 +288,8 @@ mod tests {
     fn orders_are_read_and_unknown_ones_refused() {
         let parse = |text: &str| Order::parse(text.split('|').map(Into::into));
         let order = parse(r"/silent|/folder|C:\a b").unwrap();
-        assert!(order.silent && !order.uninstall && !order.desktop);
+        assert!(order.silent && !order.uninstall && !order.desktop && !order.classic);
+        assert!(parse("/classic").unwrap().classic);
         assert_eq!(order.folder, Some(r"C:\a b".into()));
         for bad in ["/folder", "--help", "/silent|x"] {
             assert_eq!(parse(bad), None, "{bad}");

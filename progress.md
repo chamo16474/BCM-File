@@ -64,8 +64,17 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - **About** has the folder of the icon in 3D, the version to copy, and the ways to updates, help and licenses.
 - **Setup** has a new window: one page, one click, and files that fly into the folder as far as the work is. The old wizard opens
   only if the new window cannot.
+- **A full drive is explained honestly:** the page says how much of the drive it could not count, because folders of other users
+  and of Windows are closed to it. On this computer that is 252 of 439 GB, and before it was only "681 folders could not be read".
 - *Tested:* automatic tests for all of it, and pictures of the real windows in light and dark. Setup itself was only looked at
-  with a pretended installation, because a real one writes to the registry. GitHub installs it for real, with `/silent`.
+  with a pretended installation, because a real one writes to the registry. The first run on GitHub failed: its test pressed
+  the buttons of the old wizard. Now it installs for real with `/silent`, with the new window, and with `/classic`, which
+  opens the old wizard.
+- *Windows Defender* took our helper `xtask.exe` for `Trojan:Win32/Wacatac.C!ml` on 2026-12-30 at 12:57, so the package
+  could not be built on this computer. At 13:28 it took the test program of `bcm-remote` for the same, so the full check
+  could not finish here either. Names with `!ml` are guesses of a model, and the source of both had not changed, so it is
+  probably a false alarm, but that is not proven. Nothing in Defender was changed; what to do is a decision of the owner. The files in `target/package` are therefore from 10:15,
+  before this work; the new ones are made by GitHub.
 - *Found on the way:* an open window that shows nothing new uses about 9 % of one processor core, in the drawing library. Not solved yet.
 
 ### Two mistakes that only the tests on GitHub showed

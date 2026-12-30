@@ -21,7 +21,9 @@ decided how.
 4. **`bcm-setup.exe` draws its window itself**, with GPUI. One page has everything: the folder, the shortcut, and
    "Install". The license is one click away.
 5. **The wizard of Windows stays in the program.** It opens if our window does not come, for example with very old graphics.
-   Both use the same code for the work itself, and `/silent` uses neither.
+   Both use the same code for the work itself, and `/silent` uses neither. `/classic` asks for the old wizard, so that
+   it can be used if our window is drawn badly, and GitHub installs with both.
+6. **Every page has its own window title.** The taskbar and screen readers tell it, and the test on GitHub waits for it.
 
 ## Options considered
 | Option | Good | Problem |
@@ -32,7 +34,7 @@ decided how.
 | **Setup draws it, with our own small engine** | At once, one process, no temporary files | Setup is larger |
 
 ## Trade-offs
-- Setup needs the graphics code of GPUI. The sizes are in `docs/benchmarks.md`.
+- Setup needs the graphics code of GPUI. The sizes will be in `docs/benchmarks.md` when a package was built.
 - The files fly for at least 1.7 s, also if the work takes less. The number shown is never ahead of the work.
 - The window cannot be closed during the seconds of the installation, as before.
 - Setup is in English only, as before.

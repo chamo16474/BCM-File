@@ -580,3 +580,4 @@ Made by {} = உருவாக்கியவர்: {1}
 Copied. = நகலெடுக்கப்பட்டது.
 A file manager that never loses your files and never makes you wait. = உங்கள் கோப்புகளை ஒருபோதும் இழக்காத, உங்களைக் காக்க வைக்காத கோப்பு மேலாளர்.
 Cannot open the licenses = உரிமங்களைத் திறக்க முடியவில்லை
+{} not counted, {} folders could not be read = {1} கணக்கிடப்படவில்லை, {2} கோப்புறைகளைப் படிக்க முடியவில்லை

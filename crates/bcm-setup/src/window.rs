@@ -94,10 +94,26 @@ struct Setup {
 }
 
 fn is_dark(window: &Window) -> bool {
+    // To look at both without changing Windows.
+    #[cfg(test)]
+    if std::env::var_os("BCM_DARK").is_some() {
+        return true;
+    }
     matches!(
         window.appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark
     )
+}
+
+/// The build server knows by it where it is (.github/test-setup.ps1).
+fn title(page: &Page) -> &'static str {
+    match page {
+        Page::Start => "BCM Files setup",
+        Page::License => "License - BCM Files setup",
+        Page::Installing => "Installing - BCM Files setup",
+        Page::Done(_) => "Ready - BCM Files setup",
+        Page::Failed(_) => "Not installed - BCM Files setup",
+    }
 }
 
 /// Whether Windows shows animations. If it does not tell, it does.
@@ -131,6 +147,8 @@ impl Setup {
 
     fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
+        // The taskbar and screen readers tell it, too.
+        window.set_window_title(title(&self.page));
         // The most important button of every page has it.
         self.focus.focus(window, cx);
         cx.notify();
@@ -652,7 +670,7 @@ fn open(
             cx,
         )),
         titlebar: Some(TitlebarOptions {
-            title: Some("BCM Files setup".into()),
+            title: Some(title(&Page::Start).into()),
             appears_transparent: true,
             ..Default::default()
         }),

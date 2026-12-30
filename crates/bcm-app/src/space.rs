@@ -66,6 +66,8 @@ pub struct Space {
     work: Option<Arc<Control>>,
     /// How much there is to find, if that is known.
     expected: Option<u64>,
+    /// What the drive uses, but was not found in the folders that can be read.
+    uncounted: Option<u64>,
     sizes: Sizes,
     at: usize,
     /// Only files of this kind are listed, and only they have their full color.
@@ -95,6 +97,7 @@ impl Space {
             root,
             work,
             expected,
+            uncounted: None,
             sizes: Sizes::default(),
             at: 0,
             kind: None,
@@ -112,6 +115,8 @@ impl Space {
     }
 
     fn fill(&mut self, sizes: Sizes) {
+        let found = sizes.folders.first().map_or(0, |folder| folder.size);
+        self.uncounted = uncounted(self.expected, found, sizes.unread);
         self.work = None;
         self.sizes = sizes;
         self.arrange();
@@ -249,6 +254,14 @@ fn color(kind: usize, cx: &App) -> Hsla {
         light
     })
     .into()
+}
+
+/// Files of other users and restore points are closed to us. Without a word about them, a full
+/// drive would look half empty. Small differences are normal, and say nothing.
+fn uncounted(used: Option<u64>, found: u64, unread: u64) -> Option<u64> {
+    let used = used.filter(|_| unread > 0)?;
+    let rest = used.saturating_sub(found);
+    (rest > used / 50).then_some(rest)
 }
 
 fn percent(size: u64, of: u64) -> String {
@@ -422,7 +435,13 @@ impl Browser {
         }
         if page.sizes.unread > 0 {
             let unread = format::grouped(page.sizes.unread);
-            facts.push(tr(format!("{unread} folders could not be read")));
+            facts.push(tr(match page.uncounted {
+                Some(size) => format!(
+                    "{} not counted, {unread} folders could not be read",
+                    format::bytes(size)
+                ),
+                None => format!("{unread} folders could not be read"),
+            }));
         }
         let again = page.root.clone();
         let bar = self
@@ -1050,6 +1069,17 @@ mod tests {
             &folder("USERPROFILE").join("Downloads/film.mp4")
         ));
         assert!(!is_needed(Path::new(r"D:\Films")));
+    }
+
+    #[test]
+    fn what_a_drive_hides_is_told_only_if_it_matters() {
+        assert_eq!(uncounted(Some(439), 187, 681), Some(252));
+        assert_eq!(uncounted(Some(1000), 990, 3), None);
+        // Hard links can make more of it than there is.
+        assert_eq!(uncounted(Some(100), 120, 3), None);
+        // Everything was read, or it is not a whole drive.
+        assert_eq!(uncounted(Some(439), 187, 0), None);
+        assert_eq!(uncounted(None, 187, 681), None);
     }
 
     #[test]

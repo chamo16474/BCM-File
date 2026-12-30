@@ -39,10 +39,37 @@ Assert 'the folder is gone' (-not (Test-Path $folder))
 Assert 'the start menu is clean' (-not (Test-Path $link))
 Assert 'the desktop is clean' (-not (Test-Path $desktop))
 
-# The same with the wizard, by pressing its buttons like a person.
+function Installed($what) {
+    Assert "$what closes" ($run.WaitForExit(30000) -and $run.ExitCode -eq 0)
+    Assert "$what has installed it" ((Test-Path "$folder\bcm-files.exe") -and (Test-Path $desktop) -and (Test-Path $link))
+    for ($i = 0; $i -lt 60 -and -not (Get-Process bcm-files -ErrorAction Ignore); $i++) { Start-Sleep -Milliseconds 250 }
+    Assert 'the program was started at the end' ([bool](Get-Process bcm-files -ErrorAction Ignore))
+    Get-Process bcm-files, bcm-shell-host -ErrorAction Ignore | Stop-Process -Force
+    Start-Sleep 1
+    Start-Process "$folder\bcm-setup.exe" '/uninstall /silent' -Wait
+    for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep -Milliseconds 500 }
+    Assert 'all of it is gone again' (-not ((Test-Path $folder) -or (Test-Path $desktop) -or (Test-Path $link) -or (Test-Path $app)))
+}
+
+# The same with our own window, with only the Enter key. Its title tells the page.
 Add-Type 'using System; using System.Runtime.InteropServices; public class U { [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr w, uint m, IntPtr a, IntPtr b); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b); }'
 $PRESS = 0x471; $NEXT = [IntPtr]1; $FINISH = [IntPtr]2; $none = [IntPtr]::Zero
 $run = Start-Process $setup -PassThru
+$null = $run.Handle
+function Title($text) {
+    for ($i = 0; $i -lt 240; $i++) { $run.Refresh(); if ($run.HasExited -or $run.MainWindowTitle -eq $text) { break }; Start-Sleep -Milliseconds 250 }
+    if ($run.HasExited) { throw "setup has ended with $($run.ExitCode) before '$text'" }
+    Assert "the window says '$text', not '$($run.MainWindowTitle)'" ($run.MainWindowTitle -eq $text)
+    # Until the page is drawn and has the keyboard.
+    Start-Sleep 2
+}
+function Enter { foreach ($message in 0x100, 0x101) { $null = [U]::PostMessageW($run.MainWindowHandle, $message, [IntPtr]13, [IntPtr]1) } }
+Title 'BCM Files setup'; Enter
+Title 'Ready - BCM Files setup'; Enter
+Installed 'our own window'
+
+# And with the wizard of Windows, which is there if our window cannot be drawn.
+$run = Start-Process $setup '/classic' -PassThru
 $null = $run.Handle
 function Page { $run.Refresh(); if ($run.MainWindowHandle -eq 0) { return -1 }
     $page = [U]::SendMessageW($run.MainWindowHandle, 0x476, $none, $none)
@@ -52,12 +79,4 @@ function WaitFor($number) { for ($i = 0; $i -lt 240 -and (Page) -ne $number; $i+
 foreach ($number in 0, 1, 2) { WaitFor $number; $null = [U]::PostMessageW($run.MainWindowHandle, $PRESS, $NEXT, $none) }
 WaitFor 4
 $null = [U]::PostMessageW($run.MainWindowHandle, $PRESS, $FINISH, $none)
-Assert 'the wizard closes' ($run.WaitForExit(30000) -and $run.ExitCode -eq 0)
-Assert 'the wizard has installed it' ((Test-Path "$folder\bcm-files.exe") -and (Test-Path $desktop) -and (Test-Path $link))
-for ($i = 0; $i -lt 60 -and -not (Get-Process bcm-files -ErrorAction Ignore); $i++) { Start-Sleep -Milliseconds 250 }
-Assert 'the program was started at the end' ([bool](Get-Process bcm-files -ErrorAction Ignore))
-Get-Process bcm-files, bcm-shell-host -ErrorAction Ignore | Stop-Process -Force
-Start-Sleep 1
-Start-Process "$folder\bcm-setup.exe" '/uninstall /silent' -Wait
-for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep -Milliseconds 500 }
-Assert 'all of it is gone again' (-not ((Test-Path $folder) -or (Test-Path $desktop) -or (Test-Path $link) -or (Test-Path $app)))
+Installed 'the wizard'
