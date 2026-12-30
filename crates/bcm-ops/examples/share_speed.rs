@@ -19,9 +19,9 @@ use bcm_ops::{Choice, Control, Kind, Operation};
 const SMALL: usize = 500;
 const ROUNDS: usize = 3;
 
-/// Straight to the output, so that GitHub shows it with the result of the run.
-fn tell(text: &str) {
-    let _ = writeln!(std::io::stdout(), "::notice::{text}");
+/// Straight to the output. GitHub shows the note with the result of the run, and only ten of them.
+fn tell(lines: &[String]) {
+    let _ = writeln!(std::io::stdout(), "::notice::{}", lines.join("%0A"));
 }
 
 /// Questions and data packets to all servers since Windows started.
@@ -39,6 +39,7 @@ fn asked() -> Option<(u64, u64)> {
 struct Place {
     to: PathBuf,
     next: usize,
+    lines: Vec<String>,
 }
 
 impl Place {
@@ -69,7 +70,9 @@ impl Place {
             )
         });
         let each = each.unwrap_or_else(|| "questions not counted".into());
-        tell(&format!("{name}: {:.0?}, {each}", times[ROUNDS / 2]));
+        let line = format!("{name}: {:.0?}, {each}", times[ROUNDS / 2]);
+        println!("{line}");
+        self.lines.push(line);
     }
 }
 
@@ -127,12 +130,16 @@ fn main() {
     }
     let content: Vec<u8> = (0..64_u32 << 20).map(|at| (at % 251) as u8).collect();
     fs::write(large.join("large.bin"), &content).unwrap();
-    tell(&format!(
+    let first = format!(
         "the source is on {:?}, the target on {:?}",
         Disk::of(root),
         Disk::of(&to)
-    ));
-    let mut place = Place { to, next: 0 };
+    );
+    let mut place = Place {
+        to,
+        next: 0,
+        lines: vec![first],
+    };
 
     let source = |at: usize| small.join(format!("{at}.txt"));
     for threads in [1, 8, 16, 32] {
@@ -177,4 +184,5 @@ fn main() {
             robocopy(source, to);
         });
     }
+    tell(&place.lines);
 }
