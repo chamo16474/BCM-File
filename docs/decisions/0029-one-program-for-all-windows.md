@@ -15,7 +15,8 @@ missing pictures for shares and phones, and no way to make a shared folder a dri
 - **Busy servers.** Every write to an unfinished file is a change in the folder. The window listed the network folder up
   to twice a second during a copy. The listing had to share the connection with the copy, needed more than five seconds,
   and the rows were replaced by "not responding", although the copy was going on.
-- **Many questions.** Each small file needed about ten requests, one after the other. On a server, each costs a round trip.
+- **Many questions.** Each small file needed 35 requests to the server, one after the other, and each costs a round trip.
+  `robocopy` needs 26. This was counted with the performance counters of Windows (`share_speed`).
 
 ## Decision
 1. **The pipe is owned by the user by name**, not by the default owner of the session. The check stays as strict.
@@ -25,8 +26,10 @@ missing pictures for shares and phones, and no way to make a shared folder a dri
 4. **A network folder is listed again at most every 2 s**, and it rests four times as long as the listing took. Changes of
    our own unfinished files do not count. The final names do.
 5. **Rows never disappear because a server is slow.** A line above them says that they may be old, with "Try again".
-6. **Fewer requests for each file.** Dates, attributes, the check of the size and the final name go through one
-   handle. If 64 or more files are chosen, the names at the destination are listed once. A name that was taken since then
+6. **Fewer requests for each file: 19.** A file of up to 1 MB is read and written by us, and gets its dates, attributes and
+   final name while it is still open. Files with extra data, encrypted ones and online-only ones still go through `CopyFile2`, as
+   do large ones. Windows can lose the end of a file on its way to a server without telling anybody, so the sizes on the
+   server are compared afterwards, with one list for each folder. An incomplete file is removed and reported. If 64 or more files are chosen, the names at the destination are listed once. A name that was taken since then
    is still noticed, because giving the final name never replaces anything.
 7. **"Map a network drive..." is our own form.** The folder is filled in, and the last free letter is chosen. Windows itself asks
    for a password, and keeps it. We never see it.

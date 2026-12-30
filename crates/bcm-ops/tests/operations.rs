@@ -452,6 +452,36 @@ fn many_files_are_copied_checked_and_moved() {
     sandbox.assert_tidy();
 }
 
+/// Few files are looked at one by one afterwards, many with a list of their folder.
+#[test]
+fn copies_to_a_server_are_complete_and_keep_their_extra_data() {
+    for count in [3, 60] {
+        let sandbox = Sandbox::new();
+        for index in 0..count {
+            sandbox.write(&format!("from/tree/{index}.txt"), &"x".repeat(index * 9));
+        }
+        sandbox.write("from/tree/0.txt:Zone.Identifier", "[ZoneTransfer]");
+        let options = Options {
+            disk: Some(bcm_fs::disk::Disk::Network),
+            ..Default::default()
+        };
+        let report = sandbox.run(Kind::Copy, "from/tree", Choice::Cancel, &options);
+        clean(&report);
+        assert_eq!(report.changes.len(), count + 1);
+        for index in 0..count {
+            let [from, to] = ["from", "to"].map(|side| {
+                let path = sandbox.path(&format!("{side}/tree/{index}.txt"));
+                let details = fs::metadata(&path).unwrap();
+                (fs::read(&path).unwrap(), details.modified().unwrap())
+            });
+            assert_eq!(from, to, "{index}");
+        }
+        let extra = sandbox.read("to/tree/0.txt:Zone.Identifier");
+        assert_eq!(extra.as_deref(), Some("[ZoneTransfer]"));
+        sandbox.assert_tidy();
+    }
+}
+
 /// The names at the destination are listed once then, instead of asking for each.
 #[test]
 fn many_chosen_files_never_replace_what_is_there() {

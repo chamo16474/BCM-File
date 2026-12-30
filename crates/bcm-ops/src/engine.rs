@@ -23,7 +23,7 @@ use crate::control::Control;
 use crate::journal::Journal;
 use crate::users::programs_using;
 use crate::verify::same_content;
-use crate::win::{self, Identity, Item};
+use crate::win::{self, Care, Identity, Item};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -284,6 +284,19 @@ enum Copied {
     InPlace,
 }
 
+/// A copy under its temporary or final name.
+struct Made {
+    /// What could not be kept.
+    warnings: Vec<String>,
+    /// It has its final name already.
+    placed: bool,
+    /// Nobody has asked the server yet whether it has everything.
+    unseen: bool,
+}
+
+/// From this number on, a list of the folder is quicker than looking at every new file.
+const LISTED: usize = 8;
+
 /// Files up to this size cost more time for their names and dates than for their content.
 const SMALL: u64 = 1 << 20;
 /// How many files of a folder are prepared together.
@@ -310,7 +323,7 @@ impl AtOnce {
             Disk::Hard | Disk::Flash => (1, 1),
             Disk::Unknown => (2, 1),
             // Every step waits for the answer of the server, and meanwhile others can go on.
-            Disk::Network => (8, 2),
+            Disk::Network => (16, 2),
             Disk::Ssd => (8, 4),
             Disk::Nvme => (16, 4),
         };
@@ -566,6 +579,13 @@ impl Run<'_> {
             result = result.both(*disk.or_insert_with(|| AtOnce::on(Disk::of(path))));
         }
         result
+    }
+
+    fn is_on_server(&self, jobs: &[Job]) -> bool {
+        let Some(job) = jobs.first() else {
+            return false;
+        };
+        self.options.disk.unwrap_or_else(|| Disk::of(&job.target)) == Disk::Network
     }
 
     /// Copies all files that wait, and then finishes their folders. Fails only if cancelled.
@@ -976,9 +996,31 @@ impl Run<'_> {
         // Before a source is deleted, its copy must be on the disk. The originals of a copy
         // stay, so waiting for the disk would only make it slow.
         let flush = self.kind != Kind::Copy;
+        // Many files of one folder on a server are looked at together afterwards.
+        let on_server = self.is_on_server(jobs);
+        let mut in_folder = HashMap::new();
+        for job in jobs.iter().filter(|_| on_server) {
+            *in_folder.entry(job.target.parent()).or_insert(0) += 1;
+        }
+        let care = |job: &Job| match in_folder.get(&job.target.parent()) {
+            Some(1..LISTED) => Care::Again,
+            _ => Care::Usual,
+        };
         let work = |index: usize| match &parts[index] {
-            Ok(Some(part)) => copy_checked(&jobs[index], part, control, verify, flush, before_name),
-            _ => Ok((Vec::new(), false)),
+            Ok(Some(part)) => {
+                let job = &jobs[index];
+                let quick = (job.item.identity.size <= SMALL).then(|| care(job));
+                let made = copy_checked(job, part, control, verify, flush, quick, before_name);
+                made.map(|made| Made {
+                    unseen: made.unseen && on_server,
+                    ..made
+                })
+            }
+            _ => Ok(Made {
+                warnings: Vec::new(),
+                placed: false,
+                unseen: false,
+            }),
         };
         let (mut small, large): (Vec<_>, Vec<_>) =
             (0..jobs.len()).partition(|&index| jobs[index].item.identity.size <= SMALL);
@@ -991,9 +1033,7 @@ impl Run<'_> {
                 *count
             });
         }
-        // The warnings, and whether the file has its final name already.
-        type Result = Outcome<(Vec<String>, bool)>;
-        let results: Vec<OnceLock<Result>> = jobs.iter().map(|_| OnceLock::new()).collect();
+        let results: Vec<OnceLock<Outcome<Made>>> = jobs.iter().map(|_| OnceLock::new()).collect();
         for (files, threads) in [(small, at_once.small), (large, at_once.large)] {
             let next = AtomicUsize::new(0);
             let copy_some = || {
@@ -1008,6 +1048,11 @@ impl Run<'_> {
                 copy_some();
             });
         }
+        let mut results: Vec<Outcome<Made>> = results
+            .into_iter()
+            .map(|result| result.into_inner().unwrap_or(Err(Failure::Cancelled)))
+            .collect();
+        refuse_incomplete(jobs, &mut results);
         let mut finished = Vec::with_capacity(jobs.len());
         for ((job, part), result) in jobs.iter().zip(parts).zip(results) {
             let part = match part {
@@ -1017,10 +1062,14 @@ impl Run<'_> {
                     continue;
                 }
             };
-            let result = result.into_inner().unwrap_or(Err(Failure::Cancelled));
             finished.push(match (result, part) {
                 (Ok(_), None) => Ok(Copied::NotNeeded),
-                (Ok((warnings, placed)), Some(part)) => {
+                (
+                    Ok(Made {
+                        warnings, placed, ..
+                    }),
+                    Some(part),
+                ) => {
                     self.step(Step::Copied);
                     self.step(Step::Finished);
                     for warning in warnings {
@@ -1150,16 +1199,65 @@ fn name_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-/// Copies one file or link. Returns what could not be kept, and whether the copy has its final
-/// name already. Runs on several threads at once.
+/// A server answers before it has the content, and Windows tells nobody if the rest got lost on its
+/// way. So the sizes are compared once the files are closed. An incomplete one is removed: its name
+/// would promise more than it holds.
+fn refuse_incomplete(jobs: &[Job], results: &mut [Outcome<Made>]) {
+    let mut folders: HashMap<&Path, Vec<usize>> = HashMap::new();
+    for (index, result) in results.iter().enumerate() {
+        if result.as_ref().is_ok_and(|made| made.unseen)
+            && let Some(folder) = jobs[index].target.parent()
+        {
+            folders.entry(folder).or_default().push(index);
+        }
+    }
+    for (folder, new) in folders {
+        let mut sizes = HashMap::new();
+        let listed = list(folder, &Cancel::default(), |batch| {
+            sizes.extend(
+                batch
+                    .iter()
+                    .map(|entry| (name_key(Path::new(&entry.name)), entry.size)),
+            );
+        });
+        for index in new {
+            let job = &jobs[index];
+            if let Err(error) = &listed {
+                let text = format!("copied, but the server did not confirm it: {error}");
+                results[index] = Err(Failure::Item(text));
+                continue;
+            }
+            let name = job.target.file_name().unwrap_or_default();
+            let wanted = job.item.identity.size;
+            if sizes.get(&name_key(Path::new(name))) == Some(&wanted) {
+                continue;
+            }
+            // Unless it is ours, with its two dates, somebody else has changed it since then.
+            if let Ok(there) = Item::open(&job.target)
+                && there.identity.size != wanted
+                && there.identity.modified == job.item.identity.modified
+                && there.created() == job.item.created()
+            {
+                let _ = there.delete();
+            }
+            results[index] = Err(Failure::Item(
+                "the server did not receive the whole file".to_owned(),
+            ));
+        }
+    }
+}
+
+/// Copies one file or link. Small ones go the quick way, with this care. Runs on several threads
+/// at once.
 fn copy_checked(
     job: &Job,
     part: &Path,
     control: &Control,
     verify: bool,
     flush: bool,
+    quick: Option<Care>,
     before_name: Option<&(dyn Fn(&Path) + Sync)>,
-) -> Outcome<(Vec<String>, bool)> {
+) -> Outcome<Made> {
     let (source, item) = (job.source.as_path(), &job.item);
     // A move needs more steps, in their order. Giving the name fails if it is taken.
     let early = !flush && job.replace.is_none();
@@ -1178,7 +1276,29 @@ fn copy_checked(
         if let Err(error) = win::finish(part, item, flush) {
             warnings.push(format!("dates not kept: {}", error.message()));
         }
-        return Ok((warnings, named()));
+        return Ok(Made {
+            warnings,
+            placed: named(),
+            unseen: false,
+        });
+    }
+    if let Some(care) = quick.filter(|_| early && !verify) {
+        if !control.advance(0) {
+            return Err(Failure::Cancelled);
+        }
+        let before = || {
+            if let Some(before) = before_name {
+                before(&job.target);
+            }
+        };
+        if let Some(placed) = win::copy_small(source, item, part, &job.target, care, before)? {
+            control.advance(item.identity.size);
+            return Ok(Made {
+                warnings,
+                placed,
+                unseen: placed && care == Care::Usual,
+            });
+        }
     }
     win::copy(source, part, control)?;
     if verify {
@@ -1199,14 +1319,22 @@ fn copy_checked(
         // Another program, such as a virus scanner, can be in the way of this for a moment. Then
         // the single steps below do it.
         if let Ok(placed) = win::finish_and_name(part, item, &job.target) {
-            return Ok((warnings, placed));
+            return Ok(Made {
+                warnings,
+                placed,
+                unseen: false,
+            });
         }
     }
     win::finish(part, item, flush)?;
     if Item::look(part)?.identity.size != item.identity.size {
         return fail(CHANGED);
     }
-    Ok((warnings, named()))
+    Ok(Made {
+        warnings,
+        placed: named(),
+        unseen: false,
+    })
 }
 
 const CHANGED: &str = "the file changed while it was copied";
@@ -1292,6 +1420,56 @@ mod tests {
             assert_eq!((one.small, one.large), (1, 1));
             assert_eq!((nvme.both(one), one.both(nvme)), (one, one));
         }
+    }
+
+    #[test]
+    fn a_file_that_a_server_has_only_in_part_is_no_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("from"), root.path().join("to"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        let names = ["whole", "half", "gone", "changed"];
+        let job = |name: &str| {
+            let source = from.join(name);
+            std::fs::write(&source, "content").unwrap();
+            Job {
+                item: Item::look(&source).unwrap(),
+                target: to.join(name),
+                source,
+                replace: None,
+                rename: false,
+            }
+        };
+        let jobs = names.map(job);
+        for (job, content) in jobs.iter().zip(["content", "con", "", "by others"]) {
+            std::fs::write(&job.target, content).unwrap();
+            if content != "by others" {
+                win::finish(&job.target, &job.item, false).unwrap();
+            }
+        }
+        std::fs::remove_file(to.join("gone")).unwrap();
+        let made = |_| {
+            Ok(Made {
+                warnings: Vec::new(),
+                placed: true,
+                unseen: true,
+            })
+        };
+        let mut results = names.map(made);
+        refuse_incomplete(&jobs, &mut results);
+        assert_eq!(
+            results.each_ref().map(|result| result.is_ok()),
+            [true, false, false, false]
+        );
+        // Only our own half file is removed.
+        let left = ["whole", "half", "changed"].map(|name| to.join(name).exists());
+        assert_eq!(left, [true, false, true]);
+
+        // Without an answer, nothing is called a copy.
+        let mut results = names.map(made);
+        std::fs::remove_dir_all(&to).unwrap();
+        refuse_incomplete(&jobs, &mut results);
+        assert!(results.iter().all(|result| result.is_err()));
     }
 
     #[test]

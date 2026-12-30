@@ -70,7 +70,10 @@ impl Place {
             )
         });
         let each = each.unwrap_or_else(|| "questions not counted".into());
-        let line = format!("{name}: {:.0?}, {each}", times[ROUNDS / 2]);
+        let line = format!(
+            "{name}: {:.0} ms, {each}",
+            times[ROUNDS / 2].as_secs_f64() * 1000.
+        );
         println!("{line}");
         self.lines.push(line);
     }
