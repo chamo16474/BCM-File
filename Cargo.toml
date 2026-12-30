@@ -94,11 +94,8 @@ undocumented_unsafe_blocks = "deny"
 
 # What users get. The development builds below stay as they are.
 [profile.release]
-# Looks for what can be made faster across the borders of crates. "fat" takes much more memory
-# and time for little more.
-lto = "thin"
-# One part instead of 16, so that nothing is hidden from the optimization. Builds take longer.
-codegen-units = 1
+# Thin LTO and a single code unit were measured on 2026-12-30: nothing was faster that anybody
+# could notice, and a build after a change took 359 s instead of 96 s. See docs/benchmarks.md.
 # Nothing to ship by accident, and a smaller program. A report of a crash still has file and
 # line, because Rust keeps those in the program.
 strip = "symbols"

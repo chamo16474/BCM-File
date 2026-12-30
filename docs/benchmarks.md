@@ -103,3 +103,56 @@ deleted them. 100 % is one of 16 logical processors. One run each.
   And each changed folder needed a look at every item of the index.
 - The quiet use is not ours: with an index of 13 items it is the same. GPUI wakes the window at every refresh of the
   screen. The index itself needs about 0.1 %.
+
+## Settings of the release build, 2026-12-30, machine A
+
+The same source, built with the usual settings of Cargo, and with thin LTO, one code unit, no symbols and no build paths.
+Both were measured in turn. Other programs used up to 25 % of the processor, so small differences mean nothing.
+
+| Measure | Usual settings | With all four |
+|---|---|---|
+| Build after a change in the main program | 96 s | 359 s |
+| Size of `bcm-files.exe` | 47.7 MB | 45.1 MB |
+| Start until the window exists, 12 starts | 264 ms (217 to 385) | 296 ms (186 to 404) |
+| Private memory of an empty window | 74 MB | 74 MB |
+| Search `a` in one million names, two rounds | 10.3 and 13.1 ms | 8.1 and 8.0 ms |
+| The nine other searches | 5 to 20 ms | about the same |
+| Sorting 100,000 names, all runs | 46 to 84 ms | 44 to 88 ms |
+
+- **Decided:** no LTO, and the usual number of code units. Nobody would notice the gain, but every build would take almost four times as long.
+  Symbols and build paths are still left out.
+- The first start after building took 5 to 10 seconds. A virus scan is likely, but it was not examined.
+
+## Search index that keeps every name once, 2026-12-30, machine A
+
+Release build, the same command as on 2026-12-25, now with two sets of one million invented names. Medians of two rounds.
+
+| | All names different | 70 of 100 names repeated |
+|---|---|---|
+| Memory for each item (113.7 bytes before) | 66.7 bytes | 38.5 bytes |
+| `a` (4.2 ms before) | 10 to 13 ms | 4 ms |
+| `report` (3.5 ms before) | 7 ms | 4 to 5 ms |
+| `kind:document -report` | 20 ms | 9 ms |
+| Slowest median of all ten | 20 ms | 9 ms |
+
+- Less memory costs time in short searches if all names are different. Every median is far below the target of 50 ms.
+
+## Copying, 2026-12-30, machine A
+
+Release build, temporary folder on the NVMe system drive, 7 runs each in turn. Large: `cargo run --release -p bcm-ops --example
+copy_speed -- large`, 8 files of 128 MB. Small: as on 2026-12-25.
+
+| Large files at the same time | Median | Range |
+|---|---|---|
+| One, as before decision 0019 | 479 ms | 392 to 646 ms |
+| Two | 382 ms | 267 ms to 1 s |
+| Four, as now on NVMe | 286 ms | 185 to 412 ms |
+| `robocopy /MT:4` | 268 ms | 209 to 513 ms |
+
+| 10,000 small files | Median |
+|---|---|
+| BCM Files (5 s before) | 4 s |
+| `robocopy /MT:16` | 3 s |
+
+- Windows keeps such copies in memory first and writes them later, so this is not the speed of the disk.
+- The numbers for hard disks, USB sticks and network are still careful guesses.

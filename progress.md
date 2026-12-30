@@ -54,7 +54,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   start. If the journal does not go back far enough, the drive is read as before.
 - **Every name is kept once.** With one million invented names, an item needs 66.7 bytes instead of 113.7 if all names are
   different, and 38.5 bytes if many are the same. The slowest search got faster (60.5 to 19.5 ms), but short ones got
-  slower: `a` needs about 8 ms instead of 4.2 ms, and `report` 6.7 instead of 3.4 ms. The target is 50 ms.
+  slower: `a` needs 10 to 13 ms instead of 4.2 ms, and `report` 7 instead of 3.5 ms. The target is 50 ms.
 - **After this update all drives are read once more**, because the old index file is not understood.
 - **The program can go on without a window**, off by default. The next window came after 90 ms instead of about 280 ms (debug
   build, tried by hand), and the program kept 37 MB instead of 76 MB. Installing an update or removing the program ends it.
@@ -62,6 +62,9 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - **Going back selects the folder one came from**, as in File Explorer. Going forward does the same after going up.
 - **Limits:** another open window knows a changed setting only when it is opened again. A new fixed drive is indexed when the
   next window opens. Starting with Windows is described in 0023, but not built.
+- **Settings of the release build:** measured, and mostly taken back. Thin LTO and one code unit made nothing noticeably faster, but
+  builds almost four times as slow. The program has no symbols and build paths now, and is a little smaller.
+- **Copying large files** on this NVMe disk: four at once need 286 ms for 1 GB instead of 479 ms, about as fast as `robocopy`.
 - **Not measured:** the comparison with File Explorer. The tool for it is ready.
 
 ### More features (group F of `docs/plan.md`, decisions 0025 to 0027)
@@ -92,7 +95,7 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   nobody had compared yet were trusted. And a move that went on could lose extra data (streams) of a file, if the same file
   without them was at the destination already.
 - **Tested:** a crash at every step of a copy and of a move, then going on until every file has arrived.
-- **Not measured:** the speed with the new numbers. Hard disk, USB stick and network are careful guesses, because there is no
+- **Measured later** (2026-12-30) on NVMe. Hard disk, USB stick and network are careful guesses, because there is no
   such device here. **Only CI can prove** that Stop works with the real Recycle Bin.
 - **Limits:** a large file that was half copied begins again. Answers from before the crash are asked again.
 

@@ -28,7 +28,7 @@ says what is worth the most for its effort. It does not change the order: daily 
 | **C** | **Proof** | | | | | | |
 | 15 | Tests with real devices | test debt | 3 | 5 | 2 | 32 | needs the owner |
 | 16 | From a click to the finished folder, against Explorer | test debt | 3 | 3 | 3 | 18 | tool ready, not measured |
-| 17 | Settings of the release build | build debt | 3 | 1 | 1 | 20 | done, see benchmarks |
+| 17 | Settings of the release build | build debt | 3 | 1 | 1 | 20 | done, measured |
 | **D** | **Search and speed** | | | | | | |
 | 18 | Read the change journal, not all drives | weak | 4 | 2 | 5 | 6 | done |
 | 19 | Store every name once | weak | 3 | 2 | 3 | 15 | done |

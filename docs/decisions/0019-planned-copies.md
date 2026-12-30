@@ -76,7 +76,8 @@ complete, nothing is overwritten without a question.
 
 ## Action items
 
-1. [ ] Measure one, two and four large files at once on NVMe, and small files on a hard disk and a USB stick.
+1. [x] Measure one, two and four large files at once on NVMe: four are fastest (`docs/benchmarks.md`, 2026-12-30).
+   [ ] Measure small files on a hard disk and a USB stick.
 2. [ ] Test a copy to a share with much latency.
 3. [ ] Test the Recycle Bin with Stop in CI, where the real one may be used.
 
