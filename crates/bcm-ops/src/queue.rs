@@ -184,10 +184,15 @@ impl Job {
         places
     }
 
-    /// Whether `later` has to wait until this one is over.
-    fn blocks(&self, later: &Self) -> bool {
-        let phase = self.phase();
-        if phase.is_over() {
+    /// It does nothing until the user decides something.
+    fn rests(&self) -> bool {
+        self.control.is_paused() || matches!(self.phase(), Phase::Choosing(_) | Phase::Asking(_))
+    }
+
+    /// Whether `later` has to wait until this one is over. If this one `rests`, others may use
+    /// its drive meanwhile.
+    fn blocks(&self, later: &Self, rests: bool) -> bool {
+        if self.phase().is_over() {
             return false;
         }
         let (Some(own), Some(other)) = (self.places.get(), later.places.get()) else {
@@ -201,8 +206,6 @@ impl Job {
         let undoes = [self, later]
             .iter()
             .any(|job| job.operation.kind == Kind::Undo);
-        let rests =
-            self.control.is_paused() || matches!(phase, Phase::Choosing(_) | Phase::Asking(_));
         own.share_root(other, !undoes) && (undoes || !rests)
     }
 
@@ -348,6 +351,23 @@ impl Queue {
     }
 }
 
+/// Whether an earlier job is in the way. One that waits for a job that rests does nothing either.
+fn is_blocked(list: &[Arc<Job>], own: &Job) -> bool {
+    let mut earlier: Vec<(&Job, bool)> = Vec::new();
+    for job in list.iter().take_while(|job| job.id != own.id) {
+        let rests = job.rests()
+            || matches!(job.phase(), Phase::Waiting)
+                && earlier
+                    .iter()
+                    .any(|(before, rests)| *rests && before.blocks(job, true));
+        if job.blocks(own, rests) {
+            return true;
+        }
+        earlier.push((job, rests));
+    }
+    false
+}
+
 /// Waits until no earlier job is in the way. Returns false if cancelled.
 fn await_turn(jobs: &Jobs, own: &Job) -> bool {
     own.places.get_or_init(|| own.places());
@@ -356,11 +376,7 @@ fn await_turn(jobs: &Jobs, own: &Job) -> bool {
         if own.control.is_cancelled() {
             return false;
         }
-        let blocked = list
-            .iter()
-            .take_while(|job| job.id != own.id)
-            .any(|job| job.blocks(own));
-        if !blocked {
+        if !is_blocked(&list, own) {
             return true;
         }
         let waited = jobs.finished.wait_timeout(list, CHECK);
@@ -371,4 +387,51 @@ fn await_turn(jobs: &Jobs, own: &Job) -> bool {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every value here stays valid if a thread panics while holding the lock.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Works on this path of a drive that does only one thing well at a time.
+    fn job(id: u64, path: &str, phase: Phase) -> Arc<Job> {
+        let places = Places {
+            paths: HashSet::from([PathBuf::from(path)]),
+            roots: HashMap::from([("e:".into(), true)]),
+        };
+        Arc::new(Job {
+            id,
+            queue: 0,
+            operation: Operation::new(Kind::Copy, Vec::new(), PathBuf::new()),
+            control: Control::default(),
+            total: AtomicU64::new(0),
+            phase: Mutex::new(phase),
+            answer: Mutex::new(None),
+            answers: Mutex::new(None),
+            places: OnceLock::from(places),
+        })
+    }
+
+    #[test]
+    fn a_slow_drive_does_one_thing_but_waits_for_no_decision() {
+        let choosing = || Phase::Choosing(Arc::default());
+        let own = job(9, r"e:\other", Phase::Waiting);
+        let blocked = |jobs: &[Arc<Job>]| is_blocked(jobs, &own);
+        assert!(blocked(&[job(1, r"e:\a", Phase::Running)]));
+        assert!(!blocked(&[job(1, r"e:\a", choosing())]));
+        assert!(blocked(&[job(1, r"e:\other\below", choosing())]));
+
+        // The second one waits for the answer, too, so it does not need the drive.
+        let second = || job(2, r"e:\a\below", Phase::Waiting);
+        assert!(!blocked(&[job(1, r"e:\a", choosing()), second()]));
+        let third = job(3, r"e:\a\below\more", Phase::Waiting);
+        assert!(!blocked(&[job(1, r"e:\a", choosing()), second(), third]));
+        // This one is about to begin.
+        assert!(blocked(&[second()]));
+        assert!(blocked(&[job(1, r"e:\b", choosing()), second()]));
+
+        let paused = job(1, r"e:\a", Phase::Running);
+        paused.control.set_paused(true);
+        assert!(!blocked(&[paused, second()]));
+    }
 }
