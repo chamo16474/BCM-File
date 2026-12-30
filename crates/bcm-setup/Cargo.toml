@@ -12,6 +12,9 @@ workspace = true
 
 [dependencies]
 bcm-core.workspace = true
+bcm-scene.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -34,4 +37,5 @@ winresource.workspace = true
 
 [dev-dependencies]
 bcm-archive.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

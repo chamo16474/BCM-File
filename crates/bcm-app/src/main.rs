@@ -3,6 +3,7 @@
 // Without this, Windows opens a console next to the window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod about;
 mod admin;
 mod apart;
 #[cfg(test)]
@@ -59,6 +60,7 @@ mod picture;
 mod placement;
 mod preview;
 mod purpose;
+mod quick;
 mod remote;
 #[cfg(test)]
 mod remote_tests;
@@ -67,6 +69,7 @@ mod search;
 mod settings_page;
 mod signal;
 mod sizes;
+mod space;
 mod spring;
 #[cfg(test)]
 mod spring_tests;

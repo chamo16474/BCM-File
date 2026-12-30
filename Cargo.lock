@@ -567,6 +567,7 @@ dependencies = [
  "bcm-ops",
  "bcm-plugin",
  "bcm-remote",
+ "bcm-scene",
  "bcm-search",
  "bcm-shell-host",
  "bcm-vault",
@@ -666,6 +667,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bcm-scene"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+]
+
+[[package]]
 name = "bcm-search"
 version = "0.1.0"
 dependencies = [
@@ -685,6 +693,9 @@ version = "0.1.0"
 dependencies = [
  "bcm-archive",
  "bcm-core",
+ "bcm-scene",
+ "gpui",
+ "gpui_platform",
  "tempfile",
  "windows 0.62.2",
  "windows-registry",

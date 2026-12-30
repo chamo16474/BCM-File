@@ -210,7 +210,7 @@ P1-P5 = the phase in which the feature is built.
 
 \- \[x] P4 File compare
 
-\- \[x] P4 Disk usage treemap and low space helper
+\- \[x] P4 Disk usage as rings or a map, by kind of file, and low space helper
 
 \- \[x] P4 File hashes, split and join
 

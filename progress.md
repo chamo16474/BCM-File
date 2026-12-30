@@ -27,6 +27,8 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   A click opens a window, and the right button has "Quit". Nobody has seen this icon yet.
 - `cargo xtask measure-opening` compares the opening of folders with File Explorer. It presses keys for some minutes, so
   start it from a normal terminal and leave the computer alone.
+- The new setup window: start `BCM-Files-0.1.0-setup.exe`. It installs for real, so do this when you want the new version.
+- "Eject" on the tile of a USB stick in Home.
 - Drag files to File Explorer and back. Type Sinhala into a text field. Use a second screen with another scaling.
 - Switch `Z:` off and on while the program shows it.
 - A OneDrive folder with files that are only online: browsing must not download them, and pictures that Windows already
@@ -48,6 +50,23 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 - *Updates and signing:* built and tested in parts, but never with a real release. They need your key and certificate.
 
 ## 2026-12-30
+
+### Tools with a purpose, disk usage, quick setup, About and a new setup window (decision 0028)
+- **Tools know when they are useful.** One rule for each command (`purpose.rs`) says whether it can do something here, with
+  what is selected. A tool that comes by itself appears only then: "Eject" on a USB drive, "Extract" on an archive, "Reconnect" on a
+  network drive that is gone, "Compare" with two files, and so on. A tool that you have put on the toolbar stays there, but faint until it has a
+  purpose. A click on a faint one says why.
+- **Disk usage** opens at once and shows how far it is. Then it shows rings around the folder or a map, a bar with the kinds of files, and
+  a list of what is largest. Files and folders can go to the Recycle Bin from there. Folders that Windows needs have no such button.
+- **Home:** every local drive has a button for its disk usage, and drives that can be plugged in have one to eject them.
+- **Quick setup** at the top of Home: theme, language, opening folders here, and four switches. It goes away with "Done", and comes
+  back with "Quick setup" in the command palette or in About.
+- **About** has the folder of the icon in 3D, the version to copy, and the ways to updates, help and licenses.
+- **Setup** has a new window: one page, one click, and files that fly into the folder as far as the work is. The old wizard opens
+  only if the new window cannot.
+- *Tested:* automatic tests for all of it, and pictures of the real windows in light and dark. Setup itself was only looked at
+  with a pretended installation, because a real one writes to the registry. GitHub installs it for real, with `/silent`.
+- *Found on the way:* an open window that shows nothing new uses about 9 % of one processor core, in the drawing library. Not solved yet.
 
 ### Two mistakes that only the tests on GitHub showed
 - **Going on after a crash** took a file for the finished copy if it had the size and date of the original. An older file with the

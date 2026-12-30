@@ -161,6 +161,7 @@ commands! {
     ToggleFavorite, "favorite.toggle", "Add or remove this folder in favorites", ["ctrl-d"];
     OpenTerminal, "tools.terminal", "Open terminal here", ["ctrl-shift-t"];
     OpenSettings, "app.settings", "Settings", ["ctrl-,"];
+    QuickSetup, "app.quick-setup", "Quick setup", [];
     UseAsDefault, "app.default", "Open folders and Win+E with BCM Files, or go back...", [];
     ExportProfile, "profile.export", "Export the settings as a profile to this folder", [];
     ImportProfile, "profile.import", "Import the selected profile", [];

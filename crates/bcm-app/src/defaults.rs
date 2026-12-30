@@ -108,6 +108,27 @@ pub fn back_to_explorer() -> Result<(), String> {
 }
 
 impl Browser {
+    /// Finds out in the background whether folders open with this program.
+    pub fn look_at_default(&self, cx: &mut Context<Self>) {
+        // The tests must not depend on the computer.
+        if cfg!(test) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let look = async {
+                let program = std::env::current_exe().ok()?;
+                let classes = CURRENT_USER.open(r"Software\Classes").ok()?;
+                Some(is_set(&classes, &program))
+            };
+            let found = cx.background_executor().spawn(look).await;
+            let _ = this.update(cx, |this, cx| {
+                this.is_default = found.unwrap_or(false);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Asks first, in both directions.
     pub fn ask_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
@@ -167,6 +188,9 @@ impl Browser {
             };
             let result = cx.background_executor().spawn(work).await;
             let _ = this.update(cx, |this, cx| {
+                if result.is_ok() {
+                    this.is_default = on;
+                }
                 this.message = Some(match (result, on) {
                     (Ok(()), true) => "Folders and Win+E open with BCM Files.".into(),
                     (Ok(()), false) => "Folders and Win+E open with File Explorer.".into(),

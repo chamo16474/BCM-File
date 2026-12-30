@@ -61,6 +61,7 @@ impl Browser {
                 self.open_search(folder, window, cx);
             }
             Command::OpenSettings => self.open_settings(window, cx),
+            Command::QuickSetup => self.open_quick_setup(window, cx),
             Command::UseAsDefault => self.ask_default(window, cx),
             Command::ExportProfile => self.export_profile(cx),
             Command::ImportProfile => match self.targets().pop() {
@@ -70,10 +71,7 @@ impl Browser {
             Command::ResetSettings => self.reset_settings(window, cx),
             // Later, because this window is one of those that have to be asked.
             Command::Quit => cx.defer(background::quit),
-            Command::About => {
-                self.overlay = Overlay::About;
-                self.about_focus.focus(window, cx);
-            }
+            Command::About => self.open_about(window, cx),
             Command::NewTab => {
                 let path = self.tab().path.clone();
                 self.open_tab(path, cx);

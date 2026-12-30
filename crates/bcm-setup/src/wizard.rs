@@ -46,6 +46,7 @@ pub struct Choice {
 pub type Install =
     Arc<dyn Fn(&Choice, &dyn Fn(u32)) -> std::result::Result<(), String> + Send + Sync>;
 
+#[derive(Clone)]
 pub struct Wizard {
     pub version: &'static str,
     pub author: &'static str,

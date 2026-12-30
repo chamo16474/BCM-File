@@ -94,6 +94,8 @@ pub fn open_with<'a>(
         active_pane: 0,
         panes: vec![pane("from"), pane("to")],
     };
+    // It has its own test.
+    settings.quick_setup_done = true;
     // By default, all drives are searched.
     settings.search_folders = vec![root.clone()];
     let file = SettingsFile::new(root.join("settings.toml"));
@@ -1361,13 +1363,102 @@ fn used_space_leads_to_folders_and_files(cx: &mut TestAppContext) {
     let film = window.root.join("from/films/old/long.mp4");
     fs::write(&film, vec![1; 4096]).unwrap();
     window.run(Command::MeasureSpace);
-    window.wait_for_page();
+    // The page is there at once, and shows how far it is.
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Page);
+    window.wait_for_tasks();
+    window.run_until_parked();
     window.click("button-films, 4.0 KB");
     window.click("button-old, 4.0 KB");
     window.click("button-long.mp4, 4.0 KB");
     window.wait("the folder of the file", |browser| {
         browser.tab().path.ends_with("films/old") && position(browser, "long.mp4").is_some()
     });
+}
+
+#[gpui::test]
+fn rings_a_map_and_kinds_show_the_same_space(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["films/long.mp4", "notes.txt"]);
+    let from = window.root.join("from");
+    fs::write(from.join("films/long.mp4"), vec![1; 6144]).unwrap();
+    fs::write(from.join("notes.txt"), vec![1; 2048]).unwrap();
+    window.run(Command::MeasureSpace);
+    window.wait_for_tasks();
+    window.run_until_parked();
+    // Twice, because the rings are pointed at only where they were drawn.
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    // The folder is the first three quarters of the inner ring, so it is on the right.
+    let rings = window.debug_bounds("rings").unwrap();
+    let radius = rings.size.width.min(rings.size.height) / 2.;
+    let mut place = rings.center();
+    place.x += radius * 0.47;
+    window.simulate_click(place, Modifiers::none());
+    window.run_until_parked();
+    assert!(window.debug_bounds("button-long.mp4, 6.0 KB").is_some());
+    assert!(window.debug_bounds("button-notes.txt, 2.0 KB").is_none());
+    window.click("button-Up");
+    window.click("button-Documents");
+    assert!(window.debug_bounds("button-notes.txt, 2.0 KB").is_some());
+    assert!(window.debug_bounds("button-films, 6.0 KB").is_none());
+    window.click("button-In this folder");
+    window.click("button-Map");
+    window.click("button-films, 6.0 KB");
+    assert!(window.debug_bounds("button-long.mp4, 6.0 KB").is_some());
+    // Closing the page ends everything that it does.
+    window.click("button-Close");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+}
+
+#[gpui::test]
+fn quick_setup_changes_the_settings_and_comes_back_when_asked(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["one.txt"]);
+    assert!(
+        !Settings::default().quick_setup_done,
+        "it is there on the first day"
+    );
+    window.run(Command::QuickSetup);
+    window.run_until_parked();
+    assert!(window.debug_bounds("quick-setup").is_some());
+    window.click("button-Dark");
+    assert_eq!(
+        window.read(|browser| browser.settings.theme),
+        ThemeChoice::Dark
+    );
+    window.click("button-Done");
+    assert!(window.debug_bounds("quick-setup").is_none());
+    assert!(window.read(|browser| browser.settings.quick_setup_done));
+    // It works in a folder as well, and leads to the page where it is.
+    window.run(Command::Back);
+    window.run(Command::QuickSetup);
+    window.run_until_parked();
+    assert!(window.debug_bounds("quick-setup").is_some());
+    window.click("button-Close quick setup");
+    assert!(window.debug_bounds("quick-setup").is_none());
+}
+
+#[gpui::test]
+fn about_shows_the_version_and_leads_on(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["one.txt"]);
+    window.run(Command::About);
+    window.click("button-Copy the version");
+    let text = window.read_from_clipboard().and_then(|item| item.text());
+    let version = format!("BCM Files {}", env!("CARGO_PKG_VERSION"));
+    assert!(text.unwrap().starts_with(&version));
+    window.click("button-Quick setup");
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::None);
+    window.run_until_parked();
+    assert!(window.debug_bounds("quick-setup").is_some());
+}
+
+#[gpui::test]
+fn closing_the_page_stops_the_measuring(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["films/long.mp4"]);
+    window.run(Command::MeasureSpace);
+    let work = window.read(|browser| browser.tasks[0].control.clone());
+    window.click("button-Close");
+    assert!(work.is_cancelled());
+    window.wait_for_tasks();
+    assert!(window.read(|browser| browser.results.is_none()));
 }
 
 #[gpui::test]

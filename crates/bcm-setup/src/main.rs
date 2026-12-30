@@ -8,6 +8,7 @@
 //! the program, and `/folder <path>` uses another folder. The settings of the user always stay.
 
 mod files;
+mod window;
 mod windows_entries;
 mod wizard;
 
@@ -185,7 +186,7 @@ fn install_with_wizard(folder: PathBuf, is_update: bool) -> Result<(), String> {
     // The user can choose another folder in the wizard.
     let used = Arc::new(std::sync::Mutex::new(folder.clone()));
     let place = used.clone();
-    let start = wizard::show(Wizard {
+    let wizard = Wizard {
         version: env!("CARGO_PKG_VERSION"),
         author: AUTHOR,
         choice: Choice { folder, desktop },
@@ -200,8 +201,13 @@ fn install_with_wizard(folder: PathBuf, is_update: bool) -> Result<(), String> {
                 .clone_from(&choice.folder);
             install(choice, progress)
         }),
-    });
-    if start.map_err(|error| error.message())? == Some(true) {
+    };
+    // Very old graphics cannot draw our own window. Then Windows draws one.
+    let start = match window::show(wizard.clone()) {
+        Ok(start) => start,
+        Err(_) => wizard::show(wizard).map_err(|error| error.message())?,
+    };
+    if start == Some(true) {
         let folder = used.lock().unwrap_or_else(|lock| lock.into_inner()).clone();
         let program = Command::new(folder.join(PROGRAM))
             .current_dir(&folder)

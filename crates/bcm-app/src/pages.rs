@@ -10,11 +10,9 @@ use std::sync::Arc;
 use bcm_ops::compare::{self, Do, Mode, Row, State};
 use bcm_ops::diff::Pair;
 use bcm_ops::duplicates::Group;
-use bcm_ops::sizes::{Rect, Sizes, treemap};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Div, FontWeight, Hsla, Pixels, Role, ScrollStrategy,
-    SharedString, Stateful, UniformListScrollHandle, Window, div, prelude::*, px, relative,
-    uniform_list,
+    SharedString, Stateful, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::scroll::ScrollableElement;
@@ -30,6 +28,7 @@ use crate::marks::Marked;
 use crate::operations::items_text;
 use crate::organize::Organize;
 use crate::repository::Changes;
+use crate::space::Space;
 use crate::tab::name_of;
 use crate::ui::{button, icon};
 use crate::vault::Recovery;
@@ -91,12 +90,6 @@ pub struct Diff {
     pub pairs: Vec<Pair>,
     /// The difference that the button shows next.
     pub next: usize,
-}
-
-pub struct Space {
-    pub sizes: Sizes,
-    /// The folder that is shown.
-    at: usize,
 }
 
 impl Duplicates {
@@ -206,12 +199,6 @@ impl Comparison {
         (0..self.rows.len())
             .filter_map(|index| Some((self.rows[index].clone(), self.action(index)?)))
             .collect()
-    }
-}
-
-impl Space {
-    pub fn new(sizes: Sizes) -> Self {
-        Self { sizes, at: 0 }
     }
 }
 
@@ -342,7 +329,7 @@ impl Browser {
             Some(Page::Duplicates(_)) => "Duplicate files".into(),
             Some(Page::Compare(_)) => "Compare folders".into(),
             Some(Page::Diff(_)) => "Compare files".into(),
-            Some(Page::Space(page)) => format!("Space used by {}", name_of(&page.sizes.root)),
+            Some(Page::Space(page)) => format!("Space used by {}", name_of(page.root())),
             Some(Page::Marked(_)) => "Marked items".into(),
             Some(Page::Changes(_)) => "Git".into(),
             Some(Page::Hidden(page)) => Self::hidden_title(page),
@@ -600,8 +587,10 @@ impl Browser {
 
     /// Takes files that went to the Recycle Bin out of an open page.
     pub fn forget_in_page(&mut self, gone: &[PathBuf]) {
-        if let Some(Page::Duplicates(page)) = &mut self.results {
-            page.forget(&gone.iter().cloned().collect());
+        match &mut self.results {
+            Some(Page::Duplicates(page)) => page.forget(&gone.iter().cloned().collect()),
+            Some(Page::Space(page)) => page.forget(gone),
+            _ => {}
         }
     }
 
@@ -845,234 +834,6 @@ impl Browser {
     }
 
     // ---- Used space ----
-
-    fn render_space(&self, page: &Space, cx: &mut Context<Self>) -> AnyElement {
-        const LARGEST: usize = 100;
-        let sizes = &page.sizes;
-        let shown = &sizes.folders[page.at];
-        let muted = cx.theme().muted_foreground;
-        let mut parents = vec![page.at];
-        while let Some(parent) = sizes.folders[parents[parents.len() - 1]].parent {
-            parents.push(parent);
-        }
-        let crumbs = parents.iter().rev().map(|&index| {
-            let name = match index {
-                0 => name_of(&sizes.root),
-                _ => sizes.folders[index].name.clone(),
-            };
-            button(("space-crumb", index), name.clone(), cx)
-                .px_2()
-                .py_1()
-                .when(index != page.at, |crumb| {
-                    crumb.text_color(cx.theme().primary)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.show_space(index, cx)))
-                .child(name)
-        });
-        let drive = self
-            .drives
-            .iter()
-            .find(|drive| sizes.root.starts_with(&drive.root));
-        let mut facts = vec![format!(
-            "{} in {} files",
-            format::bytes(shown.size),
-            shown.files
-        )];
-        if let Some(space) = drive.and_then(|drive| drive.space) {
-            let (free, total) = (format::bytes(space.free), format::bytes(space.total));
-            facts.push(format!("{free} of {total} free on this drive"));
-        }
-        if sizes.unread > 0 {
-            facts.push(format!("{} folders could not be read", sizes.unread));
-        }
-
-        // Folders and large files together, largest first.
-        let mut parts: Vec<(u64, String, Option<usize>)> = shown
-            .children
-            .iter()
-            .map(|&child| {
-                let folder = &sizes.folders[child];
-                (folder.size, folder.name.clone(), Some(child))
-            })
-            .chain(
-                shown
-                    .largest
-                    .iter()
-                    .map(|file| (file.size, file.name.clone(), None)),
-            )
-            .filter(|(size, ..)| *size > 0)
-            .collect();
-        parts.sort_by_key(|(size, ..)| std::cmp::Reverse(*size));
-        parts.truncate(120);
-        let areas: Vec<u64> = parts.iter().map(|(size, ..)| *size).collect();
-        // In hundredths of the area. The page is about one and a half times as wide as high.
-        let map = treemap(
-            &areas,
-            Rect {
-                x: 0.,
-                y: 0.,
-                width: 150.,
-                height: 100.,
-            },
-        );
-        let theme = cx.theme();
-        let colors = [
-            theme.blue,
-            theme.green,
-            theme.yellow,
-            theme.magenta,
-            theme.cyan,
-            theme.red,
-        ];
-        let folder_path = sizes.path(page.at);
-        let tiles =
-            parts
-                .into_iter()
-                .zip(map)
-                .enumerate()
-                .map(|(at, ((size, name, child), rect))| {
-                    let color = match child {
-                        Some(_) => colors[at % colors.len()].opacity(0.35),
-                        None => theme.muted_foreground.opacity(0.25),
-                    };
-                    let label = format!("{name}, {}", format::bytes(size));
-                    let path = folder_path.join(&name);
-                    let has_room = rect.width > 9. && rect.height > 6.;
-                    div()
-                        .absolute()
-                        .left(relative(rect.x / 150.))
-                        .top(relative(rect.y / 100.))
-                        .w(relative(rect.width / 150.))
-                        .h(relative(rect.height / 100.))
-                        .p(px(1.))
-                        .child(
-                            button(("space", at), label, cx)
-                                .size_full()
-                                .rounded(px(4.))
-                                .bg(color)
-                                .overflow_hidden()
-                                .items_start()
-                                .justify_start()
-                                .on_click(cx.listener(move |this, _, window, cx| match child {
-                                    Some(child) => this.show_space(child, cx),
-                                    None => {
-                                        this.dismiss(window, cx);
-                                        this.show_item(&path, window, cx);
-                                    }
-                                }))
-                                .when(has_room, |tile| {
-                                    tile.child(
-                                        div()
-                                            .size_full()
-                                            .p_1()
-                                            .overflow_hidden()
-                                            .text_xs()
-                                            .child(div().truncate().child(name))
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_color(muted)
-                                                    .child(format::bytes(size)),
-                                            ),
-                                    )
-                                }),
-                        )
-                });
-        let largest = sizes
-            .largest(LARGEST)
-            .into_iter()
-            .enumerate()
-            .map(|(at, (folder, file))| {
-                let path = sizes.path(folder).join(&file.name);
-                row(("largest", at), cx)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.dismiss(window, cx);
-                        this.show_item(&path, window, cx);
-                    }))
-                    .child(div().flex_1().min_w_0().truncate().child(file.name.clone()))
-                    .child(cell(format::bytes(file.size), px(76.), cx))
-            });
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(
-                self.bar()
-                    .children(crumbs)
-                    .child(div().text_color(muted).child(facts.join("   \u{2022}   "))),
-            )
-            .child(
-                div()
-                    .row()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_3()
-                    .px_4()
-                    .pb_4()
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .h_full()
-                            .min_w_0()
-                            .rounded(px(6.))
-                            .overflow_hidden()
-                            .children(tiles),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .w(px(280.))
-                            .h_full()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Largest files"),
-                            )
-                            .child(
-                                div()
-                                    .id("largest-files")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .children(largest),
-                            )
-                            .child(
-                                tool("find-duplicates-here", "Find duplicate files", cx).on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.dismiss(window, cx);
-                                        this.ask_duplicates(window, cx);
-                                    }),
-                                ),
-                            )
-                            .child(
-                                tool("windows-cleanup", "Windows clean-up settings", cx).on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.dismiss(window, cx);
-                                        this.start("Cannot open the settings", cx, || {
-                                            crate::launch::storage_settings()
-                                        });
-                                    }),
-                                ),
-                            ),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn show_space(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(Page::Space(page)) = &mut self.results {
-            page.at = index.min(page.sizes.folders.len() - 1);
-        }
-        cx.notify();
-    }
 }
 
 /// The sign between the sides, what it means, and its color.

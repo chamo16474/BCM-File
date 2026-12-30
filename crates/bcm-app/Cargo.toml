@@ -21,6 +21,7 @@ bcm-fs.workspace = true
 bcm-ops.workspace = true
 bcm-plugin.workspace = true
 bcm-remote.workspace = true
+bcm-scene.workspace = true
 bcm-search.workspace = true
 bcm-vault.workspace = true
 bcm-shell-host.workspace = true

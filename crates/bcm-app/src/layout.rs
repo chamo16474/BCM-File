@@ -244,6 +244,10 @@ impl Browser {
         let path = self.targets().pop();
         let path = path.unwrap_or_else(|| self.tab().path.clone());
         let root = path.ancestors().last().unwrap_or(&path).to_owned();
+        self.eject(root, cx);
+    }
+
+    pub fn eject(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if !self.can_eject(&root) {
             self.message = Some("This drive cannot be ejected.".into());
             return;

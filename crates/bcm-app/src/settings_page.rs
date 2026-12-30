@@ -370,7 +370,12 @@ impl Browser {
         });
     }
 
-    fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_language(
+        &mut self,
+        language: Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.settings.language = language;
         language::set(language);
         crate::direction::set(self.settings.right_to_left, cx);
@@ -454,7 +459,7 @@ impl Browser {
 
     // ---- Drawing ----
 
-    fn choice<T: PartialEq + Copy + 'static>(
+    pub fn choice<T: PartialEq + Copy + 'static>(
         &self,
         name: &'static str,
         options: &[(&'static str, T)],
@@ -486,7 +491,7 @@ impl Browser {
         div().row().gap_1().children(buttons.collect::<Vec<_>>())
     }
 
-    fn switch(
+    pub fn switch(
         &self,
         name: &'static str,
         on: bool,

@@ -179,6 +179,8 @@ pub struct Browser {
     pub tree_focus: FocusHandle,
     pub tree_scroll: ScrollHandle,
     pub about_focus: FocusHandle,
+    /// The 3D folder, while the About window shows it.
+    pub stage: Option<bcm_scene::Stage>,
     pub palette_input: Entity<InputState>,
     pub palette_scroll: UniformListScrollHandle,
     pub queue: Queue,
@@ -265,6 +267,8 @@ pub struct Browser {
     pub saved_marks: Arc<Mutex<Marks>>,
     /// The file is damaged, so it is not replaced.
     pub marks_protected: bool,
+    /// Folders and Win+E open with this program, as far as is known.
+    pub is_default: bool,
     pub results: Option<Page>,
     /// Pages that open when the recovery key is closed.
     pub waiting_pages: Vec<Page>,
@@ -400,6 +404,7 @@ impl Browser {
             tree_focus: cx.focus_handle().tab_stop(true),
             tree_scroll: ScrollHandle::new(),
             about_focus: cx.focus_handle().tab_stop(true),
+            stage: None,
             palette_input,
             palette_scroll: UniformListScrollHandle::new(),
             queue: Queue::new(journals.clone()),
@@ -455,6 +460,7 @@ impl Browser {
             latest_marks: Arc::default(),
             saved_marks: Arc::default(),
             marks_protected: false,
+            is_default: false,
             results: None,
             waiting_pages: Vec::new(),
             results_scroll: UniformListScrollHandle::new(),
@@ -480,6 +486,9 @@ impl Browser {
         }
         this.apply_theme(window, cx);
         this.find_places(cx);
+        if !this.settings.quick_setup_done {
+            this.look_at_default(cx);
+        }
         this.watch_devices(cx);
         this.load_marks(cx);
         this.follow_windows(window, cx);

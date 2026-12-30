@@ -204,6 +204,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::DisconnectDrive => "\u{e8cd}",
         Command::ReconnectDrive => "\u{e8ce}",
         Command::SignIn => "\u{e77b}",
+        Command::QuickSetup => "\u{e771}",
         Command::UseAsDefault => "\u{e8fb}",
         Command::ExportProfile => "\u{ede1}",
         Command::ImportProfile => "\u{e8b5}",

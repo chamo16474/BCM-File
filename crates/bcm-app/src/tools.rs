@@ -14,7 +14,7 @@ use bcm_ops::compare::{self, Do};
 use bcm_ops::diff::{self, Pair};
 use bcm_ops::hash::{self, Algorithm};
 use bcm_ops::items::{move_to_free_name, part_name};
-use bcm_ops::{Change, Control, duplicates, sizes, split};
+use bcm_ops::{Change, Control, duplicates, split};
 use bcm_plugin::Abilities;
 use bcm_search::content::read_text;
 use gpui::{ClipboardItem, Context, SharedString, Window};
@@ -25,7 +25,7 @@ use crate::form::{Answers, Ask, Tone};
 use crate::history::Action;
 use crate::images::{self, Turn};
 use crate::operations::items_text;
-use crate::pages::{Comparison, Diff, Duplicates, Lines, Page, Space, sync_summary};
+use crate::pages::{Comparison, Diff, Duplicates, Lines, Page, sync_summary};
 use crate::tab::name_of;
 
 /// Lines of the live preview of new names.
@@ -508,7 +508,7 @@ impl Browser {
     }
 
     /// The selected folders, or the shown one.
-    fn chosen_folders(&self) -> Vec<PathBuf> {
+    pub fn chosen_folders(&self) -> Vec<PathBuf> {
         let tab = self.tab();
         let folders: Vec<PathBuf> = match &self.acting_on {
             Some(paths) if self.acting_elsewhere => paths.clone(),
@@ -704,13 +704,22 @@ impl Browser {
     // ---- Duplicates and used space ----
 
     pub fn ask_duplicates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folders = self.chosen_folders();
+        self.ask_duplicates_in(folders, window, cx);
+    }
+
+    pub fn ask_duplicates_in(
+        &mut self,
+        folders: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         const SIZES: [(&str, u64); 4] = [
             ("Any size", 0),
             ("1 MB", 1 << 20),
             ("10 MB", 10 << 20),
             ("100 MB", 100 << 20),
         ];
-        let folders = self.chosen_folders();
         let places = folders
             .iter()
             .map(|folder| folder.display().to_string())
@@ -751,22 +760,6 @@ impl Browser {
                     },
                 );
                 Ok(())
-            },
-        );
-    }
-
-    pub fn measure_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = self.chosen_folders().swap_remove(0);
-        self.run_task(
-            format!("Measuring {}", name_of(&folder)),
-            None,
-            window,
-            cx,
-            move |control| sizes::measure(&folder, control),
-            |this, sizes, window, cx| {
-                if let Some(sizes) = sizes {
-                    this.open_page(Page::Space(Space::new(sizes)), window, cx);
-                }
             },
         );
     }

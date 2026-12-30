@@ -17,9 +17,8 @@ use crate::direction::Directed as _;
 use crate::format;
 use crate::language::tr;
 use crate::motion::Appearing as _;
-use crate::symbols::symbol;
 
-use super::{button, command_icon, icon};
+use super::{command_icon, icon};
 
 impl Browser {
     pub(super) fn render_overlay(
@@ -43,32 +42,14 @@ impl Browser {
             | Overlay::Conflicts
             | Overlay::Quit
             | Overlay::Confirm => self.render_dialog(cx)?,
-            Overlay::About => div()
-                .p_6()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .child(symbol("folder", 64.))
-                .children(crate::about().lines().map(str::to_owned))
-                .child(
-                    button("close-about", "Close", cx)
-                        .track_focus(&self.about_focus)
-                        .mt_3()
-                        .px_4()
-                        .py_1()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)))
-                        .child(tr("Close")),
-                )
-                .into_any_element(),
+            Overlay::About => self.render_about(window, cx),
         };
         let wide_form =
             self.overlay == Overlay::Form && self.form.as_ref().is_some_and(|form| form.is_wide());
         let large = wide_form || matches!(self.overlay, Overlay::Search | Overlay::Conflicts);
         let settings = self.overlay == Overlay::Settings;
         let page = self.overlay == Overlay::Page;
+        let about = self.overlay == Overlay::About;
         let top = if page || self.overlay == Overlay::Settings {
             40.
         } else {
@@ -112,9 +93,10 @@ impl Browser {
                         // A page uses the whole window, because it shows much.
                         .when(page, |dialog| dialog.w(relative(0.94)).h(relative(0.92)))
                         .when(settings, |dialog| dialog.w(px(900.)).h(px(660.)))
+                        .when(about, |dialog| dialog.w(px(780.)))
                         .max_h(match self.overlay {
                             Overlay::Page => relative(0.92),
-                            Overlay::Settings => relative(0.92),
+                            Overlay::Settings | Overlay::About => relative(0.92),
                             Overlay::Form => relative(0.8),
                             _ => px(if large { 560. } else { 440. }).into(),
                         })

@@ -28,12 +28,16 @@ use crate::ui::{button, icon};
 const HOME: &str = r"\\home:\This PC";
 /// The narrowest tile. More of them stand side by side in a wide pane.
 const TILE: f32 = 220.;
+/// Drives also have numbers, a bar and buttons.
+const DRIVE_TILE: f32 = 272.;
 const GAP: f32 = 8.;
 const MARGIN: f32 = 16.;
 const RECENT_SHOWN: usize = 6;
 /// From here on a drive counts as almost full.
 const FULL: f32 = 0.9;
 const WARNING: &str = "\u{e7ba}";
+const CHART: &str = "\u{eb05}";
+const EJECT: &str = "\u{f847}";
 
 pub fn home() -> PathBuf {
     HOME.into()
@@ -89,6 +93,7 @@ pub fn works_at_home(command: Command) -> bool {
             | Command::ConnectServer
             | Command::MapDrive
             | Command::OpenSettings
+            | Command::QuickSetup
             | Command::UseAsDefault
             | Command::ResetSettings
             | Command::CheckForUpdates
@@ -280,7 +285,28 @@ impl Browser {
             true => format!("{name}, {} {about}", tr("Almost full:")),
             false => format!("{name}, {about}"),
         };
+        // Counting on a server would take very long, and a CD has nothing to clean up.
+        let can_measure =
+            drive.space.is_some() && matches!(drive.kind, DriveKind::Local | DriveKind::Removable);
+        let measure = can_measure.then(|| {
+            let root = drive.root.clone();
+            self.tile_tool(("home-space", index), "Show what uses the space", CHART, cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.measure_space_of(root.clone(), window, cx);
+                }))
+        });
+        let eject = (drive.is_pluggable() && self.can_eject(&drive.root)).then(|| {
+            let root = drive.root.clone();
+            self.tile_tool(("home-eject", index), "Eject this drive", EJECT, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.eject(root.clone(), cx);
+                    cx.notify();
+                }))
+        });
         self.place_tile(("home-drive", index), &drive.root, spoken.into(), width, cx)
+            .pad_end(px(6.))
             .debug_selector({
                 let root = drive.root.display().to_string();
                 move || format!("home-{root}")
@@ -309,13 +335,41 @@ impl Browser {
                         div().truncate().text_xs().text_color(muted).child(about),
                     ),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap_1()
+                    .children(measure)
+                    .children(eject),
+            )
             .into_any_element()
+    }
+
+    /// A small button on a tile. The tile itself must not feel the click.
+    fn tile_tool(
+        &self,
+        id: (&'static str, usize),
+        label: &'static str,
+        sign: &'static str,
+        cx: &App,
+    ) -> Stateful<Div> {
+        button(id, label, cx)
+            .debug_selector(move || format!("{}-{}", id.0, id.1))
+            .size(px(28.))
+            .text_color(cx.theme().muted_foreground)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(icon(sign))
     }
 
     pub fn render_home(&self, pane: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let space = (self.pane_width(pane, window) - 2. * MARGIN).max(TILE);
-        let columns = ((space + GAP) / (TILE + GAP)).floor().clamp(1., 6.);
-        let width = ((space + GAP) / columns - GAP).floor();
+        let width_of = |narrowest: f32| {
+            let columns = ((space + GAP) / (narrowest + GAP)).floor().clamp(1., 6.);
+            ((space + GAP) / columns - GAP).floor()
+        };
+        let width = width_of(TILE);
         let grid = |tiles: Vec<AnyElement>| div().row().flex_wrap().gap(px(GAP)).children(tiles);
         let mut page: Vec<Div> = Vec::new();
 
@@ -330,7 +384,9 @@ impl Browser {
         }
 
         let drives = self.drives.iter().enumerate();
-        let tiles = drives.map(|(index, drive)| self.drive_tile(index, drive, width, cx));
+        let tiles = drives.map(|(index, drive)| {
+            self.drive_tile(index, drive, width_of(DRIVE_TILE).max(TILE), cx)
+        });
         let tiles: Vec<_> = tiles.collect();
         page.extend([section("This PC"), grid(tiles)]);
 
@@ -399,6 +455,7 @@ impl Browser {
             .px(px(MARGIN))
             .pb_4()
             .overflow_y_scroll()
+            .children((!self.settings.quick_setup_done).then(|| self.render_quick_setup(space, cx)))
             .children(page)
             .into_any_element()
     }

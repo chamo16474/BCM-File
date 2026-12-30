@@ -417,6 +417,8 @@ pub struct Settings {
     pub translucency: u32,
     /// The file list is see-through as well, not only the frame around it.
     pub clear_list: bool,
+    /// The first choices on the Home page were made or closed.
+    pub quick_setup_done: bool,
     /// Asks GitHub for a new version at every start.
     pub check_updates: bool,
     /// Goes on without a window after the last one is closed.
@@ -506,6 +508,7 @@ impl Default for Settings {
             backdrop: Backdrop::default(),
             translucency: 60,
             clear_list: true,
+            quick_setup_done: false,
             check_updates: false,
             keep_running: false,
             verify_copies: false,
@@ -643,6 +646,7 @@ impl Settings {
         profile.workspaces = std::mem::take(&mut self.workspaces);
         // Nor move files.
         profile.rules = std::mem::take(&mut self.rules);
+        profile.quick_setup_done = self.quick_setup_done;
         // A profile must not make the user trust a repository.
         profile.git_folders = std::mem::take(&mut self.git_folders);
         *self = profile;
