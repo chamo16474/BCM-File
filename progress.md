@@ -57,7 +57,8 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
   start or Ctrl+N opens a new window.
 - **Slow and "crashing" network folders:** during a copy the folder was listed up to twice a second, and a busy server lost its rows to
   "not responding". Now the program lists it seldom, and the rows stay, with a line that they may be old. Each small file needs
-  fewer requests, and many chosen files need one list of the destination. The event log of Windows had no crash of the program.
+  19 instead of 35 requests to the server (`robocopy` 26), and many chosen files need one list of the destination. The gain in a real
+  network was not measured. The event log of Windows had no crash of the program.
 - **Pictures:** computers, shared folders, network drives, phones and the storage of a phone look different everywhere: Home, sidebar, tabs
   and list. A phone shows how much of its storage is free.
 - **A real crash:** a small picture file that claims a huge size made the program ask for 10.8 GB, and it ended if Windows did not have that.

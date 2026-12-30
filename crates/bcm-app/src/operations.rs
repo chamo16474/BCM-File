@@ -258,6 +258,9 @@ impl Browser {
             self.close_overlay(window, cx);
         }
         for job in self.queue.jobs() {
+            // A stopped job needs a moment until it notices. It has no questions any more.
+            let may_ask =
+                self.overlay == Overlay::None && !self.quitting && !job.control.is_cancelled();
             match job.phase() {
                 Phase::Done(report) => {
                     self.rates.remove(&job.id);
@@ -266,11 +269,11 @@ impl Browser {
                         self.offer_admin(job.id, &job.operation, &report, window, cx);
                     }
                 }
-                Phase::Choosing(plan) if self.overlay == Overlay::None && !self.quitting => {
+                Phase::Choosing(plan) if may_ask => {
                     self.choosing = Some(Choosing::new(job.id, plan));
                     self.open_dialog(Overlay::Conflicts, window, cx);
                 }
-                Phase::Asking(_) if self.overlay == Overlay::None && !self.quitting => {
+                Phase::Asking(_) if may_ask => {
                     self.for_all = false;
                     self.open_dialog(Overlay::Question(job.id), window, cx);
                 }

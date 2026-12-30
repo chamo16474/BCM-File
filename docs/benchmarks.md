@@ -137,6 +137,26 @@ Release build, the same command as on 2026-12-25, now with two sets of one milli
 
 - Less memory costs time in short searches if all names are different. Every median is far below the target of 50 ms.
 
+## Copying to a shared folder, 2026-12-30, a computer of GitHub
+
+Release build, `cargo run --release -p bcm-ops --example share_speed`, started by `.github/workflows/speed.yml` for branches
+named `measure/...`. The computer shares a folder with itself, so nothing travels through a network. The middle one of 3 rounds.
+
+| 500 files of up to 20 KB | Time | Questions to the server for each file |
+|---|---|---|
+| BCM Files, before decision 0029 | about 1 s | 35 |
+| BCM Files | 1.2 s | 19 |
+| `robocopy /MT:16` | 1.1 s | 26 |
+
+| One file of 64 MB | Time |
+|---|---|
+| BCM Files | 81 and 140 ms in two runs |
+| `robocopy /MT:16` | 67 and 73 ms in two runs |
+
+- Without a real network, the time says little about the questions: the differences are smaller than those between two runs.
+  In a network, each question waits for the server. That gain is expected, but was not measured.
+- The old numbers of the program were rounded to whole seconds.
+
 ## Copying, 2026-12-30, machine A
 
 Release build, temporary folder on the NVMe system drive, 7 runs each in turn. Large: `cargo run --release -p bcm-ops --example
