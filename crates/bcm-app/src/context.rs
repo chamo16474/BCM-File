@@ -160,6 +160,7 @@ const ITEM: &[&[Part]] = &[
         One(Command::OpenInNewTab),
         OpenWith,
         One(Command::OpenTerminal),
+        One(Command::MapDrive),
     ],
     &[
         One(Command::ExtractHere),
@@ -252,6 +253,7 @@ const ORDERS: &[&[Part]] = &[
 /// The shares of a server, and the server itself.
 const SHARES: &[&[Part]] = &[
     &[One(Command::Open), One(Command::OpenInNewTab)],
+    &[One(Command::MapDrive)],
     &[One(Command::CopyPath)],
 ];
 const SERVER: &[&[Part]] = &[
@@ -280,6 +282,7 @@ const PLACE: &[&[Part]] = &[
         One(Command::OpenTerminal),
     ],
     &[
+        One(Command::MapDrive),
         One(Command::ReconnectDrive),
         One(Command::DisconnectDrive),
         One(Command::EjectDrive),
@@ -846,6 +849,7 @@ impl Browser {
             Command::OpenInNewTab => folders,
             Command::OpenTerminal => folders && paths.len() == 1,
             Command::OpenWith => !folders,
+            Command::MapDrive => folders && paths.len() == 1 && network::can_be_drive(&paths[0]),
             Command::Share => !folders,
             // Several selected items open the batch rename.
             Command::Rename => paths.len() == 1 || about == About::Items,

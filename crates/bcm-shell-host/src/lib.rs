@@ -7,4 +7,4 @@ pub mod client;
 pub mod wire;
 
 pub use client::{HostError, ShellClient};
-pub use wire::{BinItem, MenuItem, NetworkAction, Picture, Refusal, Request, Response};
+pub use wire::{BinItem, Mapping, MenuItem, NetworkAction, Picture, Refusal, Request, Response};

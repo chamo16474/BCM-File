@@ -293,6 +293,8 @@ const BATCH: usize = 256;
 const HELD: usize = 1024;
 /// A file can change while it waits for a long copy before it, so not too much waits.
 const HELD_BYTES: u64 = 256 << 20;
+/// From this number on, listing the destination once is quicker than asking for every name.
+pub(crate) const MANY: usize = 64;
 /// How many files are copied at the same time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AtOnce {
@@ -349,6 +351,10 @@ pub(crate) struct Run<'a> {
     held_names: HashSet<String>,
     held_bytes: u64,
     filled: Vec<Filled>,
+    /// The names in the folders that something is copied to, in lower case, as far as they are
+    /// known. A new folder has none. It only saves questions to a server: a name that was taken
+    /// since then is still noticed when a copy gets it.
+    names: HashMap<String, HashSet<String>>,
     /// What is known about the drives and servers so far.
     disks: HashMap<Option<OsString>, AtOnce>,
     /// A temporary file or an old version could not be removed or put back.
@@ -381,11 +387,15 @@ pub fn run(
         held_names: HashSet::new(),
         held_bytes: 0,
         filled: Vec::new(),
+        names: HashMap::new(),
         disks: HashMap::new(),
         left_behind: false,
     };
     if operation.kind == Kind::Undo {
         run.undo(&operation.undo);
+    }
+    if operation.kind == Kind::Copy && operation.sources.len() >= MANY {
+        run.learn_names(&operation.destination);
     }
     for (at, source) in operation.sources.iter().enumerate() {
         let result = match source.file_name() {
@@ -447,6 +457,26 @@ impl Run<'_> {
                 Ok(())
             }
         }
+    }
+
+    fn learn_names(&mut self, folder: &Path) {
+        let mut names = HashSet::new();
+        let listed = list(folder, &Cancel::default(), |batch| {
+            names.extend(batch.iter().map(|entry| name_key(Path::new(&entry.name))));
+        });
+        if listed.is_ok() {
+            self.names.insert(name_key(folder), names);
+        }
+    }
+
+    /// Whether nothing had this name when its folder was listed or created.
+    fn is_known_free(&self, target: &Path) -> bool {
+        let folder = target.parent().map(name_key);
+        let names = folder.and_then(|folder| self.names.get(&folder));
+        let name = target.file_name().map(|name| name_key(Path::new(name)));
+        names
+            .zip(name)
+            .is_some_and(|(names, name)| !names.contains(&name))
     }
 
     fn check_cancelled(&self) -> Outcome<()> {
@@ -649,7 +679,11 @@ impl Run<'_> {
             // A file with this name is about to appear, so there is a question to ask.
             self.copy_held()?;
         }
-        let replace = match self.settle(source, &item, &mut target)? {
+        let settled = match self.kind == Kind::Copy && self.is_known_free(&target) {
+            true => Settled::Free,
+            false => self.settle(source, &item, &mut target)?,
+        };
+        let replace = match settled {
             Settled::Free => None,
             Settled::Replace(existing) => Some(existing),
             Settled::Skip => return Ok(None),
@@ -716,6 +750,7 @@ impl Run<'_> {
             self.report
                 .changes
                 .push(Change::CreatedFolder(target.clone()));
+            self.names.insert(name_key(&target), HashSet::new());
             self.step(Step::FolderCreated);
         }
         let mut names = Vec::new();
@@ -942,17 +977,7 @@ impl Run<'_> {
         // stay, so waiting for the disk would only make it slow.
         let flush = self.kind != Kind::Copy;
         let work = |index: usize| match &parts[index] {
-            Ok(Some(part)) => {
-                let job = &jobs[index];
-                let warnings = copy_checked(job, part, control, verify, flush)?;
-                // A move needs more steps, in their order. This fails if the name is taken.
-                let early = !flush && job.replace.is_none();
-                if let Some(before) = before_name {
-                    before(&job.target);
-                }
-                let placed = early && win::rename_soon(part, &job.target).is_ok();
-                Ok((warnings, placed))
-            }
+            Ok(Some(part)) => copy_checked(&jobs[index], part, control, verify, flush, before_name),
             _ => Ok((Vec::new(), false)),
         };
         let (mut small, large): (Vec<_>, Vec<_>) =
@@ -1125,15 +1150,25 @@ fn name_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-/// Copies one file or link. Returns what could not be kept. Runs on several threads at once.
+/// Copies one file or link. Returns what could not be kept, and whether the copy has its final
+/// name already. Runs on several threads at once.
 fn copy_checked(
     job: &Job,
     part: &Path,
     control: &Control,
     verify: bool,
     flush: bool,
-) -> Outcome<Vec<String>> {
+    before_name: Option<&(dyn Fn(&Path) + Sync)>,
+) -> Outcome<(Vec<String>, bool)> {
     let (source, item) = (job.source.as_path(), &job.item);
+    // A move needs more steps, in their order. Giving the name fails if it is taken.
+    let early = !flush && job.replace.is_none();
+    let named = || {
+        if let Some(before) = before_name {
+            before(&job.target);
+        }
+        early && win::rename_soon(part, &job.target).is_ok()
+    };
     let mut warnings = Vec::new();
     if item.link {
         if !control.advance(0) {
@@ -1143,10 +1178,9 @@ fn copy_checked(
         if let Err(error) = win::finish(part, item, flush) {
             warnings.push(format!("dates not kept: {}", error.message()));
         }
-        return Ok(warnings);
+        return Ok((warnings, named()));
     }
     win::copy(source, part, control)?;
-    win::finish(part, item, flush)?;
     if verify {
         match same_content(source, part, control)? {
             Some(true) => {}
@@ -1154,17 +1188,36 @@ fn copy_checked(
             None => return Err(Failure::Cancelled),
         }
     }
-    let (copy, now) = (Item::look(part)?, Item::look(source)?);
-    if now.identity != item.identity || copy.identity.size != item.identity.size {
-        return fail("the file changed while it was copied");
+    if Item::look(source)?.identity != item.identity {
+        return fail(CHANGED);
     }
     warnings.extend(lost_streams(source, part));
-    Ok(warnings)
+    if early {
+        if let Some(before) = before_name {
+            before(&job.target);
+        }
+        // Another program, such as a virus scanner, can be in the way of this for a moment. Then
+        // the single steps below do it.
+        if let Ok(placed) = win::finish_and_name(part, item, &job.target) {
+            return Ok((warnings, placed));
+        }
+    }
+    win::finish(part, item, flush)?;
+    if Item::look(part)?.identity.size != item.identity.size {
+        return fail(CHANGED);
+    }
+    Ok((warnings, named()))
 }
+
+const CHANGED: &str = "the file changed while it was copied";
 
 /// `Zone.Identifier` and similar. FAT drives, for example, cannot store them.
 fn lost_streams(source: &Path, copy: &Path) -> Option<String> {
-    match (win::streams(source), win::streams(copy)) {
+    let before = win::streams(source);
+    if before.as_ref().is_ok_and(Vec::is_empty) {
+        return None;
+    }
+    match (before, win::streams(copy)) {
         (Ok(before), Ok(after)) => {
             let lost: Vec<_> = before
                 .iter()
@@ -1173,7 +1226,6 @@ fn lost_streams(source: &Path, copy: &Path) -> Option<String> {
                 .collect();
             (!lost.is_empty()).then(|| format!("extra data not kept: {}", lost.join(", ")))
         }
-        (Ok(before), Err(_)) if before.is_empty() => None,
         _ => Some("extra data could not be compared".to_owned()),
     }
 }

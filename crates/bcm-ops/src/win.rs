@@ -155,6 +155,23 @@ impl Item {
         Ok(info)
     }
 
+    /// What a copy takes over.
+    fn basics(&self) -> FILE_BASIC_INFO {
+        let attributes = self.attributes & COPIED_ATTRIBUTES;
+        FILE_BASIC_INFO {
+            CreationTime: self.times.CreationTime,
+            LastAccessTime: self.times.LastAccessTime,
+            LastWriteTime: self.times.LastWriteTime,
+            ChangeTime: 0,
+            // Zero would mean "do not change".
+            FileAttributes: if attributes == 0 && !self.is_dir() {
+                FILE_ATTRIBUTE_NORMAL.0
+            } else {
+                attributes
+            },
+        }
+    }
+
     /// In tenths of microseconds since 1601.
     pub fn created(&self) -> i64 {
         self.times.CreationTime
@@ -514,6 +531,41 @@ pub fn copy_link(from: &Path, to: &Path, folder: bool) -> Result<()> {
     result
 }
 
+/// Gives a new file the times and attributes of `source`, makes sure that it is complete, and
+/// gives it its final name, all through one handle. Every step alone would open it again, which a
+/// server answers one after the other. Returns whether it has its name: `false` if the name is
+/// taken, or if this place wants the name to be given in another way.
+/// <https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_rename_info>
+pub fn finish_and_name(part: &Path, source: &Item, target: &Path) -> Result<bool> {
+    let copy = Item::open_with(
+        part,
+        DELETE.0 | FILE_READ_ATTRIBUTES.0 | FILE_WRITE_ATTRIBUTES.0,
+        FILE_SHARE_READ,
+    )?;
+    if copy.identity.size != source.identity.size {
+        return Err(Error::new(
+            ERROR_HANDLE_EOF.to_hresult(),
+            "the file changed while it was copied",
+        ));
+    }
+    set(copy.handle, FileBasicInfo, &source.basics())?;
+    let name = long(target)?;
+    // The structure ends with the first letter of the name. The buffer is aligned for it.
+    let start = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    let bytes = start + (name.len() + 1) * size_of::<u16>();
+    let mut buffer = vec![0u64; bytes.div_ceil(size_of::<u64>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: the buffer is zero, so nothing is replaced, and it is long enough for the name and
+    // the zero behind it. The handle is open.
+    let named = unsafe {
+        (*info).FileNameLength = (name.len() * size_of::<u16>()) as u32;
+        let place = info.cast::<u8>().add(start).cast::<u16>();
+        std::ptr::copy_nonoverlapping(name.as_ptr(), place, name.len());
+        SetFileInformationByHandle(copy.handle, FileRenameInfo, info.cast(), bytes as u32)
+    };
+    Ok(named.is_ok())
+}
+
 /// Gives a new file or folder the times and attributes of `source`. With `flush`, a file is
 /// also on the disk afterwards.
 pub fn finish(path: &Path, source: &Item, flush: bool) -> Result<()> {
@@ -543,20 +595,7 @@ pub fn finish(path: &Path, source: &Item, flush: bool) -> Result<()> {
             None,
         )
     }?;
-    let attributes = source.attributes & COPIED_ATTRIBUTES;
-    let info = FILE_BASIC_INFO {
-        CreationTime: source.times.CreationTime,
-        LastAccessTime: source.times.LastAccessTime,
-        LastWriteTime: source.times.LastWriteTime,
-        ChangeTime: 0,
-        // Zero would mean "do not change".
-        FileAttributes: if attributes == 0 && !folder {
-            FILE_ATTRIBUTE_NORMAL.0
-        } else {
-            attributes
-        },
-    };
-    let mut result = set(handle, FileBasicInfo, &info);
+    let mut result = set(handle, FileBasicInfo, &source.basics());
     if result.is_ok() && writes {
         // SAFETY: the handle is open for writing.
         result = unsafe { FlushFileBuffers(handle) };
@@ -639,6 +678,48 @@ mod tests {
         replace(&old, &new).unwrap();
         assert_eq!(fs::read_to_string(&old).unwrap(), "new");
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_copy_is_finished_and_named_in_one_go() {
+        let folder = tempfile::tempdir().unwrap();
+        // Longer than older calls allow.
+        let deep = folder.path().join("d".repeat(200)).join("e".repeat(200));
+        fs::create_dir_all(long_path(&deep)).unwrap();
+        let source = folder.path().join("x.txt");
+        fs::write(&source, "text").unwrap();
+        let mut permissions = fs::metadata(&source).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&source, permissions).unwrap();
+        let item = Item::look(&source).unwrap();
+        let part = long_path(&deep.join("x.part"));
+        let target = long_path(&deep.join("අ x.txt"));
+
+        fs::write(&part, "text").unwrap();
+        assert!(finish_and_name(&part, &item, &target).unwrap());
+        assert!(!part.exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "text");
+        let copy = Item::look(&target).unwrap();
+        assert_eq!(copy.times.LastWriteTime, item.times.LastWriteTime);
+        assert_eq!(copy.created(), item.created());
+        assert!(fs::metadata(&target).unwrap().permissions().readonly());
+
+        // A taken name stays what it was, and the copy stays, too.
+        fs::write(&part, "next").unwrap();
+        assert!(!finish_and_name(&part, &item, &target).unwrap());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "text");
+        assert!(part.exists());
+
+        // Half a file never gets the name.
+        let other = long_path(&deep.join("other.txt"));
+        let half = long_path(&deep.join("half.part"));
+        fs::write(&half, "te").unwrap();
+        assert!(finish_and_name(&half, &item, &other).is_err());
+        assert!(!other.exists());
+    }
+
+    fn long_path(path: &Path) -> std::path::PathBuf {
+        format!(r"\\?\{}", path.display()).into()
     }
 
     #[test]

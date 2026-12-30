@@ -4,12 +4,14 @@
 //! with itself, which needs an administrator, so all of this runs only in CI.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::Command as Process;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bcm_core::command::Command;
+use bcm_ops::{Choice, Job, Kind, Operation, Phase};
 use bcm_shell_host::ShellClient;
 use gpui::TestAppContext;
 
@@ -63,12 +65,12 @@ impl Drop for Share {
 }
 
 /// Removes the drive letter, also if the test failed.
-struct Mapped;
+struct Mapped(&'static str);
 
 impl Drop for Mapped {
     fn drop(&mut self) {
         let _ = Process::new("net")
-            .args(["use", DRIVE, "/delete", "/y"])
+            .args(["use", self.0, "/delete", "/y"])
             .output();
     }
 }
@@ -179,7 +181,7 @@ fn a_mapped_drive_goes_offline_comes_back_and_is_disconnected(cx: &mut TestAppCo
     use_shell_host(&mut window);
     let path = share.path();
     net(&["use", DRIVE, path.to_str().unwrap(), "/persistent:yes"]);
-    let _mapped = Mapped;
+    let _mapped = Mapped(DRIVE);
     let known = |browser: &crate::browser::Browser| {
         let mut drives = browser.drives.iter();
         drives.any(|drive| {
@@ -209,6 +211,150 @@ fn a_mapped_drive_goes_offline_comes_back_and_is_disconnected(cx: &mut TestAppCo
     window.wait("the end of the drive", |browser| !known(browser));
     let message = window.read(|browser| browser.message.clone());
     assert_eq!(message.as_deref(), Some("X: is disconnected."));
+}
+
+#[gpui::test]
+#[ignore = "maps a network drive, so it runs only in CI"]
+fn a_shared_folder_becomes_a_drive_with_the_menu(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["one.txt"]);
+    let share = Share::new("bcmtest4", window.root.join("from"));
+    use_shell_host(&mut window);
+    go(&mut window, share.path());
+    window.wait("the files of the share", |browser| {
+        position(browser, "one.txt").is_some()
+    });
+    let path = share.path();
+    assert_eq!(
+        window.read(|browser| browser.special_look(&path)),
+        Some("shared-folder")
+    );
+    window.run(Command::MapDrive);
+    assert_eq!(window.read(|browser| browser.overlay), Overlay::Form);
+    let _mapped = Mapped("Z:");
+    // Everything is filled in: the folder that is shown, and the last free letter.
+    window.fill(&[]);
+    window.wait("the message", |browser| {
+        browser.message.as_deref() == Some("Z: is connected.")
+    });
+    window.wait("the drive", |browser| {
+        let mut drives = browser.drives.iter();
+        drives.any(|drive| {
+            drive.root == std::path::Path::new(r"Z:\")
+                && drive.label.starts_with("bcmtest4")
+                && drive
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.as_os_str().eq_ignore_ascii_case(&path))
+        })
+    });
+    go(&mut window, r"Z:\".into());
+    window.wait("the files of the drive", |browser| {
+        browser.tab().path == *r"Z:\" && position(browser, "one.txt").is_some()
+    });
+}
+
+/// Small files and a large one, as a user copies them, while the window shows the folder.
+#[gpui::test]
+#[ignore = "shares a folder, which needs an administrator, so it runs only in CI"]
+fn a_copy_to_a_share_is_complete_and_keeps_the_rows(cx: &mut TestAppContext) {
+    const SMALL: usize = 500;
+    let mut window = open(cx, &["one.txt"]);
+    let (work, to) = (window.root.join("work"), window.root.join("to"));
+    fs::create_dir(&work).unwrap();
+    for index in 0..SMALL {
+        fs::write(
+            work.join(format!("{index}.txt")),
+            "x".repeat(index * 40 + 1),
+        )
+        .unwrap();
+    }
+    let large: Vec<u8> = (0..64 << 20).map(|at: u32| (at / 7) as u8).collect();
+    fs::write(work.join("large.bin"), &large).unwrap();
+    fs::write(to.join("here.txt"), "here").unwrap();
+    let share = Share::new("bcmtest5", to.clone());
+    go(&mut window, share.path());
+    window.wait("the files of the share", |browser| {
+        position(browser, "here.txt").is_some()
+    });
+
+    let operation = Operation::new(Kind::Copy, vec![work.clone()], share.path());
+    let started = Instant::now();
+    let job = add(&mut window, operation);
+    window.wait("the end of the copy", |browser| {
+        let tab = browser.tab();
+        assert!(position(browser, "here.txt").is_some(), "{:?}", tab.state);
+        job.phase().is_over()
+    });
+    let ours = started.elapsed();
+    window.wait("the new folder", |browser| {
+        position(browser, "work").is_some()
+    });
+    assert_eq!(fs::read_dir(to.join("work")).unwrap().count(), SMALL + 1);
+    assert!(fs::read(to.join("work/large.bin")).unwrap() == large);
+    for index in 0..SMALL {
+        let copy = fs::metadata(to.join(format!("work/{index}.txt"))).unwrap();
+        assert_eq!(copy.len(), index as u64 * 40 + 1);
+    }
+
+    let started = Instant::now();
+    let robocopy = Process::new("robocopy")
+        .arg(&work)
+        .arg(share.path().join("other"))
+        .args(["/E", "/MT:16", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"])
+        .output()
+        .unwrap();
+    // Up to 7 means that it worked.
+    assert!(robocopy.status.code().unwrap() < 8);
+    let theirs = started.elapsed();
+    // Straight to the output, so that GitHub shows it with the result of the run.
+    let _ = writeln!(
+        std::io::stdout(),
+        "\n::notice::{SMALL} files and 64 MB to a share: {ours:?}, robocopy /MT:16 {theirs:?}"
+    );
+}
+
+#[gpui::test]
+#[ignore = "shares a folder, which needs an administrator, so it runs only in CI"]
+fn a_share_that_ends_during_a_move_loses_nothing(cx: &mut TestAppContext) {
+    const FILES: usize = 40;
+    let mut window = open(cx, &["one.txt"]);
+    let (work, to) = (window.root.join("work"), window.root.join("to"));
+    fs::create_dir(&work).unwrap();
+    for index in 0..FILES {
+        fs::write(
+            work.join(format!("{index}.bin")),
+            vec![index as u8; 4 << 20],
+        )
+        .unwrap();
+    }
+    let share = Share::new("bcmtest6", to.clone());
+    let operation = Operation::new(Kind::Move, vec![work.clone()], share.path());
+    let job = add(&mut window, operation);
+    window.wait("the first files", |_| {
+        job.phase().is_over() || fs::read_dir(to.join("work")).is_ok_and(|files| files.count() > 3)
+    });
+    share.stop();
+    window.wait("the end of the move", |_| {
+        if matches!(job.phase(), Phase::Asking(_)) {
+            job.answer(Choice::Skip, true);
+        }
+        job.phase().is_over()
+    });
+    // Every file is complete in at least one of the two folders.
+    for index in 0..FILES {
+        let name = format!("{index}.bin");
+        let whole = [work.join(&name), to.join("work").join(&name)]
+            .iter()
+            .any(|path| fs::read(path).is_ok_and(|bytes| bytes == vec![index as u8; 4 << 20]));
+        assert!(whole, "{name}");
+    }
+}
+
+fn add(window: &mut Fixture, operation: Operation) -> Arc<Job> {
+    let browser = window.browser.clone();
+    window.update(|window, cx| {
+        browser.update(cx, |this, cx| this.add_operation(operation, window, cx))
+    })
 }
 
 #[gpui::test]

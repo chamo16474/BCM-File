@@ -43,6 +43,7 @@ use super::{CLOUD, button, command_icon, icon};
 
 const CHECK: &str = "\u{e73e}";
 const KEPT: &str = "\u{e930}";
+const LATE: &str = "This location is slow to answer. What you see may be out of date.";
 
 /// The title of a column for a screen reader, with its place in the order.
 fn spoken_title(text: &str, order: Option<(usize, bool)>, columns: usize) -> String {
@@ -357,11 +358,46 @@ impl Browser {
                         tab.view.mode == ViewMode::Details && !at_home && !in_bin,
                         |list| list.child(self.render_header(pane, window, cx)),
                     )
+                    .children(tab.late.then(|| self.render_late(pane, mapped, cx)))
                     .child(content)
                     .relative()
                     .child(self.catch_wheel(pane, cx)),
             )
             .child(self.render_status(pane, cx))
+    }
+
+    /// Above the items of the last time, while their location does not answer.
+    fn render_late(&self, pane: usize, mapped: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let ways = [
+            (true, "Try again", Command::Refresh),
+            (mapped, "Reconnect", Command::ReconnectDrive),
+        ];
+        let ways = ways.into_iter().filter(|(fits, ..)| *fits);
+        div()
+            .debug_selector(|| "late".to_owned())
+            .row()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(icon("\u{e823}"))
+            .child(div().flex_1().min_w_0().truncate().child(tr(LATE)))
+            .children(ways.map(|(_, text, command)| {
+                button((command.id(), pane), text, cx)
+                    .px_2()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.activate_pane(pane, window, cx);
+                        this.run(command, window, cx);
+                    }))
+                    .child(tr(text))
+            }))
     }
 
     fn render_header(

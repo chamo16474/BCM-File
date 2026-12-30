@@ -193,6 +193,15 @@ fn handle(request: Request) {
         Request::AppIcon(ending, size) => send_picture(apps::default_icon(&ending, size)),
         // It can ask for a password, so this thread must go on. The app waits for the answer,
         // and sends nothing else to this process before it.
+        Request::MapDrive(mapping) => {
+            std::thread::spawn(move || {
+                if let Err(error) = network::map(&mapping) {
+                    send(&Response::Failed(error.message()));
+                }
+                send(&Response::Done);
+            });
+            return;
+        }
         Request::Network(action, drive) => {
             std::thread::spawn(move || {
                 if let Err(error) = network::run(action, &drive.to_string_lossy()) {

@@ -3,29 +3,65 @@
 //! Connects and disconnects network drives, and signs in to servers. Windows asks for a password if it needs one, and
 //! keeps it in its Credential Manager. We never see it.
 
-use bcm_shell_host::wire::NetworkAction;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Component, Prefix};
+
+use bcm_shell_host::wire::{Mapping, NetworkAction};
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_ASSIGNED, ERROR_BAD_NET_NAME, ERROR_CANCELLED, ERROR_CONNECTION_UNAVAIL,
-    ERROR_SUCCESS, WIN32_ERROR,
+    ERROR_ALREADY_ASSIGNED, ERROR_BAD_DEVICE, ERROR_BAD_NET_NAME, ERROR_CANCELLED,
+    ERROR_CONNECTION_UNAVAIL, ERROR_SUCCESS, WIN32_ERROR,
 };
 use windows::Win32::NetworkManagement::WNet::{
-    CONNECT_INTERACTIVE, CONNECT_PROMPT, CONNECT_UPDATE_PROFILE, NETRESOURCEW, RESOURCETYPE_ANY,
-    RESOURCETYPE_DISK, WNetAddConnection2W, WNetCancelConnection2W, WNetConnectionDialog,
+    CONNECT_INTERACTIVE, CONNECT_PROMPT, CONNECT_TEMPORARY, CONNECT_UPDATE_PROFILE, NETRESOURCEW,
+    RESOURCETYPE_ANY, RESOURCETYPE_DISK, WNetAddConnection2W, WNetCancelConnection2W,
     WNetGetConnectionW,
 };
 use windows::core::{Error, HSTRING, PWSTR, Result};
 
-/// `drive` is like "Z:", or a server like `\\server` for `SignIn`. Not used for `Map`, where Windows asks for everything.
+/// Gives a shared folder a drive letter. Windows asks for a password if the server needs one.
+/// <https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetaddconnection2w>
+pub fn map(mapping: &Mapping) -> Result<()> {
+    let is_letter = |unit: &u8| unit.is_ascii_uppercase();
+    if !matches!(mapping.letter.as_bytes(), [letter, b':'] if is_letter(letter)) {
+        return check(ERROR_BAD_DEVICE);
+    }
+    let prefix = mapping.folder.components().next();
+    if !matches!(prefix, Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::UNC(..)))
+    {
+        return check(ERROR_BAD_NET_NAME);
+    }
+    let mut local: Vec<u16> = mapping.letter.encode_utf16().chain([0]).collect();
+    let mut remote: Vec<u16> = mapping.folder.as_os_str().encode_wide().collect();
+    // Windows does not find a folder whose name ends with it.
+    while remote.last() == Some(&u16::from(b'\\')) {
+        remote.pop();
+    }
+    remote.push(0);
+    let resource = NETRESOURCEW {
+        dwType: RESOURCETYPE_DISK,
+        lpLocalName: PWSTR(local.as_mut_ptr()),
+        lpRemoteName: PWSTR(remote.as_mut_ptr()),
+        ..Default::default()
+    };
+    let mut how = CONNECT_INTERACTIVE;
+    how |= match mapping.lasting {
+        true => CONNECT_UPDATE_PROFILE,
+        false => CONNECT_TEMPORARY,
+    };
+    if mapping.other_user {
+        how |= CONNECT_PROMPT;
+    }
+    // SAFETY: both names are null-terminated and live through the call.
+    match unsafe { WNetAddConnection2W(&resource, None, None, how) } {
+        // Nothing was connected, and the window must not say so.
+        ERROR_CANCELLED => Err(Error::from_hresult(ERROR_CANCELLED.to_hresult())),
+        result => check(result),
+    }
+}
+
+/// `drive` is like "Z:", or a server like `\\server` for `SignIn`.
 pub fn run(action: NetworkAction, drive: &str) -> Result<()> {
     match action {
-        // Returns 0xFFFFFFFF if the user closes the dialog.
-        NetworkAction::Map => {
-            // SAFETY: a null owner window is allowed.
-            match unsafe { WNetConnectionDialog(Default::default(), RESOURCETYPE_DISK.0) } {
-                WIN32_ERROR(u32::MAX) => Ok(()),
-                result => check(result),
-            }
-        }
         NetworkAction::Reconnect => {
             let mut remote = remote_name(drive)?;
             let mut local: Vec<u16> = drive.encode_utf16().chain([0]).collect();
@@ -115,6 +151,27 @@ mod tests {
         // Not a drive letter, so no real drive can be meant.
         assert!(run(NetworkAction::Reconnect, "1:").is_err());
         assert!(run(NetworkAction::Disconnect, "1:").is_err());
+    }
+
+    #[test]
+    fn only_a_shared_folder_gets_a_letter() {
+        // These are refused before Windows would do anything.
+        for (folder, letter) in [
+            (r"\\server\share", "1:"),
+            (r"\\server\share", "ZZ"),
+            (r"\\server\share", ""),
+            (r"\\server", "Z:"),
+            (r"C:\Windows", "Z:"),
+            ("", "Z:"),
+        ] {
+            let mapping = Mapping {
+                folder: folder.into(),
+                letter: letter.to_owned(),
+                lasting: false,
+                other_user: false,
+            };
+            assert!(map(&mapping).is_err(), "{folder} {letter}");
+        }
     }
 
     #[test]

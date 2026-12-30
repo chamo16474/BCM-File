@@ -14,7 +14,7 @@ use gpui::TestAppContext;
 
 use crate::browser::Overlay;
 use crate::operations::Reply;
-use crate::remote::{is_remote, text_of, works};
+use crate::remote::{is_remote, look_of, text_of, works};
 use crate::window_tests::{Fixture, open_with};
 
 /// The first pane shows "from" as a folder on a server.
@@ -64,6 +64,10 @@ fn a_server_is_browsed_and_changed(cx: &mut TestAppContext) {
     let from = fixture.root.join("from");
     let title = fixture.read(|browser| browser.tab().title());
     assert_eq!(title, "from");
+    // Only the server itself has a picture of its own.
+    assert_eq!(look_of(&folder), None);
+    let server = folder.ancestors().filter_map(look_of).collect::<Vec<_>>();
+    assert_eq!(server, ["server"]);
 
     // Rename and new folder, with a name that is taken first.
     fixture.select("a.txt");

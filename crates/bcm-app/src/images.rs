@@ -12,6 +12,8 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 
+use crate::picture::read_limited;
+
 /// Enough for a picture of 200 megapixels.
 const MOST_MEMORY: u64 = 1 << 30;
 
@@ -74,7 +76,7 @@ pub fn copy_changed(path: &Path, change: Change, control: &Control) -> Result<Op
     let mut decoder = reader.into_decoder().map_err(bad)?;
     let orientation = decoder.orientation().map_err(bad)?;
     let colors = decoder.icc_profile().map_err(bad)?;
-    let mut picture = DynamicImage::from_decoder(decoder).map_err(bad)?;
+    let mut picture = read_limited(decoder, MOST_MEMORY).map_err(bad)?;
     // The copy stands upright by itself, without a note in the file.
     picture.apply_orientation(orientation);
     if control.is_cancelled() {

@@ -2,8 +2,6 @@
 
 //! What every command does, and finding one by its words.
 
-use std::path::PathBuf;
-
 use bcm_core::command::Command;
 use bcm_core::settings::{Column, SortKey, ThemeChoice, ViewMode};
 use bcm_ops::Kind;
@@ -85,6 +83,10 @@ impl Browser {
                     false => at.saturating_sub(1),
                 };
                 self.move_tab(id, pane, to, window, cx);
+            }
+            Command::NewWindow => {
+                let folders = vec![self.tab().path.clone()];
+                self.open_another(folders, window, cx);
             }
             Command::MoveTabToWindow => {
                 let id = self.tab().id;
@@ -335,11 +337,7 @@ impl Browser {
             Command::KeepOnDevice => self.mark_for_cloud(Keep::Always, cx),
             Command::FreeUpSpace => self.mark_for_cloud(Keep::Online, cx),
             Command::ConnectServer => self.ask_server(window, cx),
-            Command::MapDrive => {
-                // The new drive appears by itself.
-                let request = Request::Network(NetworkAction::Map, PathBuf::new());
-                self.ask_host(self.network_shell.clone(), request, cx, |_, _| {});
-            }
+            Command::MapDrive => self.ask_to_map(window, cx),
             Command::SignIn => self.sign_in(cx),
             Command::ReconnectDrive => self.change_drive(NetworkAction::Reconnect, cx),
             Command::EjectDrive => self.eject_drive(cx),

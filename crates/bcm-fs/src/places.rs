@@ -2,13 +2,15 @@
 
 //! Finds drives and OneDrive folders. Reads the registry and drive types only.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_CONNECTION_UNAVAIL, ERROR_SUCCESS};
+use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
 };
@@ -24,7 +26,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{HSTRING, PWSTR};
 
-use crate::disk;
+use crate::{disk, shares};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DriveKind {
@@ -38,9 +40,12 @@ pub enum DriveKind {
 pub struct Drive {
     pub root: PathBuf,
     pub kind: DriveKind,
-    /// Its name. Empty for network drives, because asking could take long.
+    /// Its name. For a network drive the name of the folder and its server.
     pub label: String,
+    /// For a network drive as it was a moment ago, because asking can take long.
     pub space: Option<Space>,
+    /// The shared folder that a network drive stands for, such as `\\server\share`.
+    pub target: Option<PathBuf>,
     /// A disk in a case of its own. Windows takes it for a part of this PC.
     pub external: bool,
 }
@@ -87,27 +92,127 @@ pub fn known_folders() -> Vec<(Known, PathBuf)> {
         .collect()
 }
 
+fn space_of(root: &HSTRING) -> Option<Space> {
+    const STEP: u64 = 64 << 20;
+    let (mut free, mut total) = (0, 0);
+    // SAFETY: the root is null-terminated, and both numbers live through the call.
+    unsafe { GetDiskFreeSpaceExW(root, Some(&mut free), Some(&mut total), None) }.ok()?;
+    Some(Space {
+        free: free / STEP * STEP,
+        total,
+    })
+}
+
+/// The free space of a network drive, as far as it is known. A server that does not answer
+/// holds only a thread of its own, and there is never a second one for the same drive.
+fn network_space(root: &Path) -> Option<Space> {
+    /// More often would only be work for the server.
+    const REMEMBERED: Duration = Duration::from_secs(60);
+    #[derive(Default)]
+    struct Known {
+        space: Option<Space>,
+        asked: Option<Instant>,
+        asking: bool,
+    }
+    static KNOWN: Mutex<Option<HashMap<PathBuf, Known>>> = Mutex::new(None);
+    fn with<T>(root: &Path, then: impl FnOnce(&mut Known) -> T) -> T {
+        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = known.get_or_insert_default();
+        then(known.entry(root.to_owned()).or_default())
+    }
+    let (space, ask) = with(root, |known| {
+        let is_new = known.asked.is_some_and(|time| time.elapsed() < REMEMBERED);
+        let ask = !known.asking && !is_new;
+        known.asking |= ask;
+        (known.space, ask)
+    });
+    if ask {
+        let root = root.to_owned();
+        std::thread::spawn(move || {
+            let space = space_of(&HSTRING::from(root.as_path()));
+            with(&root, |known| {
+                *known = Known {
+                    space,
+                    asked: Some(Instant::now()),
+                    asking: false,
+                }
+            });
+        });
+    }
+    space
+}
+
+/// The shared folder behind a letter, also while it is disconnected. Windows knows it without
+/// asking the server.
+/// <https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetgetconnectionw>
+fn target_of(root: &Path) -> Option<PathBuf> {
+    let letter = root.to_str()?.trim_end_matches('\\');
+    let mut name = [0u16; 1024];
+    let mut length = name.len() as u32;
+    // SAFETY: the letter is null-terminated, and `length` is the capacity of the buffer.
+    let result = unsafe {
+        let place = PWSTR(name.as_mut_ptr());
+        WNetGetConnectionW(&HSTRING::from(letter), Some(place), &mut length)
+    };
+    if result != ERROR_SUCCESS && result != ERROR_CONNECTION_UNAVAIL {
+        return None;
+    }
+    let end = name.iter().position(|unit| *unit == 0)?;
+    (end > 0).then(|| OsString::from_wide(&name[..end]).into())
+}
+
+/// Such as "Common (\\server)".
+fn label_of(target: &Path) -> String {
+    let name = target.file_name().or_else(|| shares::share_name(target));
+    let parent = shares::parent(target).filter(|parent| !parent.as_os_str().is_empty());
+    match (name, parent) {
+        (Some(name), Some(parent)) => {
+            let parent = parent.to_string_lossy();
+            let parent = parent.trim_end_matches('\\');
+            format!("{} ({parent})", name.to_string_lossy())
+        }
+        _ => String::new(),
+    }
+}
+
+fn network_drive(root: PathBuf, connected: bool) -> Drive {
+    let target = target_of(&root);
+    Drive {
+        label: target.as_deref().map(label_of).unwrap_or_default(),
+        space: connected.then(|| network_space(&root)).flatten(),
+        kind: DriveKind::Network,
+        target,
+        external: false,
+        root,
+    }
+}
+
+/// The letters that a new network drive can have, the usual ones first.
+pub fn free_letters(drives: &[Drive]) -> Vec<String> {
+    let letters = (b'D'..=b'Z')
+        .rev()
+        .map(|letter| format!("{}:", letter as char));
+    let is_free = |letter: &String| {
+        let mut roots = drives.iter().map(|drive| drive.root.to_string_lossy());
+        !roots.any(|root| root.starts_with(letter.as_str()))
+    };
+    letters.filter(is_free).collect()
+}
+
 /// Only for drives of this computer, which answer at once.
 fn describe(root: &Path) -> (String, Option<Space>) {
-    const STEP: u64 = 64 << 20;
     let root = HSTRING::from(root);
     let mut name = [0u16; 261];
-    let (mut free, mut total) = (0, 0);
-    // SAFETY: the root is null-terminated, and all out pointers are valid. The mode is only
-    // changed for this thread: an empty card reader must not show an error window.
+    // SAFETY: the root is null-terminated, and the buffer is valid. The mode is only changed
+    // for this thread: an empty card reader must not show an error window.
     unsafe {
         let _ = SetThreadErrorMode(SEM_FAILCRITICALERRORS, None);
         let named = GetVolumeInformationW(&root, Some(&mut name), None, None, None, None);
         if named.is_err() {
             return (String::new(), None);
         }
-        let read = GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None);
         let length = name.iter().position(|unit| *unit == 0).unwrap_or(0);
-        let space = read.is_ok().then_some(Space {
-            free: free / STEP * STEP,
-            total,
-        });
-        (String::from_utf16_lossy(&name[..length]), space)
+        (String::from_utf16_lossy(&name[..length]), space_of(&root))
     }
 }
 
@@ -141,7 +246,8 @@ pub fn drives() -> Vec<Drive> {
             let root = PathBuf::from(root);
             let (label, space) = match kind {
                 DriveKind::Local | DriveKind::Removable => describe(&root),
-                DriveKind::Network | DriveKind::Optical => Default::default(),
+                DriveKind::Network => return Some(network_drive(root, true)),
+                DriveKind::Optical => Default::default(),
             };
             let external = kind == DriveKind::Local && disk::is_external(letter as char);
             Some(Drive {
@@ -149,6 +255,7 @@ pub fn drives() -> Vec<Drive> {
                 kind,
                 label,
                 space,
+                target: None,
                 external,
             })
         })
@@ -156,13 +263,7 @@ pub fn drives() -> Vec<Drive> {
     for letter in subkeys("Network") {
         let root = PathBuf::from(format!(r"{}:\", letter.to_uppercase()));
         if !drives.iter().any(|drive| drive.root == root) {
-            drives.push(Drive {
-                root,
-                kind: DriveKind::Network,
-                label: String::new(),
-                space: None,
-                external: false,
-            });
+            drives.push(network_drive(root, false));
         }
     }
     drives.sort_by(|a, b| a.root.cmp(&b.root));
@@ -388,11 +489,44 @@ mod tests {
             kind,
             label: label.to_owned(),
             space: None,
+            target: None,
             external: false,
         };
         assert!(drive("Google Drive", DriveKind::Local).is_online());
         assert!(!drive("Data", DriveKind::Local).is_online());
         assert!(!drive("Google Drive", DriveKind::Removable).is_online());
+    }
+
+    #[test]
+    fn a_network_drive_has_the_name_of_its_folder() {
+        for (target, label) in [
+            (r"\\ad\Common", r"Common (\\ad)"),
+            (r"\\ad\Common\", r"Common (\\ad)"),
+            (r"\\ad\Common\Projects\2026", r"2026 (\\ad\Common\Projects)"),
+            ("nothing", ""),
+        ] {
+            assert_eq!(label_of(Path::new(target)), label);
+        }
+        // No drive letter, so no drive of this computer is meant.
+        assert_eq!(target_of(Path::new(r"1:\")), None);
+    }
+
+    #[test]
+    fn a_new_network_drive_gets_a_letter_that_nobody_has() {
+        let drive = |letter: char| Drive {
+            root: format!(r"{letter}:\").into(),
+            kind: DriveKind::Network,
+            label: String::new(),
+            space: None,
+            target: None,
+            external: false,
+        };
+        assert_eq!(free_letters(&[])[0], "Z:");
+        let letters = free_letters(&[drive('Z'), drive('X'), drive('C')]);
+        assert_eq!(letters[..2], ["Y:", "W:"]);
+        assert_eq!(letters.last().unwrap(), "D:");
+        let all: Vec<Drive> = ('A'..='Z').map(drive).collect();
+        assert!(free_letters(&all).is_empty());
     }
 
     #[test]

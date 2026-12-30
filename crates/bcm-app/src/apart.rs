@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
-//! Takes a tab out into a window of its own. The new window belongs to the same process, so the
-//! tab itself moves, with its way back, its selection and its view. See ADR 0027.
+//! Opens another window, empty or with a tab that is taken out of this one. It belongs to the same
+//! process, so the tab itself moves, with its way back, its selection and its view, and all
+//! windows know about each other's operations. See ADR 0027 and 0029.
 
 use std::path::PathBuf;
 
@@ -16,6 +17,7 @@ use gpui_component::Root;
 use crate::background;
 use crate::browser::{Browser, Start};
 use crate::drag::DraggedTab;
+use crate::home::home;
 use crate::instance::Calls;
 use crate::tab::Tab;
 
@@ -35,7 +37,7 @@ pub struct Opening {
     pub problem: Option<String>,
     pub journals: PathBuf,
     /// Another window of this process has done what is needed once: looking for faults and
-    /// updates, and cleaning up. This one waits for a tab.
+    /// updates, and cleaning up. This one shows the folders of `start`, or waits for a tab.
     pub beside: bool,
 }
 
@@ -93,6 +95,10 @@ pub fn follow_calls(calls: Calls, cx: &App) {
                     cx.update(background::end_without_window);
                     continue;
                 }
+                // Somebody has started the program once more, and wants another window.
+                if start == Start::default() && cx.update(another_window) {
+                    continue;
+                }
                 if let Some(start) = cx.update(|cx| background::show(start, cx)) {
                     background::open_again(start, cx).await;
                 }
@@ -100,6 +106,24 @@ pub fn follow_calls(calls: Calls, cx: &App) {
         }
     })
     .detach();
+}
+
+/// Opens Home in a new window beside the one that is used now. False if there is none.
+fn another_window(cx: &mut App) -> bool {
+    let mut windows = browsers(cx).into_iter();
+    let used = windows.find(|(_, browser)| {
+        let browser = browser.read(cx);
+        browser.hidden.is_none() && !browser.quitting
+    });
+    let Some((window, browser)) = used else {
+        return false;
+    };
+    let opened = window.update(cx, |_, window, cx| {
+        browser.update(cx, |browser, cx| {
+            browser.open_another(Vec::new(), window, cx)
+        });
+    });
+    opened.is_ok()
 }
 
 /// Where the new window is: under the pointer, or beside the old one. As large as the old one.
@@ -153,6 +177,50 @@ impl Browser {
             cx.notify();
             return;
         }
+        self.open_beside(
+            Start::default(),
+            pointer,
+            window,
+            cx,
+            move |this, opened, window, cx| {
+                opened.and_then(|new| this.give_tab(id, new, window, cx))
+            },
+        );
+    }
+
+    /// Opens a new window with these folders in tabs, or with Home.
+    pub fn open_another(
+        &mut self,
+        mut folders: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if folders.is_empty() {
+            folders.push(home());
+        }
+        let start = Start {
+            folders,
+            ..Default::default()
+        };
+        self.open_beside(start, None, window, cx, |_, opened, _, cx| {
+            opened?.update(cx, |_, window, _| window.activate_window())
+        });
+    }
+
+    fn open_beside(
+        &mut self,
+        start: Start,
+        pointer: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(
+            &mut Self,
+            gpui::Result<WindowHandle<Root>>,
+            &mut Window,
+            &mut Context<Self>,
+        ) -> gpui::Result<()>
+        + 'static,
+    ) {
         // A maximized window becomes one of the usual size, which can be moved.
         let old = window.window_bounds().get_bounds();
         let old = Bounds {
@@ -177,7 +245,7 @@ impl Browser {
             let opening = Opening {
                 settings,
                 file,
-                start: Start::default(),
+                start,
                 problem,
                 journals,
                 beside: true,
@@ -188,8 +256,7 @@ impl Browser {
                 Err(error) => Err(error),
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                let given = opened.and_then(|new| this.give_tab(id, new, window, cx));
-                if let Err(error) = given {
+                if let Err(error) = then(this, opened, window, cx) {
                     this.message = Some(format!("The new window did not open. {error}").into());
                     cx.notify();
                 }

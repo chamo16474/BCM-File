@@ -146,6 +146,7 @@ impl<'a> Reader<'a> {
             size,
             modified,
             leads_to_folder: kind == Kind::Folder,
+            room: None,
         })
     }
 }

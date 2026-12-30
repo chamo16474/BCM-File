@@ -38,8 +38,10 @@ pub enum Request {
     /// Asks Windows to eject a drive, if Windows offers that for it.
     Eject(PathBuf),
     OpenWith(PathBuf),
-    /// With the drive, such as "Z:". Empty for `Map`.
+    /// With the drive, such as "Z:".
     Network(NetworkAction, PathBuf),
+    /// Gives a shared folder a drive letter.
+    MapDrive(Mapping),
     /// A picture of the content, at least this wide or high if there is one of that size.
     Thumbnail(PathBuf, u32),
     /// Like `Thumbnail`, but only what Windows has already stored. Never reads the file, so it
@@ -72,10 +74,20 @@ pub struct Picture {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mapping {
+    /// Such as `\\server\share`, or a folder in it.
+    pub folder: PathBuf,
+    /// Such as "Z:".
+    pub letter: String,
+    /// Windows connects it again the next time that the user signs in.
+    pub lasting: bool,
+    /// Windows asks for a user name even if the one of this user would do.
+    pub other_user: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetworkAction {
-    /// Shows the dialog of Windows.
-    Map,
     Reconnect,
     Disconnect,
     /// Asks for a user name and a password for a server, such as `\\server`.
@@ -211,13 +223,21 @@ impl Request {
             Self::Eject(drive) => ("eject".to_owned(), vec![drive]),
             Self::Network(action, drive) => {
                 let word = match action {
-                    NetworkAction::Map => return "map-drive".to_owned(),
                     NetworkAction::Reconnect => "reconnect",
                     NetworkAction::Disconnect => "disconnect",
                     NetworkAction::SignIn => "sign-in",
                 };
                 (word.to_owned(), vec![drive])
             }
+            Self::MapDrive(mapping) => (
+                format!(
+                    "map-drive {} {} {}",
+                    u8::from(mapping.lasting),
+                    u8::from(mapping.other_user),
+                    word(OsStr::new(&mapping.letter))
+                ),
+                vec![&mapping.folder],
+            ),
             Self::Page(path, page, size) => (format!("page {page} {size}"), vec![path]),
             Self::Thumbnail(path, size) => (format!("thumbnail {size}"), vec![path]),
             Self::StoredThumbnail(path, size) => (format!("stored-thumbnail {size}"), vec![path]),
@@ -239,6 +259,14 @@ impl Request {
                 text: text(words.next()?)?,
                 paths: words.map(path).collect::<Option<_>>()?,
             });
+        }
+        if word == "map-drive" {
+            return Some(Self::MapDrive(Mapping {
+                lasting: words.next()? == "1",
+                other_user: words.next()? == "1",
+                letter: text(words.next()?)?,
+                folder: path(words.next()?)?,
+            }));
         }
         if word == "page" {
             let (page, size) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
@@ -277,9 +305,6 @@ impl Request {
             "folder-menu" if paths.len() == 1 => paths.pop().map(Self::FolderMenu),
             "facts" if paths.len() == 1 => paths.pop().map(Self::Facts),
             "properties" => Some(Self::Properties(paths)),
-            "map-drive" if paths.is_empty() => {
-                Some(Self::Network(NetworkAction::Map, PathBuf::new()))
-            }
             "reconnect" if paths.len() == 1 => {
                 Some(Self::Network(NetworkAction::Reconnect, paths.pop()?))
             }
@@ -522,7 +547,12 @@ mod tests {
             Request::StoredThumbnail(odd.clone(), 256),
             Request::Page(odd.clone(), 3, 900),
             Request::Stop,
-            Request::Network(NetworkAction::Map, PathBuf::new()),
+            Request::MapDrive(Mapping {
+                folder: r"\\server\my share\ගොනු".into(),
+                letter: "Z:".to_owned(),
+                lasting: true,
+                other_user: false,
+            }),
             Request::Network(NetworkAction::Reconnect, "Z:".into()),
             Request::Network(NetworkAction::Disconnect, "Z:".into()),
             Request::Network(NetworkAction::SignIn, r"\\server".into()),

@@ -20,6 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow
 use crate::archives::{self, files_text};
 use crate::browser::{Browser, Overlay, lock, works_in_archives};
 use crate::form::{Ask, Tone};
+use crate::format;
 use crate::naming::Naming;
 use crate::operations::items_text;
 use crate::tab::name_of;
@@ -251,6 +252,13 @@ impl Remote {
             let items = items_text(unusable);
             format!("Not shown: {items} with names that Windows cannot use.")
         });
+        let room = items.iter().filter_map(|item| {
+            let (free, total) = item.room?;
+            let (free, total) = (format::bytes(free), format::bytes(total));
+            Some(format!("{}: {free} free of {total}", item.name))
+        });
+        let room: Vec<String> = room.collect();
+        let note = note.or_else(|| (!room.is_empty()).then(|| room.join("  |  ")));
         Ok((items.iter().map(entry).collect(), note))
     }
 }
@@ -268,6 +276,18 @@ pub fn text_of(path: &Path) -> String {
     match Server::locate(path) {
         Some((server, folder)) => server.address(&folder),
         None => path.to_string_lossy().into_owned(),
+    }
+}
+
+/// The picture of a server, a phone or the storage of a phone. `None` for a folder in them.
+pub fn look_of(path: &Path) -> Option<&'static str> {
+    let (server, folder) = Server::locate(path)?;
+    let depth = folder.split('/').filter(|name| !name.is_empty()).count();
+    match (server.scheme, depth) {
+        (Scheme::Phone, 0) => Some("phone"),
+        (Scheme::Phone, 1) => Some("phone-storage"),
+        (_, 0) => Some("server"),
+        _ => None,
     }
 }
 

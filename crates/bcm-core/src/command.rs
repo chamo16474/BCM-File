@@ -31,6 +31,7 @@ commands! {
     Search, "search.everywhere", "Search files and folders", ["ctrl-p", "ctrl-shift-f"];
     SearchHere, "search.here", "Search in this folder", ["ctrl-e"];
     NewTab, "tab.new", "New tab", ["ctrl-t"];
+    NewWindow, "window.new", "New window", ["ctrl-n"];
     CloseTab, "tab.close", "Close tab", ["ctrl-w"];
     NextTab, "tab.next", "Next tab", ["ctrl-tab"];
     PreviousTab, "tab.previous", "Previous tab", ["ctrl-shift-tab"];

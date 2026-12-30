@@ -11,7 +11,8 @@ use bcm_fs::listing::{Cancel, ListError, list};
 use bcm_fs::places;
 use bcm_fs::shares;
 use bcm_fs::walk::files_below;
-use bcm_fs::watch::Watcher;
+use bcm_fs::watch::{Watcher, only_unfinished};
+use bcm_fs::worker::WorkerError;
 use gpui::{AsyncApp, Context, WeakEntity};
 
 use crate::archives::{self, Place};
@@ -25,6 +26,14 @@ use crate::trash::is_bin;
 use super::{Browser, Overlay, SLOW, WAIT, lock};
 
 const POLL_CHANGES: Duration = Duration::from_millis(500);
+/// While something changes all the time, such as during a copy into this folder, a server lists
+/// it at most this often. The first change after a while is shown at once.
+const NETWORK_PAUSE: Duration = Duration::from_secs(2);
+/// A folder rests this many times longer than listing it has taken. Otherwise a busy server
+/// would do nothing else.
+const REST: u32 = 4;
+/// How soon a location is asked again that was busy.
+const TRY_AGAIN: Duration = Duration::from_secs(1);
 /// Files in the flat view.
 const MOST_FLAT: usize = 200_000;
 /// Servers may not report changes, so network folders are also listed again regularly.
@@ -152,7 +161,11 @@ impl Browser {
                 // Watch first, so that a change during the listing is not missed.
                 let flag = changed.clone();
                 let watcher = match flat {
-                    true => Watcher::recursive(&path, move |_| flag.store(true, Ordering::Release)),
+                    true => Watcher::recursive(&path, move |names| {
+                        if !names.is_some_and(|names| only_unfinished(&names)) {
+                            flag.store(true, Ordering::Release);
+                        }
+                    }),
                     false => Watcher::new(&path, move || flag.store(true, Ordering::Release)),
                 };
                 match watcher {
@@ -181,12 +194,20 @@ impl Browser {
                 }
             }
         };
+        let started = Instant::now();
         if let Err(error) = workers.submit(&tab.path, job) {
-            tab.state = LoadState::Failed(error.to_string());
+            // The rows of the last time are more useful than an empty page.
+            tab.late |= is_refresh;
+            tab.state = match error {
+                _ if is_refresh => LoadState::Ready,
+                // It works on something else, and may well answer in a moment.
+                WorkerError::NotResponding => LoadState::Slow,
+                error => LoadState::Failed(error.to_string()),
+            };
             cx.notify();
-            // A drive can also be busy only for a while. Nothing else would ask again.
+            // Nothing else would ask again.
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SLOW).await;
+                cx.background_executor().timer(TRY_AGAIN).await;
                 let _ = this.update(cx, |this, cx| {
                     let tab = this.tab_by_id(id);
                     if tab.is_some_and(|tab| tab.generation == generation) {
@@ -200,7 +221,9 @@ impl Browser {
         cx.spawn(async move |this, cx| {
             let shown = Self::follow(&this, cx, id, generation, &progress, how, is_refresh).await;
             if shown.is_some() {
-                Self::await_change(&this, cx, id, generation, &changed, network).await;
+                let least = if network { NETWORK_PAUSE } else { POLL_CHANGES };
+                let pause = least.max(started.elapsed() * REST).min(NETWORK_REFRESH);
+                Self::await_change(&this, cx, id, generation, &changed, network, pause).await;
             }
         })
         .detach();
@@ -273,6 +296,9 @@ impl Browser {
                     this.unlock(place, error, id, cx);
                 }
                 let tab = this.tab_by_id(id)?;
+                if done.is_some() {
+                    tab.late = false;
+                }
                 match done {
                     Some(Ok(())) => {
                         // The user may have scrolled away from the selection since then.
@@ -305,6 +331,11 @@ impl Browser {
                         tab.show(entries, shown);
                         tab.reveal();
                         shows_rows = true;
+                    }
+                    None if started.elapsed() > SLOW && !tab.entries.is_empty() => {
+                        if std::mem::replace(&mut tab.late, true) {
+                            return Some(());
+                        }
                     }
                     None if started.elapsed() > SLOW && tab.state == LoadState::Loading => {
                         tab.state = LoadState::Slow;
@@ -362,12 +393,14 @@ impl Browser {
         generation: u64,
         changed: &AtomicBool,
         network: bool,
+        pause: Duration,
     ) {
         let started = Instant::now();
         loop {
             cx.background_executor().timer(POLL_CHANGES).await;
-            let due =
-                changed.load(Ordering::Acquire) || (network && started.elapsed() > NETWORK_REFRESH);
+            let since = started.elapsed();
+            let due = (changed.load(Ordering::Acquire) && since >= pause)
+                || (network && since > NETWORK_REFRESH);
             let current = this.update(cx, |this, cx| {
                 let current = this
                     .tab_by_id(id)

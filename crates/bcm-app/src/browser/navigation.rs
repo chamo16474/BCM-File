@@ -25,7 +25,7 @@ use crate::vault;
 use super::{Browser, SLOW, Start, TreeRow, WAIT, lock};
 
 impl Browser {
-    pub(super) fn find_places(&mut self, cx: &mut Context<Self>) {
+    pub fn find_places(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()

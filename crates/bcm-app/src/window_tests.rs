@@ -712,6 +712,7 @@ fn buttons_come_with_their_purpose_and_are_faint_without_one(cx: &mut TestAppCon
     // The folder of the test plays a USB drive.
     let root = window.root.clone();
     let drive = |external| Drive {
+        target: None,
         root: root.clone(),
         kind: DriveKind::Local,
         label: "Stick".into(),

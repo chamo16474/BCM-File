@@ -452,6 +452,58 @@ fn many_files_are_copied_checked_and_moved() {
     sandbox.assert_tidy();
 }
 
+/// The names at the destination are listed once then, instead of asking for each.
+#[test]
+fn many_chosen_files_never_replace_what_is_there() {
+    const COUNT: usize = 100;
+    let sandbox = Sandbox::new();
+    let mut sources = Vec::new();
+    for index in 0..COUNT {
+        sources.push(sandbox.write(&format!("from/File {index}.txt"), "new"));
+    }
+    // Taken before the start, also with other letters, and taken only during the copy.
+    sandbox.write("to/file 7.TXT", "old");
+    sandbox.write("to/File 90.txt", "old");
+    let late = sandbox.path("to/File 50.txt");
+    let intrude = |name: &Path| {
+        if name == late {
+            fs::write(&late, "late").unwrap();
+        }
+    };
+    let options = Options {
+        before_name: Some(&intrude),
+        ..Default::default()
+    };
+    let operation = Operation::new(Kind::Copy, sources, sandbox.path("to"));
+    let plan = bcm_ops::plan::plan(&operation, &Default::default());
+    assert_eq!(plan.questions.len(), 2);
+    let mut asked = 0;
+    let mut ask = |_: &Conflict| {
+        asked += 1;
+        Choice::Skip
+    };
+    let journal = sandbox.path("journal");
+    let report = run(
+        &operation,
+        &journal,
+        &Control::default(),
+        &mut ask,
+        &options,
+    )
+    .unwrap();
+    assert_eq!((asked, report.skipped.len()), (3, 3));
+    for (name, text) in [
+        ("to/file 7.TXT", "old"),
+        ("to/File 90.txt", "old"),
+        ("to/File 50.txt", "late"),
+        ("to/File 51.txt", "new"),
+    ] {
+        assert_eq!(sandbox.read(name).unwrap(), text, "{name}");
+    }
+    assert_eq!(sandbox.files("to").len(), COUNT);
+    sandbox.assert_tidy();
+}
+
 #[test]
 fn cancelling_many_files_leaves_no_partial_file() {
     let sandbox = Sandbox::new();

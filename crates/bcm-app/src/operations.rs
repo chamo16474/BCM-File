@@ -13,9 +13,9 @@ use bcm_fs::shares::is_server;
 use bcm_ops::cloud::{Keep, mark};
 use bcm_ops::engine::Details;
 use bcm_ops::items;
-use bcm_ops::{Change, Choice, Control, Job, Kind, Operation, Phase, Report};
+use bcm_ops::{Change, Choice, Control, Job, Kind, Operation, Phase, Queue, Report};
 use bcm_shell_host::{HostError, NetworkAction, Request};
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{App, ClipboardItem, Context, Global, Window};
 
 use crate::appearance::handle_of;
 use crate::archives::Place;
@@ -91,6 +91,19 @@ pub struct Rate {
     at: Instant,
     bytes: u64,
     pub per_second: f64,
+}
+
+/// The line in which the operations of all windows wait for each other.
+struct Line(Queue);
+
+impl Global for Line {}
+
+/// The queue of a new window.
+pub fn join_line(journals: &Path, cx: &mut App) -> Queue {
+    if !cx.has_global::<Line>() {
+        cx.set_global(Line(Queue::new(journals.to_owned())));
+    }
+    cx.global::<Line>().0.beside(journals.to_owned())
 }
 
 impl Rate {
@@ -443,7 +456,7 @@ impl Browser {
         let root = drive.root.clone();
         let letter = name_of(&root);
         if action == NetworkAction::Disconnect {
-            if self.queue.is_busy() {
+            if self.queue.is_any_busy() {
                 self.message = Some("Wait until the running operations are finished.".into());
                 return;
             }

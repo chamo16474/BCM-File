@@ -30,8 +30,10 @@ use crate::media;
 use crate::office::{self, is_office};
 use crate::signal::Signal;
 
-/// A damaged or hostile picture can claim any size.
+/// A damaged or hostile picture can claim any size. Decoders may need this much for their work.
 const MOST_MEMORY: u64 = 256 << 20;
+/// For the picture itself. Enough for the 200 million points of the largest phone cameras.
+const MOST_POINTS: u64 = 640 << 20;
 const MOST_TEXT: u64 = 2 << 20;
 const MOST_LINES: usize = 50_000;
 const MOST_LETTERS: usize = 2_000;
@@ -120,6 +122,15 @@ pub fn decode(path: &Path, largest: u32) -> Result<(Picture, (u32, u32)), Error>
     decode_from(BufReader::new(open_without_download(path)?), largest)
 }
 
+/// Reads the picture if it needs at most this much memory. The limits of a decoder are only for its
+/// own work. Without this, a small file could ask for more than there is, which ends the program.
+pub fn read_limited(decoder: impl ImageDecoder, most: u64) -> image::ImageResult<DynamicImage> {
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(most);
+    limits.reserve(decoder.total_bytes())?;
+    DynamicImage::from_decoder(decoder)
+}
+
 fn decode_from(from: impl BufRead + Seek, largest: u32) -> Result<(Picture, (u32, u32)), Error> {
     let bad = |error: image::ImageError| Error::new(ErrorKind::InvalidData, error.to_string());
     let mut reader = ImageReader::new(from).with_guessed_format()?;
@@ -128,7 +139,7 @@ fn decode_from(from: impl BufRead + Seek, largest: u32) -> Result<(Picture, (u32
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(bad)?;
     let orientation = decoder.orientation().map_err(bad)?;
-    let mut picture = DynamicImage::from_decoder(decoder).map_err(bad)?;
+    let mut picture = read_limited(decoder, MOST_POINTS).map_err(bad)?;
     picture.apply_orientation(orientation);
     let original = (picture.width(), picture.height());
     if original.0 > largest || original.1 > largest {
@@ -642,6 +653,8 @@ mod tests {
         bytes.extend([1, 0, 24, 0]);
         bytes.extend([0; 24]);
         std::fs::write(&path, bytes).unwrap();
-        assert!(decode(&path, 100).is_err());
+        // Refused before any memory is asked for, and not because there is not enough of it.
+        let error = decode(&path, 100).err().unwrap().to_string();
+        assert!(error.contains("Memory limit exceeded"), "{error}");
     }
 }

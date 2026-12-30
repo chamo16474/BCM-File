@@ -78,7 +78,7 @@ impl Browser {
                 .map(|(index, path)| Place {
                     section,
                     index,
-                    symbol,
+                    symbol: self.special_look(path).unwrap_or(symbol),
                     label: name_of(path),
                     path: path.clone(),
                     depth: 0,
@@ -121,7 +121,7 @@ impl Browser {
                 None if row.depth == 0 && row.path.starts_with(LINUX) => "linux",
                 None if row.depth == 0 && is_remote(&row.path) => "phone",
                 None if row.depth == 0 => "cloud",
-                None => "folder",
+                None => self.special_look(&row.path).unwrap_or("folder"),
             };
             places.push(Place {
                 section: "This PC",

@@ -34,6 +34,8 @@ programs are not signed yet, so Windows shows a warning.
   or an address such as `sftp://user@server/folder`. Phones appear in the sidebar.
   Copy and paste work with all of them.
 - `\\server` in the path field lists the folders that a computer in the network shares.
+- Right-click a shared folder, and "Map a network drive..." makes it a drive with a letter on Home.
+- `Ctrl+N` opens another window. Operations of all windows wait for each other where they must.
 - Lock files and folders with a password, look inside without unpacking, and shred for good.
 - Plugins in a sandbox suggest names or write reports.
 - Tools: batch rename, checksums, duplicates, disk space, comparing files and folders, pictures.

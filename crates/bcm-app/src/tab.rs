@@ -79,6 +79,8 @@ pub struct Tab {
     pub filter: String,
     pub view: FolderView,
     pub state: LoadState,
+    /// The items are those of the last time, because the location does not answer now.
+    pub late: bool,
     /// Changes with every load, so results of an older one are ignored.
     pub generation: u64,
     pub cancel: Cancel,
@@ -122,6 +124,7 @@ impl Tab {
             frame: None,
             filter: String::new(),
             state: LoadState::Loading,
+            late: false,
             generation: 0,
             cancel: Cancel::default(),
             watcher: None,
@@ -203,6 +206,7 @@ impl Tab {
     pub fn clear(&mut self) {
         self.entries = Arc::default();
         self.complete = false;
+        self.late = false;
         self.archive = None;
         self.shown = Shown::default();
         self.heights.take();
@@ -278,7 +282,7 @@ impl Tab {
 
     /// The folder cannot be read, or does not answer.
     pub fn has_failed(&self) -> bool {
-        matches!(self.state, LoadState::Failed(_) | LoadState::Slow)
+        self.late || matches!(self.state, LoadState::Failed(_) | LoadState::Slow)
     }
 
     pub fn marked_entries(&self) -> impl Iterator<Item = &Entry> {

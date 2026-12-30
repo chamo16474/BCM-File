@@ -9,6 +9,7 @@
 
 use bcm_core::settings::{Column, Settings};
 use bcm_fs::entry::Entry;
+use bcm_fs::shares::is_server;
 use gpui::{
     AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Window, div,
     prelude::*, px,
@@ -19,6 +20,7 @@ use crate::browser::Browser;
 use crate::direction::{Directed as _, from_start};
 use crate::format;
 use crate::language::tr;
+use crate::remote;
 use crate::sizes;
 use crate::tab::Tab;
 
@@ -115,6 +117,8 @@ pub fn text(tab: &Tab, entry: &Entry, column: Column) -> String {
     match column {
         Column::Modified => format::date(entry.modified),
         Column::Created => format::date(entry.created),
+        Column::Type if entry.is_dir() && is_server(&tab.path) => tr("Shared folder").to_string(),
+        Column::Type if remote::look_of(&tab.path) == Some("phone") => tr("Storage").to_string(),
         Column::Type => tr(format::kind(entry)).to_string(),
         Column::Size => match tab.folder_sizes.get(&entry.name) {
             Some(size) if entry.is_dir() => format::bytes(*size),

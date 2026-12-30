@@ -18,6 +18,7 @@ use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 use windows::core::{HSTRING, PCWSTR};
 
+use crate::arrange::is_unfinished;
 use crate::listing::{Folder, ListError};
 
 /// Network shares refuse buffers above 64 KB.
@@ -58,8 +59,18 @@ impl Drop for Event {
 impl Watcher {
     /// `changed` runs on the watcher's thread. Watching ends when the folder is no longer
     /// available, for example after it was deleted. `changed` is called once more then.
+    ///
+    /// Files that this program is still writing do not count. Nobody sees them, and a large one
+    /// would have a busy server list the folder again and again. Their final name counts.
     pub fn new(path: &Path, changed: impl Fn() + Send + 'static) -> Result<Self, ListError> {
-        Self::start(path, false, BUFFER_BYTES, move |_| changed())
+        Self::start(path, false, BUFFER_BYTES, move |bytes| {
+            if !bytes
+                .and_then(names)
+                .is_some_and(|names| only_unfinished(&names))
+            {
+                changed();
+            }
+        })
     }
 
     /// Also watches everything below the folder, and names what changed, relative to it.
@@ -110,6 +121,13 @@ impl Drop for Watcher {
         // SAFETY: the event is open.
         let _ = unsafe { SetEvent(self.stop.0) };
     }
+}
+
+/// Whether all of these are files that this program is still writing.
+pub fn only_unfinished(names: &[PathBuf]) -> bool {
+    names
+        .iter()
+        .all(|name| is_unfinished(&name.to_string_lossy()))
 }
 
 /// Whether the folder is on a drive of this PC, removable (2) or fixed (3).

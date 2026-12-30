@@ -252,7 +252,7 @@ impl Browser {
             self.message = Some("This drive cannot be ejected.".into());
             return;
         }
-        if self.queue.is_busy() {
+        if self.queue.is_any_busy() {
             self.message = Some("Wait until the running operations are finished.".into());
             return;
         }

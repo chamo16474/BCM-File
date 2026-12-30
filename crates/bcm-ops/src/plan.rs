@@ -15,7 +15,7 @@ use bcm_fs::entry::Entry;
 use bcm_fs::listing::{Cancel, list};
 use bcm_fs::path::root;
 
-use crate::engine::{Choice, Conflict, Details, Kind, Operation};
+use crate::engine::{Choice, Conflict, Details, Kind, MANY, Operation};
 use crate::win::Item;
 
 /// A name that is taken at the destination.
@@ -118,6 +118,9 @@ pub fn plan(operation: &Operation, cancel: &Cancel) -> Plan {
     }
     // Rules move files to several folders. Not all of them exist yet.
     let mut places: HashMap<PathBuf, Option<Place>> = HashMap::new();
+    let known = (operation.targets.is_empty() && operation.sources.len() >= MANY)
+        .then(|| names_in(&operation.destination, cancel));
+    let known = known.and_then(|(names, complete)| complete.then_some(names));
     for (at, source) in operation.sources.iter().enumerate() {
         if cancel.is_cancelled() {
             break;
@@ -140,7 +143,15 @@ pub fn plan(operation: &Operation, cancel: &Cancel) -> Plan {
                 there.volume.is_some() && there.volume == item.identity.volume()
             });
         let before = plan.drives.len();
-        let existing = Item::look(&target).ok();
+        // For many files, one list of the names is quicker than a question for each.
+        let is_free = known.as_ref().is_some_and(|names| {
+            let name = target.file_name().unwrap_or_default();
+            !names.contains_key(&key(Path::new(name)))
+        });
+        let existing = match is_free {
+            true => None,
+            false => Item::look(&target).ok(),
+        };
         // It is copied beside itself, or stays where it is.
         let same = existing
             .as_ref()
@@ -283,7 +294,7 @@ impl Plan {
             }
             // Without a folder there, no name inside can be taken.
             let taken = match merged {
-                true => names_in(&target, cancel),
+                true => names_in(&target, cancel).0,
                 false => HashMap::new(),
             };
             let _ = list(&source, cancel, |batch| {
@@ -300,14 +311,15 @@ impl Plan {
     }
 }
 
-fn names_in(folder: &Path, cancel: &Cancel) -> HashMap<String, Found> {
+/// Whatever can be read, and whether that is everything.
+fn names_in(folder: &Path, cancel: &Cancel) -> (HashMap<String, Found>, bool) {
     let mut names = HashMap::new();
-    let _ = list(folder, cancel, |batch| {
+    let listed = list(folder, cancel, |batch| {
         for entry in batch {
             names.insert(key(Path::new(&entry.name)), Found::from(&entry));
         }
     });
-    names
+    (names, listed.is_ok())
 }
 
 /// Names that differ only in the size of letters are the same in most folders.

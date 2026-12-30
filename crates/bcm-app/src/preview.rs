@@ -437,10 +437,18 @@ impl Browser {
                 .size(px(size))
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
-            None => symbols::symbol(&symbols::name_of(entry), size)
+            None => symbols::symbol(&self.symbol_name(folder, entry), size)
                 .debug_selector(|| format!("symbol-{}", entry.name.to_string_lossy()))
                 .into_any_element(),
         }
+    }
+
+    /// A shared folder of a server and the storage of a phone are more than folders.
+    fn symbol_name(&self, folder: &Path, entry: &Entry) -> String {
+        let special = (is_server(folder) || is_remote(folder)) && entry.is_dir();
+        let look = special.then(|| self.special_look(&folder.join(&entry.name)));
+        look.flatten()
+            .map_or_else(|| symbols::name_of(entry), str::to_owned)
     }
 
     /// The icon that Windows has, if the settings want it and it is ready.

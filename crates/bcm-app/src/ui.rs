@@ -33,7 +33,6 @@ use crate::motion::{Felt, Glow};
 use crate::spring::Target;
 use crate::symbols::symbol;
 use crate::tab::name_of;
-use crate::trash::is_bin;
 
 /// Runs a command from the registry.
 #[derive(Clone, PartialEq, Action)]
@@ -144,6 +143,7 @@ pub fn command_icon(command: Command) -> Option<&'static str> {
         Command::ThemeDark => "\u{e708}",
         Command::Search | Command::SearchHere => "\u{e721}",
         Command::NewTab => ADD,
+        Command::NewWindow => "\u{e78b}",
         Command::Filter => "\u{e71c}",
         Command::ToggleFavorite => STAR,
         Command::OpenTerminal => "\u{e756}",
@@ -371,11 +371,7 @@ impl Browser {
                 let active = index == active_tab;
                 let theme = cx.theme();
                 let (hover, background, ring) = (theme.list_hover, self.sheet(cx), theme.ring);
-                let picture = match &tab.path {
-                    path if is_home(path) => "home",
-                    path if is_bin(path) => "recycle-bin",
-                    _ => "folder",
-                };
+                let picture = self.special_look(&tab.path).unwrap_or("folder");
                 let full_path: SharedString = tab.path.to_string_lossy().into_owned().into();
                 let opened = self.motion.opened(tab.id, window, cx);
                 let switched = self.motion.switched(tab.id, window, cx);

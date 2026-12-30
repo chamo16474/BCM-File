@@ -12,7 +12,7 @@ use bcm_core::command::Command;
 use bcm_core::settings::ViewMode;
 use bcm_fs::entry::Entry;
 use bcm_fs::places::{Drive, DriveKind};
-use bcm_fs::shares::{is_server, server_of};
+use bcm_fs::shares::{is_server, server_of, share_name};
 use bcm_ops::split::first_part;
 
 use crate::browser::{Browser, MOST_PANES, works_in_archives};
@@ -257,6 +257,10 @@ impl Browser {
         }
         if server_of(path).is_some() && tab.has_failed() {
             commands.push(Command::SignIn);
+        }
+        let share = is_server(path) && tab.marked.len() == 1 || share_name(path).is_some();
+        if share && !tab.has_failed() {
+            commands.push(Command::MapDrive);
         }
         if tab.archive.is_some() {
             commands.extend([Command::ExtractHere, Command::ExtractToOtherPane]);

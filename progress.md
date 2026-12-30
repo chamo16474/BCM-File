@@ -51,6 +51,23 @@ or `cargo run --release --bin bcm-files`. A short guide is in `README.md`.
 
 ## 2026-12-30
 
+### Network folders, several windows, drives for shared folders (decision 0029)
+- **Windows that disturbed each other:** the owner works as the built-in Administrator. There, every start became a separate
+  program that knew nothing about the others. Now there is one program for all windows, they share one line of operations, and a second
+  start or Ctrl+N opens a new window.
+- **Slow and "crashing" network folders:** during a copy the folder was listed up to twice a second, and a busy server lost its rows to
+  "not responding". Now the program lists it seldom, and the rows stay, with a line that they may be old. Each small file needs
+  fewer requests, and many chosen files need one list of the destination. The event log of Windows had no crash of the program.
+- **Pictures:** computers, shared folders, network drives, phones and the storage of a phone look different everywhere: Home, sidebar, tabs
+  and list. A phone shows how much of its storage is free.
+- **A real crash:** a small picture file that claims a huge size made the program ask for 10.8 GB, and it ended if Windows did not have that.
+  Previews and the converter now refuse such a file before they ask for memory.
+- **"Map a network drive...":** our own form, also in the right-click menu of a shared folder.
+- *Tested:* here with automatic tests on local folders. Real shares and mapping only on GitHub, because they need an administrator. The
+  owner's own server and phone were not tested.
+- *Disk space:* C: had 0.2 GB left. The large build files in `target/debug` were compressed with `compact /exe:xpress8k`, and nothing was
+  deleted. That gave back about 4.7 GB.
+
 ### Tools with a purpose, disk usage, quick setup, About and a new setup window (decision 0028)
 - **Tools know when they are useful.** One rule for each command (`purpose.rs`) says whether it can do something here, with
   what is selected. A tool that comes by itself appears only then: "Eject" on a USB drive, "Extract" on an archive, "Reconnect" on a

@@ -165,6 +165,8 @@ pub fn open(name: &str) -> Result<Phone<Real>> {
             WPD_OBJECT_CONTENT_TYPE,
             WPD_OBJECT_DATE_MODIFIED,
             WPD_FUNCTIONAL_OBJECT_CATEGORY,
+            WPD_STORAGE_CAPACITY,
+            WPD_STORAGE_FREE_SPACE_IN_BYTES,
         ] {
             keys.Add(&key).map_err(problem)?;
         }
@@ -239,7 +241,13 @@ impl Real {
             };
             let folder = is_place || kind == WPD_CONTENT_TYPE_FOLDER;
             let modified = values.GetValue(&WPD_OBJECT_DATE_MODIFIED).ok();
-            let size = values.GetUnsignedLargeIntegerValue(&WPD_OBJECT_SIZE);
+            let number = |key: &PROPERTYKEY| values.GetUnsignedLargeIntegerValue(key);
+            let size = number(&WPD_OBJECT_SIZE);
+            // Not every device tells it.
+            let room = number(&WPD_STORAGE_FREE_SPACE_IN_BYTES)
+                .ok()
+                .zip(number(&WPD_STORAGE_CAPACITY).ok())
+                .filter(|(_, total)| at_top && *total > 0);
             Some(Found {
                 id: id.to_owned(),
                 item: Item {
@@ -248,6 +256,7 @@ impl Real {
                     size: if folder { 0 } else { size.unwrap_or(0) },
                     modified: modified.as_ref().and_then(time_of),
                     leads_to_folder: folder,
+                    room,
                 },
             })
         }

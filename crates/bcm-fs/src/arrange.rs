@@ -94,8 +94,8 @@ pub fn arrange(entries: &[Entry], how: &Arrangement) -> Vec<u32> {
     rows.into_iter().map(|(row, _)| row.index).collect()
 }
 
-/// A file that this program is still writing.
-fn is_unfinished(name: &str) -> bool {
+/// A file that this program is still writing. The name can be relative to a folder above it.
+pub fn is_unfinished(name: &str) -> bool {
     let name = name.rsplit('\\').next().unwrap_or(name);
     name.starts_with(".bcm-") && name.contains(".part")
 }

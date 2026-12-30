@@ -44,7 +44,7 @@ use crate::home::home;
 use crate::language::tr;
 use crate::motion::Motion;
 use crate::naming::{NameField, Naming};
-use crate::operations::{Confirmation, Copied, Rate};
+use crate::operations::{Confirmation, Copied, Rate, join_line};
 use crate::pages::Page;
 use crate::preview::{Preview, Thumbnails};
 use crate::remote::Remote;
@@ -407,7 +407,7 @@ impl Browser {
             stage: None,
             palette_input,
             palette_scroll: UniformListScrollHandle::new(),
-            queue: Queue::new(journals.clone()),
+            queue: join_line(&journals, cx),
             shell: Arc::new(Mutex::new(history::shell_client())),
             menu_shell: Arc::new(Mutex::new(context::menu_client())),
             network_shell: Arc::new(Mutex::new(context::network_client())),
@@ -481,7 +481,9 @@ impl Browser {
         };
         let search = start.search.clone();
         match beside {
-            true => this.add_pane(vec![home()], 0, cx),
+            // It waits for a tab.
+            true if start.folders.is_empty() => this.add_pane(vec![home()], 0, cx),
+            true => this.open_session(&Session::default(), start.folders, cx),
             false => this.restore_session(start, cx),
         }
         this.apply_theme(window, cx);

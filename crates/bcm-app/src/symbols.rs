@@ -234,6 +234,16 @@ fn place(name: &str) -> Option<String> {
         "network-drive" => format!(
             r##"{blue}<g transform="translate(0 -5)">{disk}</g><path fill="none" stroke="#1668d6" stroke-width="4" stroke-linecap="round" d="M5 43h38"/><circle cx="24" cy="42" r="5.500" fill="url(#b)"/>"##
         ),
+        "shared-folder" => format!(
+            r##"<g transform="translate(4.800 -3.600) scale(.8)">{}</g><path fill="none" stroke="#1668d6" stroke-width="4" stroke-linecap="round" d="M5 42h38M24 34v6"/><circle cx="24" cy="42" r="5.500" fill="#2f8fe8"/>"##,
+            folder("#d99300", "#ffdf74", "#ffbf2b", Sign::None, "#fff")
+        ),
+        "server" => format!(
+            r##"{blue}<rect x="9" y="3" width="30" height="14" rx="3" fill="url(#g)"/><rect x="9" y="19" width="30" height="14" rx="3" fill="url(#g)"/><path stroke="#5c6b83" stroke-width="2.600" stroke-linecap="round" d="M24 10h9M24 26h9"/><circle cx="16" cy="10" r="2.400" fill="#25bd8c"/><circle cx="16" cy="26" r="2.400" fill="#25bd8c"/><path fill="none" stroke="#1668d6" stroke-width="4" stroke-linecap="round" d="M5 42h38M24 34v6"/><circle cx="24" cy="42" r="5.500" fill="url(#b)"/>"##
+        ),
+        "phone-storage" => format!(
+            r##"{blue}<g transform="translate(0 -3)">{disk}</g><rect x="28.500" y="19" width="17" height="28" rx="4" fill="#fff"/><rect x="30" y="20.500" width="14" height="25" rx="3" fill="#33415a"/><rect x="32" y="24" width="10" height="16" rx="1" fill="url(#b)"/>"##
+        ),
         "removable-drive" => format!(
             r##"{blue}<path fill="url(#g)" d="M16 4h16a2 2 0 0 1 2 2v12H14V6a2 2 0 0 1 2-2z"/><path fill="#5c6b83" d="M18.500 9h4v4h-4zM25.500 9h4v4h-4z"/><rect x="10" y="16" width="28" height="29" rx="4.500" fill="url(#b)"/><circle cx="24" cy="36.500" r="2.600" fill="#fff"/>"##
         ),
@@ -347,7 +357,7 @@ mod tests {
 
     use super::*;
 
-    const PLACES: [&str; 18] = [
+    const PLACES: [&str; 21] = [
         "folder",
         "desktop",
         "downloads",
@@ -361,11 +371,14 @@ mod tests {
         "clock",
         "drive",
         "network-drive",
+        "shared-folder",
+        "server",
         "removable-drive",
         "optical-drive",
         "cloud",
         "linux",
         "phone",
+        "phone-storage",
     ];
 
     fn names() -> Vec<String> {

@@ -494,6 +494,7 @@ fn listed(line: &str, this_year: i64) -> Option<Item> {
         size,
         modified,
         leads_to_folder: kind == Kind::Folder,
+        room: None,
     })
 }
 

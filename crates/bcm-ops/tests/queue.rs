@@ -80,6 +80,62 @@ fn questions_wait_for_an_answer_that_can_cover_the_rest() {
 }
 
 #[test]
+fn two_windows_wait_for_each_other_only_if_they_must() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    for name in ["to", "elsewhere", "to/below"] {
+        fs::create_dir(folder.join(name)).unwrap();
+    }
+    for name in ["a", "b", "c", "to/a", "to/b"] {
+        fs::write(folder.join(name), name).unwrap();
+    }
+    let first = Queue::new(folder.join("journal"));
+    let second = first.beside(folder.join("journal"));
+    // It asks, and nobody answers yet.
+    let asks = first.add(copy(folder, &["a", "b"]));
+    wait(&asks, |phase| matches!(phase, Phase::Choosing(_)));
+    let same = second.add(copy(folder, &["a", "b"]));
+    let below = Operation {
+        destination: folder.join("TO/below"),
+        ..copy(folder, &["c"])
+    };
+    let below = second.add(below);
+    let other = Operation {
+        destination: folder.join("elsewhere"),
+        ..copy(folder, &["c"])
+    };
+    // The same source as the one before, which waits. So this waits too.
+    let waits = second.add(other.clone());
+    fs::write(folder.join("d"), "d").unwrap();
+    let free = Operation {
+        sources: vec![folder.join("d")],
+        destination: folder.join("elsewhere/new"),
+        ..other
+    };
+    fs::create_dir(folder.join("elsewhere/new")).unwrap();
+    // Nobody is in its way but the one above, which goes into the folder around it.
+    waits.control.cancel();
+    wait(&waits, Phase::is_over);
+    let free = second.add(free);
+    wait(&free, Phase::is_over);
+    assert_eq!(fs::read(folder.join("elsewhere/new/d")).unwrap(), b"d");
+    for job in [&same, &below] {
+        assert!(matches!(job.phase(), Phase::Waiting));
+    }
+
+    // Every window sees its own, and all have different numbers.
+    assert_eq!((first.jobs().len(), second.jobs().len()), (1, 4));
+    assert!(first.jobs().iter().all(|job| job.id == asks.id));
+    asks.begin(vec![Choice::Skip, Choice::Skip]);
+    // Now the second one asks the same.
+    wait(&same, |phase| matches!(phase, Phase::Choosing(_)));
+    assert!(!first.is_busy() && first.is_any_busy());
+    same.control.cancel();
+    wait(&below, Phase::is_over);
+    assert_eq!(fs::read(folder.join("to/below/c")).unwrap(), b"c");
+}
+
+#[test]
 fn a_paused_copy_continues_and_a_question_can_be_cancelled() {
     let folder = tempfile::tempdir().unwrap();
     let folder = folder.path();

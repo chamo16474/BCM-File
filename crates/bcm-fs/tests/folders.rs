@@ -136,6 +136,31 @@ fn watcher_reports_changes_and_stops() {
     assert_eq!(end, RecvTimeoutError::Disconnected);
 }
 
+/// Otherwise a large copy to a server would have the server list the folder all the time.
+#[test]
+fn a_file_that_is_still_written_is_no_change_until_it_has_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sender, changes) = channel();
+    let _watcher = Watcher::new(dir.path(), move || {
+        let _ = sender.send(());
+    })
+    .unwrap();
+    std::fs::write(dir.path().join("ready"), "").unwrap();
+    changes.recv_timeout(Duration::from_secs(10)).unwrap();
+    // What is left of the first change.
+    while changes.recv_timeout(Duration::from_millis(500)).is_ok() {}
+
+    let part = dir.path().join(".bcm-1.part");
+    for size in 1..5 {
+        std::fs::write(&part, "x".repeat(size * 1000)).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let early = changes.recv_timeout(Duration::from_millis(500));
+    assert_eq!(early, Err(RecvTimeoutError::Timeout));
+    std::fs::rename(&part, dir.path().join("large.iso")).unwrap();
+    changes.recv_timeout(Duration::from_secs(10)).unwrap();
+}
+
 /// Run with: `cargo test --release -p bcm-fs --test folders -- --ignored --nocapture`
 #[test]
 #[ignore = "benchmark: creates 100,000 files"]

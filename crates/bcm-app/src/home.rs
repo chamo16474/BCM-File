@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use bcm_core::command::Command;
 use bcm_fs::places::{Drive, DriveKind};
+use bcm_fs::shares::{is_server, share_name};
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Role,
     SharedString, Stateful, Window, div, prelude::*, px, relative,
@@ -18,7 +19,7 @@ use crate::context::About;
 use crate::direction::{self, Directed as _};
 use crate::format;
 use crate::language::tr;
-use crate::remote::is_remote;
+use crate::remote::{self, is_remote};
 use crate::symbols::{of_known, symbol};
 use crate::tab::name_of;
 use crate::trash::is_bin;
@@ -59,6 +60,7 @@ pub fn works_at_home(command: Command) -> bool {
             | Command::NextTab
             | Command::PreviousTab
             | Command::MoveTabToWindow
+            | Command::NewWindow
             | Command::ToggleDualPane
             | Command::AddPane
             | Command::ClosePane
@@ -440,8 +442,10 @@ impl Browser {
             ("Recent", "home-recent", recent, "clock"),
         ] {
             let tiles = paths.iter().enumerate();
-            let tiles = tiles
-                .map(|(at, path)| self.folder_tile((id, at), path, name_of(path), look, width, cx));
+            let tiles = tiles.map(|(at, path)| {
+                let look = self.special_look(path).unwrap_or(look);
+                self.folder_tile((id, at), path, name_of(path), look, width, cx)
+            });
             let tiles: Vec<_> = tiles.collect();
             if !tiles.is_empty() {
                 page.extend([section(title), grid(tiles)]);
@@ -458,6 +462,41 @@ impl Browser {
             .children((!self.settings.quick_setup_done).then(|| self.render_quick_setup(space, cx)))
             .children(page)
             .into_any_element()
+    }
+}
+
+impl Browser {
+    /// The picture of a place that is more than a folder, such as a drive, a computer in the
+    /// network or the storage of a phone. Looks only at the path.
+    pub fn special_look(&self, path: &Path) -> Option<&'static str> {
+        if is_home(path) {
+            return Some("home");
+        }
+        if is_bin(path) {
+            return Some("recycle-bin");
+        }
+        if is_remote(path) {
+            return remote::look_of(path);
+        }
+        if is_server(path) {
+            return Some("server");
+        }
+        if let Some(drive) = self.drives.iter().find(|drive| drive.root == path) {
+            return Some(drive_symbol(drive));
+        }
+        let mut systems = self.linux.iter();
+        if systems.any(|system| system.folder == path) {
+            return Some("linux");
+        }
+        if share_name(path).is_some() {
+            return Some("shared-folder");
+        }
+        let mut accounts = self.accounts.iter();
+        if accounts.any(|account| account.folder == path) {
+            return Some("cloud");
+        }
+        let known = self.known.iter().find(|(_, folder)| folder == path);
+        known.map(|(kind, _)| of_known(*kind))
     }
 }
 
@@ -527,6 +566,7 @@ mod tests {
                 free: 5,
                 total: 100,
             }),
+            target: None,
             external: false,
         };
         assert_eq!(drive_label(&drive), "Data (D:)");

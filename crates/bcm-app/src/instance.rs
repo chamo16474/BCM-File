@@ -27,8 +27,8 @@ use windows::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, HANDLE, HLOCAL, LocalFree,
 };
 use windows::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
-    SE_KERNEL_OBJECT,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_KERNEL_OBJECT,
 };
 use windows::Win32::Security::{
     EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
@@ -44,12 +44,12 @@ use windows::Win32::System::Pipes::{
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
-use windows::core::{Free, HSTRING, Owned};
+use windows::core::{Free, HSTRING, Owned, PWSTR};
 
 use crate::browser::{Start, lock};
 use crate::signal::Signal;
 
-/// Everything for the user who created it, and nothing for others.
+/// Everything for the user who owns it, and nothing for others.
 const OWNER_ONLY: &str = "D:P(A;;FA;;;OW)";
 /// Many paths. More would be a mistake.
 const LARGEST: usize = 1 << 20;
@@ -310,6 +310,23 @@ fn with_own_sid<T>(then: impl FnOnce(PSID) -> T) -> windows::core::Result<T> {
     }
 }
 
+/// Who may use the pipe. The owner has to be named: for an administrator, Windows can make the
+/// whole group the owner of everything new. Then nobody would recognize the pipe as ours, and
+/// every start would be a program of its own that knows nothing about the others.
+/// <https://learn.microsoft.com/windows/win32/secauthz/owner-of-a-new-object>
+fn protection() -> windows::core::Result<HSTRING> {
+    let own = with_own_sid(|own| {
+        let mut text = PWSTR::null();
+        // SAFETY: the user is valid until this returns. The text is freed below.
+        unsafe {
+            ConvertSidToStringSidW(own, &mut text)?;
+            let _memory = Local(HLOCAL(text.0.cast()));
+            Ok::<_, windows::core::Error>(text.to_hstring())
+        }
+    })??;
+    Ok(format!("O:{own}{OWNER_ONLY}").into())
+}
+
 /// Memory that Windows allocated for us.
 struct Local(HLOCAL);
 
@@ -352,7 +369,7 @@ fn listen(name: &str) -> windows::core::Result<Calls> {
 
 fn create(name: &str) -> windows::core::Result<File> {
     const BUFFER: u32 = 4096;
-    let (name, protection) = (HSTRING::from(name), HSTRING::from(OWNER_ONLY));
+    let (name, protection) = (HSTRING::from(name), protection()?);
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     // SAFETY: the text is null-terminated, and the result is freed below.
     unsafe {
@@ -441,6 +458,60 @@ mod tests {
         // It hears that, but the pipe of this test stays, as with a program that has a window.
         assert!(!end_background(&name));
         assert!(calls.next().unwrap().ends);
+    }
+
+    /// Makes the group of administrators the owner of everything new, until it is dropped.
+    struct GroupOwns(Owned<HANDLE>, Vec<u64>);
+
+    impl GroupOwns {
+        fn new() -> Self {
+            use windows::Win32::Security::*;
+            let mut token = Owned::<HANDLE>::default();
+            let mut before = vec![0_u64; 32];
+            let mut group = [0_u64; 16];
+            let (mut length, mut size) = (0, size_of_val(&group) as u32);
+            // SAFETY: the buffers are as large as said, and live through the calls.
+            unsafe {
+                let access = TOKEN_QUERY | TOKEN_ADJUST_DEFAULT;
+                OpenProcessToken(GetCurrentProcess(), access, &mut *token).unwrap();
+                let place = before.as_mut_ptr().cast();
+                GetTokenInformation(*token, TokenOwner, Some(place), 256, &mut length).unwrap();
+                let sid = PSID(group.as_mut_ptr().cast());
+                CreateWellKnownSid(WinBuiltinAdministratorsSid, None, Some(sid), &mut size)
+                    .unwrap();
+                set_owner(*token, &TOKEN_OWNER { Owner: sid });
+            }
+            Self(token, before)
+        }
+    }
+
+    fn set_owner(token: HANDLE, owner: &windows::Win32::Security::TOKEN_OWNER) {
+        use windows::Win32::Security::{SetTokenInformation, TokenOwner};
+        let place = std::ptr::from_ref(owner).cast();
+        let size = size_of_val(owner) as u32;
+        // SAFETY: the structure belongs to this kind of information, and its user is valid.
+        unsafe { SetTokenInformation(token, TokenOwner, place, size) }.unwrap();
+    }
+
+    impl Drop for GroupOwns {
+        fn drop(&mut self) {
+            // SAFETY: Windows has written this structure at the beginning.
+            set_owner(*self.0, unsafe { &*self.1.as_ptr().cast() });
+        }
+    }
+
+    #[test]
+    #[ignore = "only an administrator can do this, so it runs only in CI"]
+    fn a_second_start_calls_the_first_of_an_administrator() {
+        assert!(std::env::var_os("GITHUB_ACTIONS").is_some());
+        let _group = GroupOwns::new();
+        let folder = tempfile::tempdir().unwrap();
+        let name = name(&folder.path().join("settings.toml"));
+        let Claim::First(calls) = claim(&name, &Start::default()) else {
+            panic!("nobody else has this name");
+        };
+        assert!(matches!(claim(&name, &start()), Claim::HandedOver));
+        assert_eq!(calls.next(), Some(start()));
     }
 
     #[test]

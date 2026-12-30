@@ -5,6 +5,7 @@
 use std::time::{Duration, Instant};
 
 use bcm_core::command::Command;
+use bcm_ops::{Kind, Operation};
 use gpui::{App, Entity, Modifiers, MouseButton, TestAppContext, WindowHandle, point, px};
 use gpui_component::Root;
 
@@ -159,6 +160,45 @@ fn a_tab_is_never_lost(cx: &mut TestAppContext) {
         });
     });
     assert_eq!(window.folders(), before);
+}
+
+#[gpui::test]
+fn a_new_window_shows_the_same_folder_and_shares_the_operations(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["box/x.txt"]);
+    let folder = window.root.join("from/box");
+    window.go(folder.clone());
+    window.simulate_keystrokes("ctrl-n");
+    let (_, new) = window.new_window();
+    let shown = new.clone();
+    until(&window, "the folder in the new window", move |cx| {
+        let tab = shown.read(cx).tab();
+        tab.path == folder && tab.state == crate::tab::LoadState::Ready
+    });
+    assert_eq!(window.folders(), [vec!["box"], vec!["to"]]);
+    // A copy in the new window that waits for an answer. The old one knows that it is there, but
+    // does not show it as its own.
+    let (from, to) = (window.root.join("from/box/x.txt"), window.root.join("to"));
+    std::fs::write(to.join("x.txt"), "taken").unwrap();
+    let old = window.browser.clone();
+    window.update(|_, cx| {
+        let copy = Operation::new(Kind::Copy, vec![from], to);
+        let job = new.read(cx).queue.add(copy);
+        let queue = &old.read(cx).queue;
+        assert!(queue.is_any_busy() && !queue.is_busy());
+        job.control.cancel();
+    });
+}
+
+#[gpui::test]
+fn starting_the_program_again_opens_another_window(cx: &mut TestAppContext) {
+    let mut window = open(cx, &["box/x.txt"]);
+    let calls = Calls::default();
+    let heard = calls.clone();
+    window.update(|_, cx| follow_calls(heard, cx));
+    calls.call(Start::default());
+    let (_, new) = window.new_window();
+    window.update(|_, cx| assert!(crate::home::is_home(&new.read(cx).tab().path)));
+    assert_eq!(window.folders(), [["from"], ["to"]]);
 }
 
 #[gpui::test]

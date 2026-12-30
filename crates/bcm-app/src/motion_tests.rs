@@ -353,8 +353,9 @@ fn folders_sorted_by_size_do_not_jump_when_we_come_back(cx: &mut TestAppContext)
     drop(watching);
 }
 
+/// Such as a server that receives a large file, and has no time for the list of its folder.
 #[gpui::test]
-fn a_drive_that_was_only_busy_is_asked_again(cx: &mut TestAppContext) {
+fn a_drive_that_was_only_busy_keeps_its_rows_and_is_asked_again(cx: &mut TestAppContext) {
     let mut window = open(cx, &["a.txt"]);
     let from = window.root.join("from");
     let (release, wait) = std::sync::mpsc::channel::<()>();
@@ -371,12 +372,21 @@ fn a_drive_that_was_only_busy_is_asked_again(cx: &mut TestAppContext) {
     window.update(|_, cx| browser.update(cx, |this, _| this.workers = workers));
     fs::write(from.join("b.txt"), "new").unwrap();
     window.run(Command::Refresh);
-    window.wait("the refusal", |browser| {
-        matches!(browser.tab().state, LoadState::Failed(_))
+    window.wait("the line about it", |browser| browser.tab().late);
+    window.run_until_parked();
+    assert!(window.debug_bounds("late").is_some());
+    assert_eq!(window.names(), ["a.txt"]);
+    // The first look at a folder there says that it is slow, and not that it failed.
+    window.run(Command::NewTab);
+    window.go(window.root.join("to"));
+    window.wait("the message", |browser| {
+        browser.tab().state == LoadState::Slow
     });
+    window.run(Command::CloseTab);
     release.send(()).unwrap();
     // Without another command.
     window.wait("the new file", |browser| {
         is_ready(browser) && position(browser, "b.txt").is_some()
     });
+    assert!(!window.read(|browser| browser.tab().late));
 }

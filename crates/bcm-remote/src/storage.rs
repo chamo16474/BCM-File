@@ -26,6 +26,8 @@ pub struct Item {
     pub modified: Option<SystemTime>,
     /// A folder, or a link to one. For links, only `list` knows it.
     pub leads_to_folder: bool,
+    /// Free and all bytes, for the storage of a phone.
+    pub room: Option<(u64, u64)>,
 }
 
 impl Item {
@@ -36,6 +38,7 @@ impl Item {
             size: 0,
             modified: None,
             leads_to_folder: true,
+            room: None,
         }
     }
 
@@ -46,6 +49,7 @@ impl Item {
             size,
             modified,
             leads_to_folder: false,
+            room: None,
         }
     }
 }

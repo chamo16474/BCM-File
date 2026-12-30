@@ -1,15 +1,17 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. All rights reserved.
 
 //! Runs operations in the background, each on its own thread. An operation waits while an
-//! earlier one uses the same drive or share, so a dead server delays only its own work.
+//! earlier one works on the same files or folders, or on the same slow drive. So a dead server
+//! delays only its own work. All windows stand in one line. See ADR 0029.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use bcm_fs::disk::Disk;
 use bcm_fs::path::root;
 
 use crate::control::Control;
@@ -21,7 +23,7 @@ const CHECK: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug)]
 pub enum Phase {
-    /// Another operation uses the same drive.
+    /// Another operation works on the same folder or the same slow drive.
     Waiting,
     /// Looks at everything before the first change.
     Planning,
@@ -41,8 +43,33 @@ impl Phase {
     }
 }
 
+/// What a job works on, in lower case.
+struct Places {
+    paths: HashSet<PathBuf>,
+    /// Drives and shares, with whether two jobs at once would slow each other down there.
+    roots: HashMap<OsString, bool>,
+}
+
+impl Places {
+    fn overlap(&self, other: &Self) -> bool {
+        let inside = |one: &Self, other: &Self| {
+            let mut above = one.paths.iter().flat_map(|path| path.ancestors());
+            above.any(|path| other.paths.contains(path))
+        };
+        inside(self, other) || inside(other, self)
+    }
+
+    fn share_root(&self, other: &Self, only_slow: bool) -> bool {
+        let mut roots = self.roots.iter();
+        roots.any(|(root, slow)| (*slow || !only_slow) && other.roots.contains_key(root))
+    }
+}
+
 pub struct Job {
+    /// Different in all windows.
     pub id: u64,
+    /// The queue that it was added to.
+    queue: u64,
     pub operation: Operation,
     pub control: Control,
     /// Bytes to copy, plus one. Zero while still counting.
@@ -51,6 +78,8 @@ pub struct Job {
     answer: Mutex<Option<(Choice, bool)>>,
     /// To the questions of the plan, in their order.
     answers: Mutex<Option<Vec<Choice>>>,
+    /// Set by its own thread, because looking at drives takes time.
+    places: OnceLock<Places>,
 }
 
 impl Job {
@@ -128,17 +157,53 @@ impl Job {
         )
     }
 
-    fn roots(&self) -> Vec<OsString> {
+    fn places(&self) -> Places {
         let operation = &self.operation;
         let undone = operation.undo.iter().flat_map(Change::paths);
         let paths = operation.sources.iter().map(PathBuf::as_path);
-        // An empty path has no root.
-        paths
+        let all = paths
             .chain([operation.destination.as_path()])
             .chain(operation.targets.iter().map(PathBuf::as_path))
-            .chain(undone)
-            .filter_map(root)
-            .collect()
+            .chain(undone);
+        let mut places = Places {
+            paths: HashSet::new(),
+            roots: HashMap::new(),
+        };
+        for path in all {
+            // An empty path has none.
+            let Some(root) = root(path) else { continue };
+            places
+                .paths
+                .insert(path.to_string_lossy().to_lowercase().into());
+            places.roots.entry(root).or_insert_with(|| {
+                // Two copies make the head of a hard disk jump between them. Servers and SSDs
+                // are used to many at once.
+                !matches!(Disk::of(path), Disk::Ssd | Disk::Nvme | Disk::Network)
+            });
+        }
+        places
+    }
+
+    /// Whether `later` has to wait until this one is over.
+    fn blocks(&self, later: &Self) -> bool {
+        let phase = self.phase();
+        if phase.is_over() {
+            return false;
+        }
+        let (Some(own), Some(other)) = (self.places.get(), later.places.get()) else {
+            // It has only just begun.
+            return true;
+        };
+        if own.overlap(other) {
+            return true;
+        }
+        // An undo puts many things back, each to its own place.
+        let undoes = [self, later]
+            .iter()
+            .any(|job| job.operation.kind == Kind::Undo);
+        let rests =
+            self.control.is_paused() || matches!(phase, Phase::Choosing(_) | Phase::Asking(_));
+        own.share_root(other, !undoes) && (undoes || !rests)
     }
 
     fn run(&self, journals: &Path) -> Phase {
@@ -191,37 +256,58 @@ fn cancelled() -> Phase {
     }))
 }
 
+/// All jobs of the program, in their order.
 #[derive(Default)]
 struct Jobs {
     list: Mutex<Vec<Arc<Job>>>,
     finished: Condvar,
+    next: AtomicU64,
 }
 
+/// The jobs of one window.
 pub struct Queue {
+    number: u64,
     jobs: Arc<Jobs>,
     journals: PathBuf,
-    next: AtomicU64,
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        // Nobody will look at them again.
+        lock(&self.jobs.list).retain(|job| job.queue != self.number || !job.phase().is_over());
+    }
 }
 
 impl Queue {
     pub fn new(journals: PathBuf) -> Self {
+        Self::join(Arc::default(), journals)
+    }
+
+    /// For another window. Each sees only its own jobs, but they wait for each other.
+    pub fn beside(&self, journals: PathBuf) -> Self {
+        Self::join(self.jobs.clone(), journals)
+    }
+
+    fn join(jobs: Arc<Jobs>, journals: PathBuf) -> Self {
         Self {
-            jobs: Arc::default(),
+            number: jobs.next.fetch_add(1, Ordering::Relaxed),
+            jobs,
             journals,
-            next: AtomicU64::new(0),
         }
     }
 
     /// Returns at once. The job stays in `jobs` until `forget`.
     pub fn add(&self, operation: Operation) -> Arc<Job> {
         let job = Arc::new(Job {
-            id: self.next.fetch_add(1, Ordering::Relaxed),
+            id: self.jobs.next.fetch_add(1, Ordering::Relaxed),
+            queue: self.number,
             operation,
             control: Control::default(),
             total: AtomicU64::new(0),
             phase: Mutex::new(Phase::Waiting),
             answer: Mutex::new(None),
             answers: Mutex::new(None),
+            places: OnceLock::new(),
         });
         lock(&self.jobs.list).push(job.clone());
         let (jobs, journals, own) = (self.jobs.clone(), self.journals.clone(), job.clone());
@@ -241,13 +327,19 @@ impl Queue {
     }
 
     pub fn jobs(&self) -> Vec<Arc<Job>> {
-        lock(&self.jobs.list).clone()
+        let list = lock(&self.jobs.list);
+        let own = list.iter().filter(|job| job.queue == self.number);
+        own.cloned().collect()
     }
 
     pub fn is_busy(&self) -> bool {
-        lock(&self.jobs.list)
-            .iter()
-            .any(|job| !job.phase().is_over())
+        self.jobs().iter().any(|job| !job.phase().is_over())
+    }
+
+    /// Also counts the jobs of the other windows.
+    pub fn is_any_busy(&self) -> bool {
+        let list = lock(&self.jobs.list);
+        list.iter().any(|job| !job.phase().is_over())
     }
 
     /// Removes a job that is over from the list.
@@ -256,9 +348,9 @@ impl Queue {
     }
 }
 
-/// Waits until no earlier job uses the same drive. Returns false if cancelled.
+/// Waits until no earlier job is in the way. Returns false if cancelled.
 fn await_turn(jobs: &Jobs, own: &Job) -> bool {
-    let roots = own.roots();
+    own.places.get_or_init(|| own.places());
     let mut list = lock(&jobs.list);
     loop {
         if own.control.is_cancelled() {
@@ -267,7 +359,7 @@ fn await_turn(jobs: &Jobs, own: &Job) -> bool {
         let blocked = list
             .iter()
             .take_while(|job| job.id != own.id)
-            .any(|job| !job.phase().is_over() && job.roots().iter().any(|r| roots.contains(r)));
+            .any(|job| job.blocks(own));
         if !blocked {
             return true;
         }
