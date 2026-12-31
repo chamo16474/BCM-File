@@ -51,6 +51,11 @@ or `cargo run --release --bin apilagefile`. A short guide is in `README.md`.
 
 ## 2026-12-31
 
+### The name of the developer is shown less often
+- The owner does not want to see their name so often. It is now once in the About window, once in `--about`, and in the
+  text of the MIT License, which needs it. The first page of the simple setup no longer has it.
+- The list of apps in Windows and the details of all programs say "APILAGEFile developer".
+
 ### The name APILAGEFile, and the MIT License (decision 0030)
 - **Name:** changed from "BCM Files" everywhere: windows, setup, programs, crates, file endings, registry entries, documents.
 - **The old version is taken over.** Settings, tags, profiles, plugins, the index, unfinished work and saved passwords are used by the new

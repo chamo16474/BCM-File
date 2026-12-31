@@ -737,7 +737,6 @@ mod tests {
     fn wizard(folder: PathBuf, install: crate::wizard::Install) -> Wizard {
         Wizard {
             version: "0.1.0",
-            author: "Buddhimal Chamod Madagedara",
             choice: Choice {
                 folder,
                 desktop: true,

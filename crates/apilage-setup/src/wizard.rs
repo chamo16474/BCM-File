@@ -51,7 +51,6 @@ pub type Install =
 #[derive(Clone)]
 pub struct Wizard {
     pub version: &'static str,
-    pub author: &'static str,
     /// Used unless the user chooses others.
     pub choice: Choice,
     /// There is a version already, so the folder stays the same.
@@ -186,9 +185,7 @@ pub fn replaces() -> String {
 }
 
 fn pages(wizard: &Wizard) -> Vec<(String, Vec<u32>)> {
-    let Wizard {
-        version, author, ..
-    } = wizard;
+    let version = wizard.version;
     let what = match wizard.is_update {
         true => "This updates APILAGEFile on this computer.",
         false => "This installs APILAGEFile, a file manager for Windows, on this computer.",
@@ -216,10 +213,7 @@ fn pages(wizard: &Wizard) -> Vec<(String, Vec<u32>)> {
     vec![
         (
             format!("Welcome to APILAGEFile {version}"),
-            Template::new()
-                .label(TEXT, 0, 110, &welcome)
-                .label(TEXT, 148, 10, &format!("\u{a9} 2026 {author}"))
-                .finish(),
+            Template::new().label(TEXT, 0, 110, &welcome).finish(),
         ),
         (
             "License".to_owned(),
@@ -639,7 +633,6 @@ mod tests {
     fn sample(install: Install) -> Wizard {
         Wizard {
             version: "0.1.0",
-            author: "Buddhimal Chamod Madagedara",
             choice: Choice {
                 folder: r"C:\Users\me\AppData\Local\Programs\APILAGEFile".into(),
                 desktop: true,

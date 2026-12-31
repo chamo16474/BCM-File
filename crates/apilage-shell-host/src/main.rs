@@ -23,7 +23,6 @@ use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{TryRecvError, channel};
 
-use apilage_core::provenance;
 use apilage_shell_host::wire::{MenuItem, Picture, Request, Response};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Ole::OleInitialize;
@@ -35,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 fn main() -> windows::core::Result<()> {
     if std::env::args_os().nth(1).is_some_and(|a| a == "--about") {
-        println!("APILAGEFile shell host. (c) 2026 {}", provenance::AUTHOR);
+        println!("APILAGEFile shell host. MIT License.");
         return Ok(());
     }
     if let Some(server) = std::env::var_os(ask::VARIABLE) {

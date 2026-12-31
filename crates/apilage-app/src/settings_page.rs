@@ -1058,7 +1058,7 @@ impl Browser {
             Topic::About,
             "\u{e946}",
             "About APILAGEFile",
-            "The version and the author.",
+            "The version and the developer.",
             Self::text_button("show-about", "Show", cx)
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::About, window, cx)))
         );

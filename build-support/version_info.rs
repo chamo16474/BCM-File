@@ -11,7 +11,6 @@ pub fn embed(description: &str) {
     if std::env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }
-    let copyright = format!("Copyright (c) 2026 {}. MIT License.", provenance::AUTHOR);
     // From the folder of every crate that has an executable.
     let icon = ["../../assets/icon.ico", "../assets/icon.ico"]
         .into_iter()
@@ -20,8 +19,8 @@ pub fn embed(description: &str) {
     println!("cargo::rerun-if-changed={icon}");
     winresource::WindowsResource::new()
         .set_icon(icon)
-        .set("CompanyName", provenance::AUTHOR)
-        .set("LegalCopyright", &copyright)
+        .set("CompanyName", provenance::DEVELOPER)
+        .set("LegalCopyright", provenance::FILE_COPYRIGHT)
         .set("ProductName", "APILAGEFile")
         .set("FileDescription", description)
         .compile()

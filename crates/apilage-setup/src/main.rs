@@ -20,7 +20,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use apilage_core::old_name;
-use apilage_core::provenance::AUTHOR;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -248,7 +247,6 @@ fn install_with_wizard(folder: PathBuf, is_update: bool, classic: bool) -> Resul
     let place = used.clone();
     let wizard = Wizard {
         version: env!("CARGO_PKG_VERSION"),
-        author: AUTHOR,
         choice: Choice { folder, desktop },
         is_update,
         replaces_old_name: old_version().is_some(),

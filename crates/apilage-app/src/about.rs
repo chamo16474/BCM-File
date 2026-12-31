@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
-//! The About window: the 3D folder, the version and the author, and the ways to help.
+//! The About window: the 3D folder, the version and the developer, and the ways to help.
 
 use apilage_core::command::Command;
 use apilage_core::provenance::AUTHOR;
@@ -176,8 +176,8 @@ impl Browser {
                     .mt_4()
                     .text_xs()
                     .text_color(muted)
-                    .child(tr(format!("Made by {AUTHOR}")))
-                    .child(format!("Copyright (c) 2026 {AUTHOR}. MIT License.")),
+                    .child(tr(format!("Developed by {AUTHOR}")))
+                    .child("MIT License"),
             );
         div()
             .row()

@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use apilage_core::provenance::{AUTHOR, AUTHOR_INITIALS, AUTHOR_MARK, FINGERPRINT};
+use apilage_core::provenance::{
+    AUTHOR, AUTHOR_INITIALS, AUTHOR_MARK, DEVELOPER, FILE_COPYRIGHT, FINGERPRINT,
+};
 
 use crate::package::{ARM64, X64};
 
@@ -85,8 +87,11 @@ fn check_release(root: &Path, problems: &mut Vec<String>) -> Result<(), String> 
         let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         for (what, needle) in [
             ("signature", SIGNATURE.as_bytes().to_vec()),
-            ("CompanyName", version_entry("CompanyName", AUTHOR)),
-            ("LegalCopyright", version_entry("LegalCopyright", COPYRIGHT)),
+            ("CompanyName", version_entry("CompanyName", DEVELOPER)),
+            (
+                "LegalCopyright",
+                version_entry("LegalCopyright", FILE_COPYRIGHT),
+            ),
         ] {
             if !contains(&bytes, &needle) {
                 problems.push(format!("{}: {what} is missing", path.display()));

@@ -131,8 +131,8 @@ static SIGNATURE: &str =
 ```
 2. Put the copyright line at the top of every source file written for this project.
 3. Set `authors` in the workspace `Cargo.toml`.
-4. Set CompanyName and LegalCopyright in the Windows version info of every executable.
-5. Show my name in the About window and in the `--about` command. Do not show my birthday there.
+4. Set CompanyName and LegalCopyright in the Windows version info of every executable. They say "APILAGEFile developer", not my name.
+5. Show my name once in the About window and once in the `--about` command, as the developer. Everywhere else in the app and the setup, say "developer". Only the license text has my name there, because MIT needs it. Do not show my birthday.
 6. Begin our own index and journal files with the bytes `APLF`, then `AUTHOR_MARK`, then a format version.
 7. Create `AUTHORS.md` and a `LICENSE` with the MIT License, which I chose on 2026-12-31.
 8. Add `cargo xtask fingerprint`. It asks for a secret phrase with hidden input and prints the SHA-256 of `name|2000-11-02|phrase`. Never save, log or commit the phrase. I will run this command myself.

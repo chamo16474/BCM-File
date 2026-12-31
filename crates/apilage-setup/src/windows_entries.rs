@@ -8,7 +8,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use apilage_core::old_name;
-use apilage_core::provenance::AUTHOR;
+use apilage_core::provenance::DEVELOPER;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, IPersistFile, STGM_READ,
@@ -156,7 +156,7 @@ pub fn add_to_apps(root: &Key, folder: &Path, bytes: u64) -> Result<()> {
     let text = |path: &Path| path.display().to_string();
     key.set_string("DisplayName", OWN)?;
     key.set_string("DisplayVersion", env!("CARGO_PKG_VERSION"))?;
-    key.set_string("Publisher", AUTHOR)?;
+    key.set_string("Publisher", DEVELOPER)?;
     key.set_string("InstallLocation", text(folder))?;
     key.set_string("DisplayIcon", text(&folder.join(PROGRAM)))?;
     key.set_string(

@@ -50,6 +50,11 @@ $target = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop).TargetP
 Assert 'so does the desktop, also after an update' ($target -eq "$folder\apilagefile.exe")
 $entry = Get-ItemProperty $app
 Assert 'the list of apps knows it' ($entry.DisplayName -eq 'APILAGEFile' -and $entry.EstimatedSize -gt 1000)
+Assert 'the list of apps names only the developer' ($entry.Publisher -eq 'APILAGEFile developer')
+foreach ($file in Get-Item "$folder\*.exe") {
+    $facts = $file.VersionInfo
+    Assert "$($file.Name) names only the developer" ("$($facts.CompanyName) $($facts.LegalCopyright)" -eq 'APILAGEFile developer Copyright (c) 2026 APILAGEFile developer. MIT License.')
+}
 $offer = (Get-ItemProperty $defaults).'APILAGEFile'
 $class = (Get-ItemProperty "HKCU:\$offer\FileAssociations").'.zip'
 $command = (Get-Item "HKCU:\Software\Classes\$class\shell\open\command").GetValue('')

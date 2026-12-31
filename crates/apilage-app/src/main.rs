@@ -124,7 +124,7 @@ runs, its window does that.
   --instead-of-explorer
                       Open folders and Win+E with this program, and end
   --back-to-explorer  Open folders and Win+E with File Explorer again, and end
-  --about             Show the version, author and copyright
+  --about             Show the version, developer and license
   --version           Show the version
   --help              Show this text";
 
@@ -349,7 +349,7 @@ fn attach_console() {
 
 pub fn about() -> String {
     format!(
-        "APILAGEFile {}\nCopyright (c) 2026 {AUTHOR}. MIT License.",
+        "APILAGEFile {}\nDeveloped by {AUTHOR}\nMIT License",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -359,9 +359,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn about_names_the_author_but_not_the_birthday() {
+    fn about_names_the_developer_once_but_not_the_birthday() {
         let text = about();
-        assert!(text.contains("Buddhimal Chamod Madagedara"));
+        assert_eq!(text.matches("Buddhimal Chamod Madagedara").count(), 1);
+        assert!(text.contains("MIT License"));
         assert!(!text.contains("2000"));
     }
 

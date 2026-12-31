@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Buddhimal Chamod Madagedara. MIT License.
 
 pub const AUTHOR: &str = "Buddhimal Chamod Madagedara";
+/// Stands wherever Windows wants a company. The name of the author is only in the credits (the
+/// About window and `--about`) and in the license.
+pub const DEVELOPER: &str = "APILAGEFile developer";
+pub const FILE_COPYRIGHT: &str = "Copyright (c) 2026 APILAGEFile developer. MIT License.";
 pub const AUTHOR_INITIALS: &str = "BCM";
 /// Author's birthday (YYYYMMDD), used as a project signature number.
 pub const AUTHOR_MARK: u32 = 20_001_102;
